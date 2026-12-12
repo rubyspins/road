@@ -41,6 +41,12 @@ migrations)` is being built in Spinoff (branch `feat/sequel-parity`). It keeps S
 example above is written against that API and works with spin-off 0.2 (the gem's
 `require "spinoff"`).
 
+For more than `migrate` and `serve`, the entry can use `road/cli` instead of a `case`.
+It adds `help`, `version`, `doctor`, `task NAME` and the app's own commands. The board's
+entry uses it, with `db status` reading `schema_info` without writing; see
+[road-api.md](road-api.md#a-command-line-for-the-binary). An app whose migrations CRuby
+runs (Games) registers no `db migrate` in the binary and keeps only `db status`.
+
 Build it with the pinned Spinel:
 
     SPINEL_ROOT=~/projects/spinel bin/road-build examples/board/bin/server.rb -o build/board/server

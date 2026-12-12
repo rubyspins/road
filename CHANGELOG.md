@@ -10,6 +10,14 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- `road/cli`: an opt-in command line for a compiled service. It provides `help`, `version`, `doctor`, `task list`, `task NAME` and registered commands, with exit statuses 0, 1 and 2. `road/schema_status` adds a read-only `db status`. The board example uses both.
+
+### Fixed
+
+- CRuby apps that require `road/server` boot under Bundler again. The WebSocket handshake no longer needs the `base64` gem, which Ruby 3.4 dropped from the default gems.
+
 ## [0.4.2] - 2026-12-12
 
 ### Fixed

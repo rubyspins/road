@@ -103,6 +103,9 @@ PARITY = [
   ["road_sqlite", "probes/road_sqlite.rb",
    ->(src) { ["bundle", "exec", "ruby", src, "build/road_sqlite-ruby.db"] }, ->(bin) { [bin, "build/road_sqlite-native.db"] }],
   ["board", "examples/board/probe.rb", ->(src) { ["bundle", "exec", "ruby", src] }, ->(bin) { [bin] }],
+  ["cli", "probes/cli/app.rb",
+   ->(src) { [RbConfig.ruby, "probes/cli/check.rb", "bundle", "exec", "ruby", src] },
+   ->(bin) { [RbConfig.ruby, "probes/cli/check.rb", bin] }],
   ["views", "probes/views/probe.rb", ->(src) { ["bundle", "exec", "ruby", src] }, ->(bin) { [bin] }],
   # One probe per app-facing feature (docs/road-api.md); support.rb is their shared helper.
   *Dir[(ROOT / "probes/api/*.rb").to_s].sort.reject { |f| f.end_with?("/support.rb") }.map do |file|

@@ -32,10 +32,17 @@ class Posts
     self
   end
 
+  # The schema version setup records in schema_info (where Sequel and Spinoff keep it),
+  # so `server db status` can compare a database with this build.
+  SCHEMA_VERSION = 1
+
   # Creates the table and seeds count posts into an empty database, then closes the
   # connection so forked workers start without one. Run once at boot, before forking.
   def setup(count)
     db = connection
+    db.exec(%(CREATE TABLE IF NOT EXISTS "schema_info" ("version" integer DEFAULT (0) NOT NULL)))
+    db.exec("INSERT INTO schema_info (version) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM schema_info)")
+    db.exec("UPDATE schema_info SET version = #{SCHEMA_VERSION} WHERE version < #{SCHEMA_VERSION}")
     if self.count == 0 && count > 0
       insert = db.prepare("INSERT INTO posts (title, body, created_at) VALUES (?, ?, ?)")
       db.exec("BEGIN")
