@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-12
+
 ### Fixed
 
 - Workers and the jobs process stop, as at SIGTERM, when their parent dies without stopping them (SIGKILL, an out-of-memory kill). Before, they kept serving on the port with no supervisor, and a restarted server shared the port with them.
@@ -201,7 +203,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/shogi-dojo/road/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/shogi-dojo/road/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/shogi-dojo/road/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/shogi-dojo/road/compare/v0.4.1...v0.4.2
