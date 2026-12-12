@@ -16,14 +16,14 @@
 #
 # SPINOFF_SOURCE is a spinoff git repository (path or URL; default
 # https://github.com/shogi-dojo/spinoff.git) and SPINOFF_REF the tag to build (default
-# v0.8.2); SPINOFF_REQUIREMENT replaces the app's spin-off requirement (default
-# ">= 0.8.2", "< 0.9") to try older releases. Road is this checkout's HEAD. Prints a report and exits non-zero on the first
+# v0.8.3); SPINOFF_REQUIREMENT replaces the app's spin-off requirement (default
+# ">= 0.8.3", "< 0.9") to try older releases. Road is this checkout's HEAD. Prints a report and exits non-zero on the first
 # mismatch; the scratch directory is printed and kept.
 set -euo pipefail
 export LANG="${LANG:-en_US.UTF-8}"
 ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SPINOFF_SOURCE=${1:-https://github.com/shogi-dojo/spinoff.git}
-SPINOFF_REF=${2:-v0.8.2}
+SPINOFF_REF=${2:-v0.8.3}
 : "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/installed-pair.XXXXXX")
 WORK=$(cd "$WORK" && pwd -P)
@@ -114,7 +114,7 @@ grep -q '^spin-off from: \$GEM_HOME/gems/spin-off-' "$WORK/spinoff-only.txt" || 
 
 # 5. The pair: the example app on Rack and natively.
 APP="$WORK/app"
-bundle_for "$APP" 'gem "road"' "gem \"spin-off\", ${SPINOFF_REQUIREMENT:-\">= 0.8.2\", \"< 0.9\"}" 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
+bundle_for "$APP" 'gem "road"' "gem \"spin-off\", ${SPINOFF_REQUIREMENT:-\">= 0.8.3\", \"< 0.9\"}" 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
 cp "$ROAD_ROOT/examples/installed/app.rb" "$ROAD_ROOT/examples/installed/server.rb" "$ROAD_ROOT/examples/installed/config.ru" "$APP/"
 (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info road --path | sed "s#$GEM_HOME#road: \$GEM_HOME#")
 (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info spin-off --path | sed "s#$GEM_HOME#spin-off: \$GEM_HOME#")

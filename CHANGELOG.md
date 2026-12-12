@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Changed
+
+- The documented spin-off requirement is `">= 0.8.3", "< 0.9"`, and Road's own bundle uses spin-off v0.8.3. spin-off 0.8.3 fixes native connections that, after a write refused with "database is locked", stayed unable to write and read an old snapshot once the lock was gone (shogi-dojo/spinoff#16).
+
 ## [0.5.2] - 2026-12-12
 
 ### Added
