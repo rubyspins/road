@@ -17,7 +17,7 @@
 # read snapshot. Spinoff's README covers the details. A failing call raises
 # Road::SQLiteError (Spinoff::SQLiteError) with SQLite's message.
 #
-# Needs the spin-off gem, 0.8.2 or later (gem "spin-off", ">= 0.8.2", "< 0.9"; Road
+# Needs the spin-off gem, 0.8.3 or later (gem "spin-off", ">= 0.8.3", "< 0.9"; Road
 # itself does not depend on it). Without it, CRuby raises a LoadError that says so.
 # A native build finds it through spinel -I, which bin/road-build adds. For
 # Sequel-style queries on the same connection, require "spinoff" and use
@@ -28,7 +28,7 @@ else
   begin
     require "spinoff/sqlite"
   rescue LoadError => e
-    raise LoadError, "road/sqlite needs the spin-off gem (0.8.2 or later): add gem \"spin-off\" " \
+    raise LoadError, "road/sqlite needs the spin-off gem (0.8.3 or later): add gem \"spin-off\" " \
                      "to the Gemfile and run bundle install (#{e.message})"
   end
 end

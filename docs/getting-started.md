@@ -9,15 +9,16 @@ source "https://rubygems.org"
 
 gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.5.2"
 # only if the app uses Road::SQLite or Spinoff datasets:
-gem "spin-off", git: "https://github.com/shogi-dojo/spinoff.git", tag: "v0.8.2"
+gem "spin-off", git: "https://github.com/shogi-dojo/spinoff.git", tag: "v0.8.3"
 gem "rack", "~> 3.2"   # to run on CRuby, with a server such as puma
 gem "puma"
 ```
 
 Once published, the same pair is `gem "road", "~> 0.5"` and
-`gem "spin-off", ">= 0.8.2", "< 0.9"`. spin-off 0.8.2 is the first release a native build
-accepts beside `net/http` or `uri`; 0.2.0, the release Road pinned before, has no
-migrations. Without spin-off, `require "road/sqlite"` raises a LoadError that names the gem.
+`gem "spin-off", ">= 0.8.3", "< 0.9"`. Older releases fall short natively: before 0.8.3
+a write refused with "database is locked" could leave the connection unable to write
+after the lock was gone, before 0.8.2 a build that also loads `net/http` or `uri` was
+refused, and 0.2.0, the release Road pinned before, has no migrations. Without spin-off, `require "road/sqlite"` raises a LoadError that names the gem.
 
 [examples/installed](../examples/installed) is the smallest app using both. Copy its three
 files into a directory with the Gemfile above, then:

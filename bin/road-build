@@ -71,7 +71,7 @@ unless status
   abort "spinel exceeded the #{timeout}-second budget on #{entry}"
 end
 unless status.success? && tmp.file?
-  hint = spinoff ? "" : "; this bundle has no spin-off gem, which road/sqlite and spinoff need (gem \"spin-off\", \">= 0.8.2\")"
+  hint = spinoff ? "" : "; this bundle has no spin-off gem, which road/sqlite and spinoff need (gem \"spin-off\", \">= 0.8.3\")"
   abort "spinel failed on #{entry} (exit #{status.exitstatus})#{hint}"
 end
 tmp.rename(out) # an atomic swap, so a running service never sees half a binary
