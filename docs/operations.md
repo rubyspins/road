@@ -86,7 +86,7 @@ time, and no temporary file was left.
   waits only for the time left.
 - On CRuby, a write now gives up after 5 s without progress, as the native build always
   has. Before, a client that stopped reading held a CRuby worker indefinitely.
-- SIGKILL, an out-of-memory kill or a power cut skips all of this. The next start finds
+- SIGKILL of a single-process server, an out-of-memory kill of it, or a power cut skips all of this. The next start finds
   the database as SQLite left it (committed or rolled back, never half written) and
   stale upload files in `TMPDIR`. Point `TMPDIR` at a directory that is emptied on boot,
   such as systemd's `PrivateTmp=yes`.
@@ -121,6 +121,13 @@ keep serving. The killed worker's in-flight request is lost: its client sees the
 connection close with no response.
 
 If the jobs process dies, the parent starts another, also after one second.
+
+If the parent itself dies without stopping its children (SIGKILL, an out-of-memory
+kill), each worker notices within a second that its parent has changed, and the jobs
+process within 50 ms. Each then stops as it would at SIGTERM, within the same deadline.
+Without this, orphaned workers kept serving on the port, and a restarted server shared
+the port with them. The probe kills the parent of two workers and a jobs process: all
+three are gone, and the port is released, after 0.96 s on CRuby and native.
 
 ## Jobs: once per scheduler, at least once in practice
 

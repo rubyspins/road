@@ -7,7 +7,13 @@ require "digest"
 require "fileutils"
 require "socket"
 
-PORT = 4600 + rand(300)
+# A port no one listens on: the kernel picks it. A fixed or random one can belong to
+# another process, and then the checks would talk to that instead.
+PORT = TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
+SPAWNED = []
+# Whatever happens to the checks, no server they started outlives them: each runs in a
+# process group of its own, workers included.
+at_exit { SPAWNED.each { |pid| Process.kill("KILL", -pid) rescue nil } }
 # Uploads spool to TMP_DIR past 4 KiB and are saved in SAVE_DIR; both are emptied first.
 TMP_DIR = File.expand_path("../../build/server-tmp", __dir__)
 SAVE_DIR = File.expand_path("../../build/server-saved", __dir__)
@@ -17,9 +23,12 @@ ENV_VARS = {"PORT" => PORT.to_s, "IDLE_TIMEOUT" => "1", "SPOOL_AT" => "4096",
 def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
 def start(command, workers, env = {})
-  pid = Process.spawn(ENV_VARS.merge("WORKERS" => workers.to_s).merge(env), *command, out: File::NULL, err: File::NULL)
+  pid = Process.spawn(ENV_VARS.merge("WORKERS" => workers.to_s).merge(env), *command, out: File::NULL, err: File::NULL,
+                      pgroup: true)
+  SPAWNED << pid
   deadline = now + 10
   begin
+    abort "server exited at start" if Process.wait(pid, Process::WNOHANG)
     TCPSocket.new("127.0.0.1", PORT).close
   rescue Errno::ECONNREFUSED
     abort "server did not start" if now > deadline
