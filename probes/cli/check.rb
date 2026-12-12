@@ -42,6 +42,9 @@ Dir.mktmpdir("road-cli") do |dir|
   show "task fail", run(dir, ["task", "fail"])
   show "unknown task", run(dir, ["task", "nope"])
   show "registration errors", run(dir, ["registration"])
+  show "routes", run(dir, ["routes"])
+  show "routes with an argument", run(dir, ["routes", "x"])
+  show "routes checked by requests", run(dir, ["task", "routes-check"])
 
   show "doctor, config unset", run(dir, ["doctor"], db: :unset)
   show "db status, missing file", run(dir, ["db", "status"])

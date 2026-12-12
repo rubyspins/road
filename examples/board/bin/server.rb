@@ -55,6 +55,8 @@ cli.task("count", "Print the number of posts") do |args|
   end
 end
 
+cli.routes(Board.router)
+
 cli.require_env("BOARD_DB")
 cli.check("database") do
   version = Road::SchemaStatus.read(board_db)

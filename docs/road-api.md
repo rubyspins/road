@@ -452,6 +452,7 @@ exit cli.run(ARGV)
 | `version` | `NAME REVISION`, `road VERSION`, `runtime spinel` (or `ruby X.Y.Z` on CRuby) and `spinel-pin`, the compiler revision this Road is verified on. Only the runtime line differs between CRuby and the binary |
 | `doctor` | Runs each check: `ok NAME` or `fail NAME: problem`, then a summary |
 | `task list`, `task NAME [ARGS]` | The application tasks |
+| `routes` | Registered with `cli.routes(App.router)`: every route from the routing table, sorted, with mounted prefixes and typed segments as declared. `HEAD /x (via GET)` marks the HEAD a GET route answers; an explicit `head` route has no mark |
 | a registered command | Its block, with the remaining arguments. A name may have several words (`db status`) |
 
 Exit statuses: 0 success, 1 a failed check or task, 2 a usage error (unknown command

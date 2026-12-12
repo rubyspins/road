@@ -15,7 +15,7 @@
 # block returns "" when the prerequisite holds, or a short problem that names what is
 # missing and never shows a value. Exit statuses: 0 success, 1 a failed check or
 # task, 2 a usage error (unknown command or task, missing argument).
-require_relative "version"
+require_relative "../road"
 
 class Road
   class CLI
@@ -102,6 +102,35 @@ class Road
       check("env #{name}") do
         value = ENV[name]
         value.nil? || value.strip.empty? ? "#{name} is not set" : ""
+      end
+    end
+
+    # Registers `routes`, read from the app's own routing table (cli.routes(App.router)):
+    # mounted prefixes and typed segments appear as declared. HEAD a GET route answers
+    # by fallback is marked "(via GET)"; an explicit HEAD route is not.
+    def routes(router)
+      command("routes", "List the HTTP routes") do |args|
+        if args.empty?
+          $stdout.puts CLI.route_lines(router).join("\n")
+          SUCCESS
+        else
+          usage("routes takes no arguments")
+        end
+      end
+    end
+
+    # "METHOD  /pattern" lines, sorted by pattern, then method.
+    def self.route_lines(router)
+      explicit = {}
+      router.table.each { |r| explicit["#{r.method} #{r.pattern}"] = true }
+      rows = []
+      router.table.each do |r|
+        rows << "#{r.pattern}\t#{r.method}\t"
+        rows << "#{r.pattern}\tHEAD\t (via GET)" if r.method == "GET" && !explicit["HEAD #{r.pattern}"]
+      end
+      rows.sort.map do |row|
+        pattern, method, note = row.split("\t", 3)
+        "#{method.ljust(7)} #{pattern}#{note}"
       end
     end
 

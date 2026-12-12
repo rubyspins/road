@@ -52,6 +52,75 @@ cli.task("fail", "Exit 1, as a failing task does") do |args|
   1
 end
 
+# Routes come from the routing table itself, mounted prefixes included.
+class Health < Road
+  get "/up" do
+    text "ok"
+  end
+end
+
+class Shop < Road
+  get "/" do
+    text "home"
+  end
+
+  get "/items/:id(int)" do |id|
+    text "item #{id}"
+  end
+
+  post "/items" do
+    status 201
+    text "created"
+  end
+
+  get "/ping" do
+    text "pong"
+  end
+
+  head "/ping" do
+    status 204
+  end
+
+  get "/files/*path" do |path|
+    text path
+  end
+
+  on "/admin" do
+    get "/users/:name" do |name|
+      text name
+    end
+  end
+
+  mount "/ops", Health
+end
+
+cli.routes(Shop.router)
+
+# Serves every listed route with sample values, so the listing is checked against
+# real requests: a listed route must not answer 404 or 405.
+cli.task("routes-check", "Request every listed route") do |args|
+  Road::CLI.route_lines(Shop.router).each do |line|
+    method, pattern = line.split(" ", 2)
+    pattern = pattern.split(" ").first
+    path = pattern.split("/").map do |seg|
+      if seg.start_with?(":") && seg.end_with?("(int)")
+        "7"
+      elsif seg.start_with?(":")
+        "ada"
+      elsif seg.start_with?("*")
+        "a/b.txt"
+      else
+        seg
+      end
+    end.join("/")
+    path = "/" if path.empty?
+    out = +""
+    Shop.serve(method, path, "", "", "", out)
+    $stdout.puts "#{method} #{path} #{out.split(" ", 3)[1]}"
+  end
+  0
+end
+
 cli.require_env("CLI_PROBE_DB")
 cli.check("database") do
   path = db_path

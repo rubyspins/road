@@ -12,7 +12,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
-- `road/cli`: an opt-in command line for a compiled service. It provides `help`, `version`, `doctor`, `task list`, `task NAME` and registered commands, with exit statuses 0, 1 and 2. `road/schema_status` adds a read-only `db status`. The board example uses both.
+- `road/cli`: an opt-in command line for a compiled service. It provides `help`, `version`, `doctor`, `task list`, `task NAME`, `routes` (read from the routing table) and registered commands, with exit statuses 0, 1 and 2. `road/schema_status` adds a read-only `db status`. The board example uses both.
 
 ### Fixed
 
