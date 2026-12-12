@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Fixed
+
+- Workers and the jobs process stop, as at SIGTERM, when their parent dies without stopping them (SIGKILL, an out-of-memory kill). Before, they kept serving on the port with no supervisor, and a restarted server shared the port with them.
+
 ## [0.5.0] - 2026-12-12
 
 ### Changed

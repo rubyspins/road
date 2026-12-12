@@ -30,7 +30,8 @@
 # left is cancelled: an unfinished upload never reaches the app and its temporary file is
 # removed, and a client that stopped reading a download gets fewer bytes than its
 # Content-Length. The parent kills a worker or job still running one second after the
-# deadline. A repeated SIGTERM changes nothing. docs/operations.md has the details.
+# deadline. A repeated SIGTERM changes nothing. A worker or jobs process whose parent
+# dies stops the same way. docs/operations.md has the details.
 require "socket"
 require_relative "../road"
 require_relative "transport"
@@ -86,6 +87,7 @@ class Road
       @stopping = false # set by SIGTERM
       @stop_at = 0.0    # the deadline, set with @stopping
       @net = nil        # the event loop's transport, woken by SIGTERM
+      @parent = 0       # in a forked worker or jobs process, the parent's pid
     end
 
     # Runs the block every seconds, first after that long, in one process of its own beside
@@ -288,6 +290,7 @@ class Road
         ready = net.wait(tick)
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         if now >= next_sweep
+          stop_gracefully if orphaned?
           sweep_idle(net, bufs, seen, now)
           next_sweep = now + tick
         end
@@ -398,6 +401,7 @@ class Road
       $stdout.flush
       if @workers > 1 || !@jobs.empty?
         pids = []
+        @parent = Process.pid
         @workers.times { pids << fork { worker(server) } }
         pids << fork { work_jobs(server) } unless @jobs.empty?
         Signal.trap("TERM") { stop_children(server, pids) }
@@ -461,6 +465,7 @@ class Road
         due = @jobs.map { |job| job.due }.min
         while !@stopping && (wait = due - Process.clock_gettime(Process::CLOCK_MONOTONIC)) > 0
           sleep(wait < 0.05 ? wait : 0.05)
+          @stopping = true if orphaned?
         end
       end
     end
@@ -469,6 +474,13 @@ class Road
     def worker(server)
       Signal.trap("TERM") { stop_gracefully }
       event_loop(server)
+    end
+
+    # True in a forked process whose parent has died (SIGKILL, an OOM kill): it would
+    # otherwise keep serving on the port with no one to stop it. It then stops as at
+    # SIGTERM. Checked once a tick (at most a second) in workers, every 50 ms in jobs.
+    def orphaned?
+      @parent != 0 && Process.ppid != @parent
     end
 
     # A repeated SIGTERM changes nothing: systemd's default KillMode=control-group sends one

@@ -12,7 +12,13 @@ require "fileutils"
 require "socket"
 
 ROOT = File.expand_path("../..", __dir__)
-PORT = 5100 + rand(400)
+# A port no one listens on: the kernel picks it. A fixed or random one can belong to
+# another process, and then the checks would talk to that instead.
+PORT = TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
+SPAWNED = []
+# Whatever happens to the checks, no server they started outlives them: each runs in a
+# process group of its own, workers included.
+at_exit { SPAWNED.each { |pid| Process.kill("KILL", -pid) rescue nil } }
 DEADLINE = 2.0
 MARKS = File.join(ROOT, "build/lifecycle-marks")
 TMP_DIR = File.join(ROOT, "build/lifecycle-tmp")
@@ -73,8 +79,11 @@ rescue Errno::ESRCH
 end
 
 def start(command, workers, env = {})
-  pid = Process.spawn(BASE_ENV.merge("WORKERS" => workers.to_s).merge(env), *command, out: File::NULL, err: File::NULL)
+  pid = Process.spawn(BASE_ENV.merge("WORKERS" => workers.to_s).merge(env), *command, out: File::NULL, err: File::NULL,
+                      pgroup: true)
+  SPAWNED << pid
   ok = wait_until(10) do
+    abort "server exited at start" if Process.wait(pid, Process::WNOHANG)
     TCPSocket.new("127.0.0.1", PORT).close
     true
   rescue Errno::ECONNREFUSED, Errno::ECONNRESET
@@ -296,6 +305,26 @@ def killed_worker(command)
   check "stop after a replaced worker", stop(pid, "after replaced worker")
 end
 
+# The parent killed outright (SIGKILL, an OOM kill): its workers and jobs process notice
+# they are orphans and stop as at SIGTERM, so nothing keeps serving on the port.
+def killed_parent(command)
+  reset_dirs
+  pid = start(command, 2, "JOBS" => "1", "JOB_EVERY" => "0.25", "JOB_MS" => "0")
+  children = descendants(pid)
+  t0 = now
+  Process.kill("KILL", pid)
+  Process.wait(pid)
+  gone = wait_until(DEADLINE + 3) { children.none? { |c| alive?(c) } }
+  timing format("%-6s %-34s children gone after %.3f s", RUNTIME, "parent killed", now - t0)
+  refused = begin
+    TCPSocket.new("127.0.0.1", PORT).close
+    false
+  rescue Errno::ECONNREFUSED
+    true
+  end
+  check "parent killed", "children=#{children.size} all stopped=#{!gone.nil?} port released=#{refused}"
+end
+
 # The job runs in one scheduler process however many workers there are; at SIGTERM a run
 # in progress finishes and no new one starts.
 def jobs(command)
@@ -338,5 +367,6 @@ File.write(TIMINGS, "")
 shutdown_checks(ARGV, 1)
 shutdown_checks(ARGV, 2)
 killed_worker(ARGV)
+killed_parent(ARGV)
 jobs(ARGV)
 cycles(ARGV)
