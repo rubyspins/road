@@ -74,11 +74,17 @@ plain Ruby: a block written in a class body already has `self` = the app class, 
 helpers are **class methods** that Road defines once. They read and write the request
 in flight through `Road::CURRENT`, one context per process.
 
-That works because a Road process handles one request at a time: each native worker is
-a single-threaded event loop. On CRuby, run the Rack server with one thread per process
-(`iodine -t 1`, `puma -t 1:1`, or any forking server). Road never uses `Thread` or
-`Mutex`, because either one makes Spinel link its threaded runtime, which costs 12% or
-more on every request.
+That works because a native Road process handles one request at a time: each worker is
+a single-threaded event loop. Native Road never uses `Thread` or `Mutex`, because either
+one makes Spinel link its threaded runtime, which costs 12% or more on every request.
+
+On CRuby, `Road::CURRENT` reads the calling thread's context. Each Rack call (and each
+`serve`) sets a fresh one and restores the caller's afterwards, in an `ensure`. So
+overlapping Rack threads and nested `App.call`s inside a route keep their own request,
+response and session. That branch is CRuby-only and folds away before Spinel analyses
+the file. Still run the Rack server with one thread per process (`puma -t 1:1`,
+`iodine -t 1`, or any forking server). The isolation covers Road's own state, not your
+database connections or app globals. Probe: `probes/rack/isolation.rb` (CRuby only).
 
 The rules that follow from this:
 
