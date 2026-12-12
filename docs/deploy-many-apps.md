@@ -71,11 +71,17 @@ ExecStartPre=/opt/road/bin/board-server migrate
 ExecStart=/opt/road/bin/board-server serve
 Environment=PORT=18080
 Environment=WORKERS=1
+Environment=SHUTDOWN_TIMEOUT=5
+KillMode=mixed
 Environment=BOARD_DB=/var/lib/road-board/board.sqlite3
 DynamicUser=yes
 StateDirectory=road-board
 MemoryMax=256M
 ```
+
+`systemctl stop` and `restart` send SIGTERM, which lets requests under way finish within
+`SHUTDOWN_TIMEOUT` ([operations.md](operations.md)). `KillMode=mixed` sends it to the main
+process only, which passes it on to its workers.
 
 A podman quadlet works the same way: a scratch-like image holding the one binary,
 `Exec=serve`, and the migrate step as a oneshot unit that the service `Requires=`.

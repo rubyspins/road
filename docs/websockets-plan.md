@@ -92,7 +92,7 @@ when the socket is writable.
    - `sweep_idle` sends a ping after `PING_INTERVAL` of silence.
    - It closes the socket when no pong arrives within the timeout.
    - Idle sockets are exempt from the HTTP idle timeout.
-6. **Shutdown.** On SIGTERM, send close 1001 to every socket, wait briefly, then exit.
+6. **Shutdown.** On SIGTERM, send close 1001 to every socket, wait briefly, then exit. (Done: the close is sent and the socket closed at once; see [operations.md](operations.md).)
 7. **CRuby.** `Road::Server` on CRuby uses the same code over `IO.select`. Behind Puma
    or Rack, the upgrade can use `rack.hijack` later; that path is not needed for
    native parity.

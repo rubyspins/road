@@ -100,7 +100,9 @@ PORT=8080 WORKERS=1 MAX_BODY=10485760 build/app
 ```
 
 The server reads `BIND` (127.0.0.1), `PORT`, `WORKERS` (1), `IDLE_TIMEOUT` (10 s),
-`MAX_BODY` (64 KiB) and `SPOOL_AT` (1 MiB) from the environment. Keep a buffering proxy
+`MAX_BODY` (64 KiB), `SPOOL_AT` (1 MiB) and `SHUTDOWN_TIMEOUT` (5 s) from the environment.
+SIGTERM stops it gracefully within `SHUTDOWN_TIMEOUT`; [operations.md](operations.md)
+says what finishes, what is cancelled and how restarts behave. Keep a buffering proxy
 such as nginx in front of it; [deploy-many-apps.md](deploy-many-apps.md) has the systemd
 unit and the rest of the deploy.
 
