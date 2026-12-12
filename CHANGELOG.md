@@ -10,6 +10,15 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Changed
+
+- SIGTERM stops `Road::Server` gracefully within `SHUTDOWN_TIMEOUT` seconds (default 5). Workers stop accepting, close idle keep-alive connections, send WebSockets a 1001 close, and finish requests under way, including uploads still arriving and file responses being read. Whatever is left at the deadline is cancelled: an unfinished upload never reaches the app and its temporary file is removed. The parent waits for its workers and kills one still running a second after the deadline. The jobs process lets a running job finish and starts no other. A repeated SIGTERM, as systemd's default KillMode sends, changes nothing. Before, every process exited at once, cutting responses, downloads and jobs, closing WebSockets without a close frame, and leaving upload temporary files behind. docs/operations.md covers readiness, deadlines, restarts and job idempotence.
+- On CRuby, a response write gives up after 5 s without progress, as native writes always have. Before, a client that stopped reading could hold a CRuby worker indefinitely.
+
+### Fixed
+
+- A native write interrupted by a signal while waiting for a slow reader no longer fails the response.
+
 ## [0.4.3] - 2026-12-12
 
 ### Added

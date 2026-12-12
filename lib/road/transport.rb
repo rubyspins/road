@@ -22,6 +22,19 @@ class Road
       @server = nil
       @ios = {}
       @rbuf = String.new(capacity: 16384, encoding: Encoding::BINARY)
+      @write_wait = 5.0
+      @wake_r, @wake_w = IO.pipe # SIGTERM writes here, so a select in progress returns
+    end
+
+    # Ends a wait in progress; safe in a signal trap.
+    def wake
+      @wake_w.write_nonblock(".", exception: false)
+    end
+
+    attr_writer :write_wait
+
+    def unlisten
+      @ios.delete(@server.fileno) if @server
     end
 
     def listen(server)
@@ -30,8 +43,12 @@ class Road
     end
 
     def wait(timeout)
-      ready = IO.select(@ios.values, nil, nil, timeout)
-      ready.nil? ? [] : ready[0].map(&:fileno)
+      ready = IO.select(@ios.values + [@wake_r], nil, nil, timeout)
+      return [] if ready.nil?
+      if ready[0].delete(@wake_r)
+        @wake_r.read_nonblock(64, exception: false)
+      end
+      ready[0].map(&:fileno)
     end
 
     def accept
@@ -49,9 +66,19 @@ class Road
       nil
     end
 
+    # Writes every byte, waiting up to write_wait seconds (5) per stall for a slow reader,
+    # as the native transport does.
     def write(fd, str)
-      @ios[fd].write(str)
-      true
+      io = @ios[fd]
+      while true
+        n = io.write_nonblock(str, exception: false)
+        if n == :wait_writable
+          return false unless IO.select(nil, [io], nil, @write_wait)
+          next
+        end
+        return true if n == str.bytesize
+        str = str.byteslice(n, str.bytesize - n)
+      end
     rescue SystemCallError, IOError
       false
     end
@@ -98,8 +125,10 @@ if RUBY_ENGINE == "spinel"
       }
       int road_read_status(void) { return road_read_state; }
 
-      /* Writes every byte, waiting up to 5 s per stall for a slow reader, as the
-         blocking IO#write did. Returns 1 when all went out. */
+      /* Writes every byte, waiting up to road_write_wait_ms (5 s; less while the
+         server stops) per stall for a slow reader. Returns 1 when all went out. */
+      static int road_write_wait_ms = 5000;
+      int road_set_write_wait(int ms) { road_write_wait_ms = ms < 0 ? 0 : ms; return 0; }
       int road_write(int fd, const char *buf, long len) {
         long off = 0;
         while (off < len) {
@@ -112,7 +141,8 @@ if RUBY_ENGINE == "spinel"
           if (n < 0 && errno == EINTR) continue;
           if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             struct pollfd p; p.fd = fd; p.events = POLLOUT; p.revents = 0;
-            if (poll(&p, 1, 5000) > 0) continue;
+            int r = poll(&p, 1, road_write_wait_ms);
+            if (r > 0 || (r < 0 && errno == EINTR)) continue; /* a signal is not a slow reader */
           }
           return 0;
         }
@@ -149,6 +179,7 @@ if RUBY_ENGINE == "spinel"
         return n < 0 ? 0 : n;   /* a signal wakes the loop so traps run */
       }
       int road_poll_fd(int i) { return road_events[i].data.fd; }
+      int road_poll_del(int set, int fd) { return epoll_ctl(set, EPOLL_CTL_DEL, fd, NULL); }
       int road_accept(int lfd) {
         int fd;
         do { fd = accept4(lfd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC); } while (fd < 0 && errno == EINTR);
@@ -173,6 +204,11 @@ if RUBY_ENGINE == "spinel"
         return n < 0 ? 0 : n;
       }
       int road_poll_fd(int i) { return (int)road_events[i].ident; }
+      int road_poll_del(int set, int fd) {
+        struct kevent k;
+        EV_SET(&k, fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+        return kevent(set, &k, 1, NULL, 0, NULL);
+      }
       int road_accept(int lfd) {
         int fd;
         do { fd = accept(lfd, NULL, NULL); } while (fd < 0 && errno == EINTR);
@@ -198,6 +234,8 @@ if RUBY_ENGINE == "spinel"
     ffi_func :road_poll_add, [:int, :int, :int], :int
     ffi_func :road_poll_wait, [:int, :int], :int
     ffi_func :road_poll_fd, [:int], :int
+    ffi_func :road_poll_del, [:int, :int], :int
+    ffi_func :road_set_write_wait, [:int], :int
   end
 
   class Road
@@ -240,6 +278,20 @@ if RUBY_ENGINE == "spinel"
 
       def write(fd, str)
         RoadNet.road_write(fd, str, str.bytesize) == 1
+      end
+
+      # Seconds a write waits for a reader that has stopped reading.
+      def write_wait=(seconds)
+        RoadNet.road_set_write_wait((seconds * 1000).to_i)
+      end
+
+      # A signal already ends kevent and epoll_wait early (EINTR).
+      def wake = nil
+
+      # Stops watching the listener (the server is stopping); the caller closes it.
+      def unlisten
+        RoadNet.road_poll_del(@set, @listener) if @listener >= 0
+        @listener = -1
       end
 
       # close(2) also drops the descriptor from the epoll/kqueue set.

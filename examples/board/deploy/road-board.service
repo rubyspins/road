@@ -11,10 +11,12 @@ ExecStart=/opt/road/bin/board-server serve
 Environment=BIND=@BIND@
 Environment=PORT=@PORT@
 Environment=WORKERS=@WORKERS@
+Environment=SHUTDOWN_TIMEOUT=5
 Environment=BOARD_DB=/var/lib/road-board/board.sqlite3
 Environment=BOARD_SEED=10000
 Restart=always
 RestartSec=2
+KillMode=mixed
 DynamicUser=yes
 StateDirectory=road-board
 MemoryMax=256M

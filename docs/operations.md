@@ -1,0 +1,140 @@
+# Running Road::Server: start, stop, restart
+
+What the server promises when it starts, when it is told to stop, and when one of its
+processes dies. `probes/lifecycle/check.rb` checks every promise below against a real
+server on loopback, on CRuby and on the native build. The two outputs must match.
+
+## Processes
+
+`WORKERS=1` with no jobs is one process: it listens and serves. With `WORKERS` above 1,
+or with any `every` job, a parent process listens, forks the workers and one jobs
+process, and supervises them. The parent serves nothing.
+
+## Ready
+
+The listening socket is open before the `listening on HOST:PORT workers=N` line is
+printed and before any worker is forked. From then on, connections queue in the kernel's
+backlog, so a client never sees a refused connection during start-up. If a proxy or load
+balancer checks health, give the app a cheap route of its own (`get "/up" { { ok: true } }`),
+and keep work such as migrations out of it. Migrations run before the server starts
+(`app migrate` as systemd's `ExecStartPre`; see [deploy-many-apps.md](deploy-many-apps.md)).
+
+## Stopping: SIGTERM
+
+SIGTERM starts a graceful stop with a deadline of `SHUTDOWN_TIMEOUT` seconds (default 5).
+Each worker does the following:
+
+1. It stops accepting. The worker closes its copy of the listener, and the parent closes
+   its own, so new connections are refused once every worker has closed. A replacement
+   process can bind the port again immediately.
+2. It closes what is idle: keep-alive connections with no request under way.
+3. It closes WebSockets. Each gets a close frame with code 1001 (going away), and its
+   handler's `closed` runs.
+4. It finishes what is under way, until the deadline:
+   - A request whose handler is running gets its whole response.
+   - A request still arriving, including a large upload, is answered if the rest arrives
+     before the deadline.
+   - A file response being read is sent in full.
+
+   A connection closes after its last response, even if it asked for keep-alive.
+5. It exits 0 when nothing is left, or at the deadline. Whatever is left at the deadline
+   is cancelled:
+   - An upload that has not fully arrived never reaches the app. Its temporary file is
+     removed, and its client gets no response.
+   - A download whose client stopped reading is cut. The client receives fewer bytes than
+     the `Content-Length` header announced, so an HTTP client reports an error instead
+     of saving a short file.
+
+The jobs process lets a job that is already running finish, and starts no other.
+
+The parent passes SIGTERM to its workers and the jobs process and waits for them. A
+process still running one second after the deadline is killed with SIGKILL, and the
+parent logs `process PID still running ... killing it` to stderr. The parent then
+exits 0. Repeated SIGTERMs change nothing. This matters because systemd's default
+`KillMode=control-group` sends SIGTERM to every process of the unit, and the parent
+passes on another.
+
+### Measured stop times
+
+The probe sets `SHUTDOWN_TIMEOUT=2`. Times run from the first SIGTERM to the parent's exit
+and are the same on CRuby and native within a few hundredths of a second (December 2026,
+Spinel 2cee0d01). Linux amd64 ran emulated in Docker on the same Mac.
+
+| What was open at SIGTERM | macOS arm64 | Linux amd64 |
+| --- | --- | --- |
+| Idle keep-alive connection, 1 / 2 workers | 0.01 s / 0.04 s | 0.01 s / 0.03 s |
+| Handler sleeping 0.8 s (response delivered) | 0.78–0.79 s | 0.80–0.83 s |
+| SIGTERM to every process at once, handler sleeping 0.8 s | 0.8 s, response delivered | 0.8 s, response delivered |
+| Upload stalled halfway (cancelled, temporary file removed) | 2.05 s | 2.03–2.06 s |
+| Download, client stopped reading, 2 workers | 3.0 s (deadline plus the parent's second) | 2.03 s |
+| Download, client stopped reading, 1 worker | 5.0 s (the write's stall limit) | 2.02 s |
+| WebSocket open (1001 sent) | 0.01–0.04 s | 0.01–0.03 s |
+| Job running 0.9 s (the job finishes) | 0.87 s | 0.93 s |
+| Worker killed: replacement serving | 1.03–1.07 s | 1.01–1.02 s |
+
+Over four start/stop cycles, the process and descriptor counts were the same every
+time, and no temporary file was left.
+
+### Limits
+
+- The app's code is not interrupted. A handler that runs past the deadline finishes in a
+  single-process server. In a multi-process server, the parent kills it one second
+  after the deadline, and its client gets no response.
+- With one worker and no parent, a write that is already waiting for a stalled reader
+  when SIGTERM arrives waits up to its 5 s stall limit. The server exits no later than
+  the deadline or that limit, whichever is later. During the stop, each further chunk
+  waits only for the time left.
+- On CRuby, a write now gives up after 5 s without progress, as the native build always
+  has. Before, a client that stopped reading held a CRuby worker indefinitely.
+- SIGKILL, an out-of-memory kill or a power cut skips all of this. The next start finds
+  the database as SQLite left it (committed or rolled back, never half written) and
+  stale upload files in `TMPDIR`. Point `TMPDIR` at a directory that is emptied on boot,
+  such as systemd's `PrivateTmp=yes`.
+
+## Deadlines for the service manager
+
+Give the service manager more time than the server needs: `SHUTDOWN_TIMEOUT` plus a
+couple of seconds.
+
+- **systemd:** `TimeoutStopSec` defaults to 90 s, which is enough. `KillMode=mixed` sends
+  SIGTERM to the parent only and SIGKILL to the whole unit at the timeout. The default
+  `KillMode=control-group` also works, because repeated SIGTERMs are ignored.
+- **docker / podman:** `stop` sends SIGTERM to PID 1 and SIGKILL after 10 s (`-t` changes
+  this). Keep `SHUTDOWN_TIMEOUT` under it, or raise `-t`. Run the binary as PID 1 or
+  under an init that forwards signals (`--init`).
+
+## Restart and deploy
+
+`systemctl restart` stops the old process and then starts the new one. Requests that
+arrive between the two are refused, and nginx answers them with 502. Road does not hand
+its listening socket to a new process. If those 502s matter, run two units of the app on
+two ports in one nginx `upstream` block and restart them one at a time. nginx then
+retries refused idempotent requests on the other unit (`proxy_next_upstream error`, the
+default). Both units must share the database safely and must not both run the same jobs.
+
+## A process that dies
+
+If a worker exits on its own (a crash, an out-of-memory kill), the parent logs
+`worker PID exited ...` and starts another after one second. The pause stops a worker
+that crashes at start-up from spinning the parent. In the meantime, the other workers
+keep serving. The killed worker's in-flight request is lost: its client sees the
+connection close with no response.
+
+If the jobs process dies, the parent starts another, also after one second.
+
+## Jobs: once per scheduler, at least once in practice
+
+`every` runs in exactly one jobs process, however many workers there are; the probe
+checks this with three workers. It does not run a job exactly once:
+
+- A job that is killed (by the deadline, a crash or a restart) runs again from the start
+  at its next interval, in a new process.
+- A deploy runs the old and the new jobs process one after the other, never at the same
+  time. A job that runs every N seconds can still run twice within N across a restart,
+  because the new process starts its own clock.
+- Two servers (two hosts, or a staging copy pointed at the same database) run their jobs
+  twice.
+
+So write jobs to be idempotent. Each run should do "whatever is still due" (select the
+rows not yet done and mark them inside one transaction), not "the next N", and should
+tolerate finding the work already done.

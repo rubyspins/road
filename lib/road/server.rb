@@ -21,7 +21,16 @@
 #
 # Limits for a public box: a head over MAX_HEAD bytes gets 431, a body over
 # MAX_BODY bytes (64 KiB; the MAX_BODY env var raises it, e.g. for uploads) gets 413, and a connection idle for IDLE_TIMEOUT seconds is
-# closed. SIGTERM exits 0 after stopping the workers.
+# closed.
+#
+# SIGTERM stops the server gracefully within SHUTDOWN_TIMEOUT seconds (5): each worker stops
+# accepting, closes idle keep-alive connections, sends open WebSockets a 1001 close,
+# finishes requests already being handled or still arriving (and file responses being
+# read), and exits 0 when none is left or the deadline passes. At the deadline, what is
+# left is cancelled: an unfinished upload never reaches the app and its temporary file is
+# removed, and a client that stopped reading a download gets fewer bytes than its
+# Content-Length. The parent kills a worker or job still running one second after the
+# deadline. A repeated SIGTERM changes nothing. docs/operations.md has the details.
 require "socket"
 require_relative "../road"
 require_relative "transport"
@@ -48,14 +57,19 @@ class Road
       headers.match?(CONNECTION_CLOSE)
     end
 
-    # Builds a server from BIND, PORT, WORKERS, IDLE_TIMEOUT, MAX_BODY and SPOOL_AT in ENV.
+    SHUTDOWN_TIMEOUT = 5.0
+
+    # Builds a server from BIND, PORT, WORKERS, IDLE_TIMEOUT, MAX_BODY, SPOOL_AT and
+    # SHUTDOWN_TIMEOUT in ENV.
     def self.from_env(handler)
       new(handler, ENV.fetch("BIND", "127.0.0.1"), ENV.fetch("PORT", "4592").to_i,
           ENV.fetch("WORKERS", "1").to_i, ENV.fetch("IDLE_TIMEOUT", "10").to_f,
-          ENV.fetch("MAX_BODY", MAX_BODY.to_s).to_i, Road::SPOOL_AT)
+          ENV.fetch("MAX_BODY", MAX_BODY.to_s).to_i, Road::SPOOL_AT,
+          ENV.fetch("SHUTDOWN_TIMEOUT", SHUTDOWN_TIMEOUT.to_s).to_f)
     end
 
-    def initialize(handler, host, port, workers, idle_timeout = 10.0, max_body = MAX_BODY, spool_at = Road::SPOOL_AT)
+    def initialize(handler, host, port, workers, idle_timeout = 10.0, max_body = MAX_BODY, spool_at = Road::SPOOL_AT,
+                   shutdown_timeout = SHUTDOWN_TIMEOUT)
       @handler = handler
       @host = host
       @port = port
@@ -68,6 +82,10 @@ class Road
       @upgrade = nil
       @spools = {} # fd => Spool, for bodies still arriving
       @file = nil  # set by drain when a response's file must be streamed next
+      @shutdown_timeout = shutdown_timeout
+      @stopping = false # set by SIGTERM
+      @stop_at = 0.0    # the deadline, set with @stopping
+      @net = nil        # the event loop's transport, woken by SIGTERM
     end
 
     # Runs the block every seconds, first after that long, in one process of its own beside
@@ -225,6 +243,11 @@ class Road
     def stream_file(net, fd, path)
       source = Road::Chunks.new("", path, true) # each chunk is written before the next read
       while (chunk = source.read)
+        if @stopping
+          left = @stop_at - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          return false if left <= 0
+          net.write_wait = left
+        end
         return false unless net.write(fd, chunk)
       end
       true
@@ -245,12 +268,23 @@ class Road
         net = Road::SelectTransport.new
       end
       net.listen(server)
+      @net = net
       listener = server.fileno
       bufs = {}
       seen = {}
       tick = @idle_timeout < 1.0 ? @idle_timeout : 1.0
       next_sweep = Process.clock_gettime(Process::CLOCK_MONOTONIC) + tick
+      draining = false
       while true
+        if @stopping
+          unless draining
+            draining = true
+            begin_stop(net, server, bufs, seen)
+            listener = -1
+            tick = 0.05
+          end
+          break if bufs.empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= @stop_at
+        end
         ready = net.wait(tick)
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         if now >= next_sweep
@@ -284,8 +318,8 @@ class Road
               rest = serve_bytes(net, fd, pending.empty? ? chunk : pending + chunk)
             end
           end
-          if rest.nil?
-            close_conn(net, bufs, seen, fd)
+          if rest.nil? || (@stopping && rest.empty? && !@spools.key?(fd) && !@websockets.key?(fd))
+            close_conn(net, bufs, seen, fd) # while stopping, a connection closes after its last response
           else
             # A transport may reuse its read buffer, and rest can be that buffer or a
             # slice of it: keep a copy.
@@ -293,6 +327,29 @@ class Road
           end
         end
       end
+      finish_stop(net, bufs, seen)
+    end
+
+    # Stops accepting and closes what is idle: keep-alive connections with no request
+    # under way, and WebSockets (after a 1001 close). Connections in the middle of a
+    # request stay until it is answered or the deadline passes.
+    def begin_stop(net, server, bufs, seen)
+      net.unlisten
+      server.close rescue nil
+      net.write_wait = @shutdown_timeout
+      idle = []
+      bufs.each do |fd, buf|
+        socket = @websockets[fd]
+        socket.close(1001) if socket && !socket.closed?
+        idle << fd if socket || (buf.empty? && !@spools.key?(fd))
+      end
+      idle.each { |fd| close_conn(net, bufs, seen, fd) }
+    end
+
+    # Closes whatever is left when the worker stops at the deadline: an unfinished upload
+    # loses its temporary file and never reaches the app.
+    def finish_stop(net, bufs, seen)
+      bufs.keys.each { |fd| close_conn(net, bufs, seen, fd) }
     end
 
     def websocket_bytes(socket, chunk)
@@ -331,8 +388,9 @@ class Road
 
     # Listens and runs the event loop in @workers forked processes sharing the listener.
     # A block with yield inside fork is refused by Spinel, so fork calls a method.
-    # SIGTERM (systemd stop) exits 0; the parent first passes it on to its workers.
-    # The parent restarts a worker that exits on its own. Jobs (every) add one more process.
+    # SIGTERM (systemd stop) stops gracefully and exits 0; the parent passes it on to its
+    # workers and waits for them (stop_children). The parent restarts a worker that exits
+    # on its own. Jobs (every) add one more process.
     def run
       server = TCPServer.new(@host, @port)
       server.listen(BACKLOG)
@@ -342,15 +400,39 @@ class Road
         pids = []
         @workers.times { pids << fork { worker(server) } }
         pids << fork { work_jobs(server) } unless @jobs.empty?
-        Signal.trap("TERM") do
-          pids.each { |pid| Process.kill("TERM", pid) rescue nil }
-          pids.each { |pid| Process.wait(pid) rescue nil }
-          exit 0
-        end
+        Signal.trap("TERM") { stop_children(server, pids) }
         supervise(server, pids)
       else
         worker(server)
       end
+    end
+
+    # Closes the parent's copy of the listener, so new connections are refused once the
+    # workers have closed theirs, passes SIGTERM on, and waits for every child until one
+    # second after the deadline; a child still running then is killed. Exits 0.
+    def stop_children(server, pids)
+      return if @stopping
+      @stopping = true
+      server.close rescue nil
+      pids.each { |pid| Process.kill("TERM", pid) rescue nil }
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @shutdown_timeout + 1.0
+      live = pids.dup
+      until live.empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        live = live.reject { |pid| reaped?(pid) }
+        sleep 0.02 unless live.empty?
+      end
+      live.each do |pid|
+        $stderr.puts "process #{pid} still running #{@shutdown_timeout + 1.0} s after SIGTERM; killing it"
+        Process.kill("KILL", pid) rescue nil
+        Process.wait(pid) rescue nil
+      end
+      exit 0
+    end
+
+    def reaped?(pid)
+      !Process.wait(pid, Process::WNOHANG).nil?
+    rescue SystemCallError
+      true
     end
 
     # Replaces a worker that exits on its own (a crash, an OOM kill), after a one-second
@@ -367,21 +449,35 @@ class Road
       end
     end
 
-    # The jobs process: runs whatever is due, then sleeps until the next one is.
+    # The jobs process: runs whatever is due, then sleeps until the next one is. At SIGTERM
+    # a job already running finishes (the parent kills it one second after the deadline),
+    # and no other starts.
     def work_jobs(server)
-      Signal.trap("TERM") { exit 0 }
+      Signal.trap("TERM") { @stopping = true }
       server.close # only the workers accept
-      loop do
+      until @stopping
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        @jobs.each { |job| job.run if job.due <= now }
-        wait = @jobs.map { |job| job.due }.min - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        sleep wait if wait > 0
+        @jobs.each { |job| job.run if job.due <= now && !@stopping }
+        due = @jobs.map { |job| job.due }.min
+        while !@stopping && (wait = due - Process.clock_gettime(Process::CLOCK_MONOTONIC)) > 0
+          sleep(wait < 0.05 ? wait : 0.05)
+        end
       end
     end
 
+    # A worker: the event loop until it has stopped.
     def worker(server)
-      Signal.trap("TERM") { exit 0 }
+      Signal.trap("TERM") { stop_gracefully }
       event_loop(server)
+    end
+
+    # A repeated SIGTERM changes nothing: systemd's default KillMode=control-group sends one
+    # to every process of the unit, and the parent passes on another.
+    def stop_gracefully
+      return if @stopping
+      @stop_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @shutdown_timeout
+      @stopping = true
+      @net&.wake
     end
   end
 end
