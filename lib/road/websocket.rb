@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "base64"
 require "digest/sha1"
 
 class Road
@@ -14,9 +13,9 @@ class Road
       return nil unless connection.include?("upgrade") && request.header("sec-websocket-version") == "13"
 
       key = request.header("sec-websocket-key").to_s
-      return nil unless key.match?(/\A[A-Za-z0-9+\/]{22}==\z/) && Base64.strict_decode64(key).bytesize == 16
+      return nil unless key.match?(/\A[A-Za-z0-9+\/]{22}==\z/) && key.unpack1("m0").bytesize == 16
 
-      Base64.strict_encode64(Digest::SHA1.digest(key + GUID))
+      [Digest::SHA1.digest(key + GUID)].pack("m0") # base64 without the base64 gem
     rescue ArgumentError
       nil
     end
