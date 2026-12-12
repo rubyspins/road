@@ -419,3 +419,58 @@ uses weak comparison, accepts tag lists and the `*` wildcard, and ignores
 malformed values. A 304 keeps the ETag and cache metadata, with an empty body
 and no Content-Length. This helper handles application-provided validators
 and `If-None-Match` only. See [RFC 9110 §13.1.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.2).
+
+## A command line for the binary
+
+Require `road/cli` in the entry file to give a compiled service a small command line.
+A server that does not require it loads none of this. Commands and tasks are
+registered by name and dispatched by name: Road never scans files or calls a method
+named by user input.
+
+```ruby
+require_relative "../app"
+require_relative "../../../lib/road/server"
+require_relative "../../../lib/road/cli"
+require_relative "../../../lib/road/schema_status" # optional; needs road/sqlite
+
+cli = Road::CLI.new("board", revision: ENV.fetch("BOARD_REVISION", "dev"))
+cli.command("serve", "Serve HTTP until SIGTERM") { |args| Road::Server.from_env(Board.handler).run; 0 }
+cli.default("serve")                    # what runs with no arguments
+cli.command("db status", "Compare the schema with this build") do |args|
+  Road::SchemaStatus.report(ENV.fetch("BOARD_DB"), Posts::SCHEMA_VERSION)
+end
+cli.task("count", "Print the number of posts") { |args| puts Board::POSTS.count; 0 }
+cli.require_env("BOARD_DB")             # a doctor check
+cli.check("database") { File.exist?(ENV.fetch("BOARD_DB", "")) ? "" : "database file does not exist" }
+exit cli.run(ARGV)
+```
+
+| Command | What it does |
+| --- | --- |
+| no arguments | The `default` command, or a usage error when there is none |
+| `help` | Every command, sorted, with its summary |
+| `version` | `NAME REVISION`, `road VERSION`, `runtime spinel` (or `ruby X.Y.Z` on CRuby) and `spinel-pin`, the compiler revision this Road is verified on. Only the runtime line differs between CRuby and the binary |
+| `doctor` | Runs each check: `ok NAME` or `fail NAME: problem`, then a summary |
+| `task list`, `task NAME [ARGS]` | The application tasks |
+| `routes` | Registered with `cli.routes(App.router)`: every route from the routing table, sorted, with mounted prefixes and typed segments as declared. `HEAD /x (via GET)` marks the HEAD a GET route answers; an explicit `head` route has no mark |
+| a registered command | Its block, with the remaining arguments. A name may have several words (`db status`) |
+
+Exit statuses: 0 success, 1 a failed check or task, 2 a usage error (unknown command
+or task, wrong arguments). A command or task block gets the remaining arguments as an
+Array of Strings and returns its exit status. A check block returns `""` when the
+prerequisite holds, or a problem that names what is missing. Doctor prints the
+check's name and that problem, never an environment value, secret or database URL.
+`help`, `version` and `doctor` start no workers and run no migrations. An unknown
+command fails before any app command runs. Registering a command, task or check
+twice, or a command that would shadow `help`, `version`, `doctor` or `task`, raises
+`ArgumentError` at boot.
+
+`Road::SchemaStatus.read(path)` returns the database's `schema_info.version` (where
+Sequel and `Spinoff::Migration` keep it), 0 without that table, or -1 when the file is
+missing. `report(path, expected)` prints one line and returns 0 when the versions
+match, otherwise 1. It never creates the file and sets `PRAGMA query_only` before
+reading. Spinoff still opens the connection read-write, so SQLite may touch a WAL
+database's `-shm` file. Register `db migrate` only in apps whose binary owns its
+migrations.
+
+Probe: `probes/cli/app.rb`, driven by `probes/cli/check.rb` on both runtimes.
