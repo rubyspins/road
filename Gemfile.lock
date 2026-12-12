@@ -9,7 +9,7 @@ GIT
 PATH
   remote: .
   specs:
-    road (0.5.1)
+    road (0.5.2)
 
 GEM
   remote: https://rubygems.org/
@@ -35,7 +35,7 @@ CHECKSUMS
   iodine (0.8.7) sha256=de99f808a18faf42a64c2e93a755b7791caa11bf23c876e4c2686eddc1d9df22
   mini_portile2 (2.8.9) sha256=0cd7c7f824e010c072e33f68bc02d85a00aeb6fce05bb4819c03dfd3c140c289
   rack (3.2.9) sha256=8235c1d08f0c461bedcff4413bbeba888173e5b09e1332ae951c98f0ee460dcc
-  road (0.5.1)
+  road (0.5.2)
   spin-off (0.8.2)
   sqlite3 (2.10.2) sha256=f1ea68cd3287f8a49f39a088ac9e4bd0ef4e7f394c3d4a60dd4c7e44b0566964
   sqlite3 (2.10.2-arm64-darwin) sha256=5b0d235ea037e6dcd1b8387a19d73be571917db9f93044d35741cf933a21a37d
