@@ -1,0 +1,54 @@
+# Shared by bin/installed-pair and bin/starter-check (sourced, not run). Expects
+# ROAD_ROOT, SPINOFF_SOURCE, SPINOFF_REF and WORK. Builds the road gem from a clean
+# export of ROAD_ROOT's HEAD and spin-off from SPINOFF_REF, installs only those two
+# packages into a scratch GEM_HOME (third-party gems resolve from what is already
+# installed; nothing is downloaded or pushed), and defines the helpers below.
+fail() { echo "FAIL: $*" >&2; exit 1; }
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+# 1. Clean roots and packages.
+mkdir -p "$WORK/src/road" "$WORK/src/spinoff" "$WORK/packages"
+git -C "$ROAD_ROOT" archive HEAD | tar -x -C "$WORK/src/road"
+git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$SPINOFF_REF" "$SPINOFF_SOURCE" "$WORK/src/spinoff-git" 2> /dev/null
+git -C "$WORK/src/spinoff-git" archive HEAD | tar -x -C "$WORK/src/spinoff"
+echo "road:     $(git -C "$ROAD_ROOT" rev-parse --short=12 HEAD)$(git -C "$ROAD_ROOT" diff --quiet HEAD || echo ' (working tree has uncommitted changes, not included)')"
+echo "spin-off: $SPINOFF_REF $(git -C "$WORK/src/spinoff-git" rev-parse --short=12 HEAD)"
+(cd "$WORK/src/road" && gem build --quiet road.gemspec -o "$WORK/packages/road.gem" > /dev/null 2>&1)
+(cd "$WORK/src/spinoff" && gem build --quiet spinoff.gemspec -o "$WORK/packages/spin-off.gem" > /dev/null 2>&1)
+for gem in road spin-off; do
+  files=$(tar -xOf "$WORK/packages/$gem.gem" data.tar.gz | tar -tz | sort)
+  version=$(gem spec "$WORK/packages/$gem.gem" version 2>/dev/null | sed -n 's/^version: //p')
+  echo "$gem $version: $(echo "$files" | wc -l | tr -d ' ') files, sha256 $(sha "$WORK/packages/$gem.gem")"
+  echo "$files" > "$WORK/packages/$gem.files"
+done
+grep -qx "lib/spinoff/sqlite_gem.rb" "$WORK/packages/spin-off.files" || echo "note: spin-off package has no lib/spinoff/sqlite_gem.rb (a release before 0.8.2)"
+grep -qx "bin/road-build" "$WORK/packages/road.files" || fail "road package lacks bin/road-build"
+if grep -qEv '^(lib/.*|bin/road-build|README.md|CHANGELOG.md|LICENSE)$' "$WORK/packages/road.files"; then
+  fail "road package carries unexpected files"
+fi
+
+# 2. A scratch gem home holding only the two packages; everything else comes from the
+#    gems already installed, read-only.
+export GEM_HOME="$WORK/gems"
+export GEM_PATH="$GEM_HOME:$(gem env gempath 2>/dev/null)"
+gem install --local --no-document --quiet "$WORK/packages/road.gem" "$WORK/packages/spin-off.gem" > /dev/null 2>&1
+unset BUNDLE_GEMFILE BUNDLE_PATH BUNDLE_APP_CONFIG RUBYOPT RUBYLIB
+
+bundle_for() { # dir, gem lines...
+  local dir=$1; shift
+  mkdir -p "$dir"
+  { echo 'source "https://rubygems.org"'; printf '%s\n' "$@"; } > "$dir/Gemfile"
+  (cd "$dir" && BUNDLE_APP_CONFIG="$dir/.bundle" bundle install --local --quiet) || fail "bundle install in $dir"
+}
+in_bundle() { (cd "$1" && shift && BUNDLE_APP_CONFIG="$PWD/.bundle" bundle exec "$@"); }
+
+free_port() { ruby -rsocket -e 's = TCPServer.new("127.0.0.1", 0); print s.addr[1]; s.close'; }
+wait_port() { for _ in $(seq 1 100); do curl -s -o /dev/null "http://127.0.0.1:$1/" && return 0; sleep 0.1; done; fail "nothing on port $1"; }
+request() { # port method path [json]
+  if [ -n "${4:-}" ]; then
+    curl -s -o /tmp/ip.$$ -w '%{http_code}' -X "$2" -H 'content-type: application/json' -d "$4" "http://127.0.0.1:$1$3"
+  else
+    curl -s -o /tmp/ip.$$ -w '%{http_code}' -X "$2" "http://127.0.0.1:$1$3"
+  fi
+  echo " $2 $3 $(cat /tmp/ip.$$)"; rm -f /tmp/ip.$$
+}

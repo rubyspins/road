@@ -36,6 +36,10 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
   clean exports, installs only those packages into a scratch gem home, and runs
   examples/installed on Rack and natively from that bundle (no downloads, no pushes).
   Pass a spinoff checkout and tag to try another spin-off release.
+- `SPINEL_ROOT=... bin/starter-check` does the same for examples/starter: the starter's own
+  `bin/check`, then a replay on Rack and natively compared with
+  exercises/starter/expected/base.txt. `bin/starter-check --exercise DIR` grades a
+  submission of the starter exercise (exercises/starter/README.md).
 - `Road::SPINEL` in lib/road/version.rb is the Spinel revision a release is verified on;
   moving it is a Changed line in the CHANGELOG.
 
@@ -43,7 +47,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 
 - Ruby 4.0.10 and Bundler 4.1.0, which run the whole toolchain (no Python needed)
 - a C toolchain and SQLite development headers
-- Spinel, built from [shogi-dojo/spinel](https://github.com/shogi-dojo/spinel) commit [`c12e1d7d8c8bb7a70fe3f1b9737e17f13d54606c`](https://github.com/shogi-dojo/spinel/tree/c12e1d7d8) following its build instructions. Build the compiler and its runtime packages from that checkout, then set `SPINEL_ROOT` to its absolute directory. The default is a sibling checkout named `spinel`.
+- Spinel, built from [shogi-dojo/spinel](https://github.com/shogi-dojo/spinel) commit [`2cee0d0120746651d799d2841bee69864037b041`](https://github.com/shogi-dojo/spinel/tree/2cee0d0120) (`Road::SPINEL` in lib/road/version.rb) following its build instructions. Build the compiler and its runtime packages from that checkout, then set `SPINEL_ROOT` to its absolute directory. The default is a sibling checkout named `spinel`.
 - optional: `k6` for load tests (`brew install k6`)
 
 ## Verify

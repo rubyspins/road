@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs the app's test on CRuby, builds the service and the test natively with road-build,
+# and runs the native test. Run it from anywhere; it works in the app's directory.
+#
+#   SPINEL_ROOT=/path/to/spinel bin/check          # SPINEL_ROOT unset: CRuby only
+set -eu
+cd "$(dirname "$0")/.."
+export LANG="${LANG:-en_US.UTF-8}"
+mkdir -p build
+
+echo "ruby:   $(bundle exec ruby test/app_test.rb | tail -n 1)"
+if [ -z "${SPINEL_ROOT:-}" ]; then
+  echo "native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)"
+  exit 0
+fi
+bundle exec road-build server.rb -o build/inventory > build/inventory.build.log 2>&1 \
+  || { tail -n 5 build/inventory.build.log; exit 1; }
+bundle exec road-build test/app_test.rb -o build/app_test > build/app_test.build.log 2>&1 \
+  || { tail -n 5 build/app_test.build.log; exit 1; }
+echo "build:  $(tail -n 1 build/inventory.build.log | sed 's#.*/build/#build/#')"
+echo "native: $(build/app_test | tail -n 1)"

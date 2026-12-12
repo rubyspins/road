@@ -10,6 +10,15 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- examples/starter: an inventory service to start an app from, using only the packaged gems. It has a Spinoff migration, `GET /items/:id` and `POST /items` with explicit 404/422 errors, a test that runs on CRuby and natively, `bin/check`, a short AGENTS.md, and a FILES list with the names to change. docs/getting-started.md points to it.
+- `bin/starter-check` installs the road and spin-off packages and copies the starter into a path with spaces. It runs the starter's `bin/check`, then replays create, invalid input, fetch, missing, a restart and migrating again on Rack and natively. exercises/starter holds the starter exercise (a unique-SKU ticket) with its expected replay; `bin/starter-check --exercise DIR` grades a submission.
+
+### Fixed
+
+- DEVELOPING.md named an old Spinel commit; it now names `Road::SPINEL`'s.
+
 ### Changed
 
 - The documented spin-off requirement is `">= 0.8.3", "< 0.9"`, and Road's own bundle uses spin-off v0.8.3. spin-off 0.8.3 fixes native connections that, after a write refused with "database is locked", stayed unable to write and read an old snapshot once the lock was gone (shogi-dojo/spinoff#16).
