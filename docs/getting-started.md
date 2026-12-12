@@ -7,7 +7,7 @@ Road needs Ruby 3.3 or newer. Neither gem is on rubygems.org yet, so take the re
 ```ruby
 source "https://rubygems.org"
 
-gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.5.1"
+gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.5.2"
 # only if the app uses Road::SQLite or Spinoff datasets:
 gem "spin-off", git: "https://github.com/shogi-dojo/spinoff.git", tag: "v0.8.2"
 gem "rack", "~> 3.2"   # to run on CRuby, with a server such as puma
