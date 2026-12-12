@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
 ### Changed
 
 - SIGTERM stops `Road::Server` gracefully within `SHUTDOWN_TIMEOUT` seconds (default 5). Workers stop accepting, close idle keep-alive connections, send WebSockets a 1001 close, and finish requests under way, including uploads still arriving and file responses being read. Whatever is left at the deadline is cancelled: an unfinished upload never reaches the app and its temporary file is removed. The parent waits for its workers and kills one still running a second after the deadline. The jobs process lets a running job finish and starts no other. A repeated SIGTERM, as systemd's default KillMode sends, changes nothing. Before, every process exited at once, cutting responses, downloads and jobs, closing WebSockets without a close frame, and leaving upload temporary files behind. docs/operations.md covers readiness, deadlines, restarts and job idempotence.
@@ -195,7 +197,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/shogi-dojo/road/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/shogi-dojo/road/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/shogi-dojo/road/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/shogi-dojo/road/compare/v0.4.0...v0.4.1
