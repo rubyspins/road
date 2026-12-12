@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Fixed
+
+- On CRuby, overlapping Rack calls and nested `App.call`s each keep their own request context. Before, a request that overlapped another could read the other request's path, params and session, and send an empty body. Native builds are unchanged and still run one request at a time per process.
+
 ## [0.4.1] - 2026-12-12
 
 ### Added

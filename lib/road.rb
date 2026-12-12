@@ -942,7 +942,26 @@ end
 
     private
 
+    # Native: one context per process, as the event loop serves one request at a time.
+    # CRuby: each call gets its own context for this thread, and the caller's comes back
+    # afterwards, so overlapping Rack threads and nested calls never see each other's
+    # request. The branch folds away before Spinel analyses it, so no Thread is linked.
     def dispatch(req, res)
+      if RUBY_ENGINE == "spinel"
+        run(req, res)
+      else
+        local = Thread.current
+        outer = local[:road_context]
+        local[:road_context] = Context.new
+        begin
+          run(req, res)
+        ensure
+          local[:road_context] = outer
+        end
+      end
+    end
+
+    def run(req, res)
       start = @log_requests ? now : 0.0
       ctx = CURRENT
       ctx.req = req
@@ -1101,9 +1120,9 @@ end
 
   NO_SESSIONS = SessionStore.new
 
-  # The request in flight and its response. A Road process serves one request at a
-  # time (each native worker is a single-threaded event loop), so one context per
-  # process is enough, and the helpers below reach it without a receiver.
+  # The request in flight and its response; the helpers below reach it through
+  # CURRENT without a receiver. A native worker is a single-threaded event loop that
+  # serves one request at a time, so there CURRENT is one context per process.
   class Context
     attr_accessor :req, :res, :store, :session, :session_json
 
@@ -1116,7 +1135,47 @@ end
     end
   end
 
-  CURRENT = Context.new
+  if RUBY_ENGINE == "spinel"
+    CURRENT = Context.new
+  else
+    # CRuby: CURRENT reads and writes the context of the calling thread (set by the
+    # router for each request), so a threaded Rack server cannot mix up requests.
+    # Outside a request it falls back to one shared context, as before.
+    class ThreadContext
+      def initialize
+        @shared = Context.new
+      end
+
+      def current = Thread.current[:road_context] || @shared
+
+      def req = current.req
+      def req=(value)
+        current.req = value
+      end
+
+      def res = current.res
+      def res=(value)
+        current.res = value
+      end
+
+      def store = current.store
+      def store=(value)
+        current.store = value
+      end
+
+      def session = current.session
+      def session=(value)
+        current.session = value
+      end
+
+      def session_json = current.session_json
+      def session_json=(value)
+        current.session_json = value
+      end
+    end
+
+    CURRENT = ThreadContext.new
+  end
 
   # Route blocks are written in the app's class body, so self in them is the app
   # class: these class methods are what a block calls as params, json, halt...

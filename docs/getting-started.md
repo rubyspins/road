@@ -63,8 +63,16 @@ bundle exec rackup -p 4593
 curl http://127.0.0.1:4593/hello/Ada
 ```
 
-Run one thread per process (`puma -t 1:1`, `iodine -t 1`, or any forking server): Road
-keeps the request in flight in one place per process, as its native server does.
+Run one thread per process, as the native server does, and scale with processes:
+
+```sh
+bundle exec puma -t 1:1 -w 4 -p 4593 config.ru   # or iodine -t 1, or any forking server
+```
+
+On CRuby each Rack call keeps its own request context, so overlapping threads or a
+route that calls another app never see each other's request (`probes/rack/isolation.rb`).
+That covers Road's router and helpers only. Your database connections and
+application state still assume one request at a time per process, so keep one thread.
 
 ## Build the native binary
 
