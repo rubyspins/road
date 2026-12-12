@@ -2,11 +2,37 @@
 
 ## Install
 
-Road needs Ruby 3.3 or newer. Add it to the app's Gemfile:
+Road needs Ruby 3.3 or newer. Neither gem is on rubygems.org yet, so take the release tags:
 
 ```ruby
-gem "road", "~> 0.2"
-gem "spin-off", "~> 0.2" # only if the app uses Road::SQLite or Spinoff datasets
+source "https://rubygems.org"
+
+gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.5.1"
+# only if the app uses Road::SQLite or Spinoff datasets:
+gem "spin-off", git: "https://github.com/shogi-dojo/spinoff.git", tag: "v0.8.2"
+gem "rack", "~> 3.2"   # to run on CRuby, with a server such as puma
+gem "puma"
+```
+
+Once published, the same pair is `gem "road", "~> 0.5"` and
+`gem "spin-off", ">= 0.8.2", "< 0.9"`. spin-off 0.8.2 is the first release a native build
+accepts beside `net/http` or `uri`; 0.2.0, the release Road pinned before, has no
+migrations. Without spin-off, `require "road/sqlite"` raises a LoadError that names the gem.
+
+[examples/installed](../examples/installed) is the smallest app using both. Copy its three
+files into a directory with the Gemfile above, then:
+
+```sh
+bundle install
+bundle info road
+bundle info spin-off
+bundle exec ruby server.rb migrate
+bundle exec puma -t 1:1 -b tcp://127.0.0.1:4593 config.ru
+curl -s -X POST -H 'content-type: application/json' -d '{"title":"First"}' http://127.0.0.1:4593/notes
+
+SPINEL_ROOT=~/spinel bundle exec road-build server.rb -o build/app
+build/app migrate
+PORT=4593 build/app serve           # BIND defaults to 127.0.0.1
 ```
 
 For native builds, build Spinel from the commit in `Road::SPINEL` (lib/road/version.rb),

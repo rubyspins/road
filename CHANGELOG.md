@@ -10,6 +10,16 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- `bin/installed-pair` proves the road and spin-off gems work together once installed. It builds both from clean exports, installs only the packages into a scratch gem home, and runs `examples/installed` (POST, GET, missing, duplicate, restart) on Rack and as a native binary from that bundle. It also checks Road alone, spin-off alone, and that `road-build` refuses another compiler revision.
+- `examples/installed`: the smallest app using Road and Spinoff from their gems.
+
+### Changed
+
+- `require "road/sqlite"` without the spin-off gem raises a LoadError that names the gem and the version to add, on CRuby. It used to fail with `cannot load such file -- spinoff/sqlite`. When a native build fails and the bundle has no spin-off, `road-build` says so.
+- The documented spin-off requirement is `">= 0.8.2", "< 0.9"` (was `"~> 0.2"`), and Road's own bundle uses spin-off v0.8.2 (was v0.2.0). docs/getting-started.md shows the Gemfile with release tags until the gems are published.
+
 ## [0.5.1] - 2026-12-12
 
 ### Fixed
