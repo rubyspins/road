@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-12
+
 ### Added
 
 - `bin/installed-pair` proves the road and spin-off gems work together once installed. It builds both from clean exports, installs only the packages into a scratch gem home, and runs `examples/installed` (POST, GET, missing, duplicate, restart) on Rack and as a native binary from that bundle. It also checks Road alone, spin-off alone, and that `road-build` refuses another compiler revision.
@@ -213,7 +215,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/shogi-dojo/road/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/shogi-dojo/road/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/shogi-dojo/road/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/shogi-dojo/road/compare/v0.4.2...v0.4.3
