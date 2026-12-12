@@ -20,7 +20,10 @@ a write refused with "database is locked" could leave the connection unable to w
 after the lock was gone, before 0.8.2 a build that also loads `net/http` or `uri` was
 refused, and 0.2.0, the release Road pinned before, has no migrations. Without spin-off, `require "road/sqlite"` raises a LoadError that names the gem.
 
-[examples/installed](../examples/installed) is the smallest app using both. Copy its three
+[examples/starter](../examples/starter) is the app to start from: an inventory service
+with a migration, GET and POST, explicit errors, a test that runs on both runtimes and a
+`bin/check`. Copy the files its `FILES` lists. [examples/installed](../examples/installed)
+is the smallest app using both gems. Copy its three
 files into a directory with the Gemfile above, then:
 
 ```sh

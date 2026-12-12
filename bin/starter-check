@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# The starter smoke test, and the grader of the starter exercise (exercises/starter).
+#
+#   SPINEL_ROOT=/path/to/spinel bin/starter-check                  # examples/starter
+#   SPINEL_ROOT=/path/to/spinel bin/starter-check --exercise DIR   # a submission
+#
+# Installs the road (this checkout's HEAD) and spin-off (v0.8.3) packages into a scratch
+# gem home, as bin/installed-pair does, and copies the app into a directory whose path
+# has spaces, with a Gemfile that takes the installed packages instead of the release
+# tags. Then:
+#
+#   1. the app's own bin/check: its test on CRuby, road-build as the README says, the
+#      test natively;
+#   2. an independent replay on Rack (puma, one thread) and the native binary: create,
+#      invalid input, fetch, missing, a restart, and migrate again. With --exercise also
+#      duplicate SKUs and an upgrade of a database the starter made. Rack and native
+#      must answer identically, and as exercises/starter/expected/*.txt says.
+#
+# Prints a report and exits non-zero on the first mismatch; the scratch directory is kept.
+set -euo pipefail
+export LANG="${LANG:-en_US.UTF-8}"
+ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+MODE=base
+SOURCE="$ROAD_ROOT/examples/starter"
+if [ "${1:-}" = "--exercise" ]; then
+  MODE=sku
+  SOURCE=$(cd "${2:?usage: bin/starter-check [--exercise DIR]}" && pwd)
+fi
+SPINOFF_SOURCE=https://github.com/shogi-dojo/spinoff.git
+SPINOFF_REF=v0.8.3
+: "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/starter-check.XXXXXX")
+WORK=$(cd "$WORK" && pwd -P)
+echo "work: $WORK"
+. "$ROAD_ROOT/bin/support/installed-gems.sh"
+
+# The app, copied into a path with spaces without its build output, bundle, git
+# repository or databases.
+APP="$WORK/my apps/inventory"
+mkdir -p "$APP"
+(cd "$SOURCE" && tar -cf - --exclude ./build --exclude ./.bundle --exclude ./.git \
+  --exclude '*.sqlite3' --exclude '*.sqlite3-*' .) | (cd "$APP" && tar -xf -)
+bundle_for "$APP" 'gem "road"' 'gem "spin-off", ">= 0.8.3", "< 0.9"' 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
+echo "app: $(cd "$APP" && find . -type f ! -path './.bundle/*' ! -name 'Gemfile*' | wc -l | tr -d ' ') files from $(basename "$SOURCE") into \"my apps/inventory\""
+
+# 1. The app's own check, verbatim.
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" SPINEL_ROOT="$SPINEL_ROOT" bin/check) | tee "$WORK/check.txt"
+[ "$(grep -c 'all checks pass' "$WORK/check.txt")" = 2 ] || fail "bin/check did not pass on both runtimes"
+if grep -qi refus "$APP"/build/*.build.log; then fail "native build has refusals"; fi
+
+# 2. The replay.
+# request, with the JSON body's keys sorted: key order is the app's choice.
+json() { # port method path [json]
+  request "$@" | ruby -rjson -e 'sort = ->(v) { v.is_a?(Hash) ? v.sort.to_h.transform_values(&sort) : v.is_a?(Array) ? v.map(&sort) : v }
+    line = $stdin.read.chomp; head = line.split(" ", 4)
+    body = begin; JSON.generate(sort.(JSON.parse(head[3].to_s))); rescue JSON::ParserError; head[3]; end
+    puts [head[0], head[1], head[2], body].join(" ")'
+}
+scenario() { # port
+  if [ "$MODE" = sku ]; then
+    json "$1" GET /items/1
+    json "$1" POST /items '{"sku":"PEN-1","name":"Pen","quantity":3}'
+    json "$1" POST /items '{"sku":"PEN-1","name":"Another pen","quantity":1}'
+    json "$1" POST /items '{"sku":"ÉN-鉛筆","name":"鉛筆 ünïcode"}'
+    json "$1" POST /items '{"name":"No SKU","quantity":1}'
+    json "$1" POST /items '{"sku":" ","name":"Blank SKU"}'
+  else
+    json "$1" POST /items '{"name":"Pen","quantity":3}'
+    json "$1" POST /items '{"name":"鉛筆 ünïcode"}'
+  fi
+  json "$1" POST /items '{"name":" ","quantity":-1}'
+  json "$1" POST /items '{"name":"Pen","quantity":"3"}'
+  json "$1" POST /items '[1,2]'
+  json "$1" GET /items/2
+  json "$1" GET /items/99
+  json "$1" GET /nowhere
+}
+after_restart() {
+  json "$1" GET /items/2
+  if [ "$MODE" = sku ]; then
+    json "$1" POST /items '{"sku":"AFTER-1","name":"After restart","quantity":1}'
+  else
+    json "$1" POST /items '{"name":"After restart","quantity":1}'
+  fi
+}
+
+run_rack() {
+  local port; port=$(free_port)
+  (cd "$APP" && INVENTORY_DB="$1" BUNDLE_APP_CONFIG="$APP/.bundle" exec bundle exec puma -q -t 1:1 -w 0 -b "tcp://127.0.0.1:$port" config.ru > "$WORK/puma.log" 2>&1) &
+  SERVER=$!
+  wait_port "$port"; PORT=$port
+}
+run_native() {
+  local port; port=$(free_port)
+  (cd "$APP" && INVENTORY_DB="$1" PORT=$port WORKERS=1 exec build/inventory > "$WORK/native.log" 2>&1) &
+  SERVER=$!
+  wait_port "$port"; PORT=$port
+}
+stop() { kill -TERM "$SERVER"; wait "$SERVER" 2>/dev/null || true; }
+trap 'kill -KILL ${SERVER:-} 2>/dev/null || true' EXIT
+migrate() { # runtime db
+  if [ "$1" = rack ]; then
+    (cd "$APP" && INVENTORY_DB="$2" BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby server.rb migrate)
+  else
+    (cd "$APP" && INVENTORY_DB="$2" build/inventory migrate)
+  fi
+}
+# A database the starter made, with one row, for the exercise's upgrade.
+starter_db() { # path
+  sqlite3 "$1" "PRAGMA journal_mode = wal;
+    CREATE TABLE schema_info (version integer DEFAULT (0) NOT NULL); INSERT INTO schema_info VALUES (1);
+    CREATE TABLE \`items\` (\`id\` integer NOT NULL PRIMARY KEY AUTOINCREMENT, \`name\` varchar(255) NOT NULL, \`quantity\` integer DEFAULT (0) NOT NULL);
+    INSERT INTO items (name, quantity) VALUES ('Made by the starter', 5);" > /dev/null
+}
+
+for runtime in rack native; do
+  db="$WORK/$runtime.sqlite3"
+  rm -f "$db"*
+  out="$WORK/$runtime.txt"
+  [ "$MODE" = sku ] && starter_db "$db"
+  migrate $runtime "$db" | sed "s#$WORK/$runtime#DB#" > "$out"
+  run_$runtime "$db"; scenario "$PORT" >> "$out"; stop
+  run_$runtime "$db"; echo "-- restart" >> "$out"; after_restart "$PORT" >> "$out"; stop
+  echo "-- migrate again" >> "$out"
+  migrate $runtime "$db" | sed "s#$WORK/$runtime#DB#" >> "$out"
+done
+cat "$WORK/rack.txt"
+diff -u "$WORK/rack.txt" "$WORK/native.txt" || fail "Rack and native answers differ"
+diff -u "$ROAD_ROOT/exercises/starter/expected/$MODE.txt" "$WORK/rack.txt" || fail "answers differ from exercises/starter/expected/$MODE.txt"
+echo "replay: Rack and native identical ($(wc -l < "$WORK/rack.txt" | tr -d ' ') lines), as expected/$MODE.txt"
+echo "starter check: all checks pass"

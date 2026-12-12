@@ -1,0 +1,59 @@
+# Inventory: a tiny Road service with one SQLite table. Literal requires only, so the same
+# files run on CRuby (Rack) and compile into a native binary with road-build.
+#
+#   GET  /items/:id   200 {"id":1,"name":"Pen","quantity":3}, 404 {"error":"not_found"}
+#   POST /items       {"name":"Pen","quantity":3} -> 201 the item;
+#                     422 {"error":"invalid","fields":{...}} for bad input
+require "road"
+require "spinoff"
+require_relative "db/migrations"
+
+module Inventory
+  @db = nil
+  @path = nil
+
+  # The database file: INVENTORY_DB, or inventory.sqlite3 in the current directory.
+  def self.path = @path ||= ENV.fetch("INVENTORY_DB", "inventory.sqlite3")
+
+  # Points the app at another file before its first query (tests use a throwaway one).
+  def self.path=(path)
+    @path = path
+  end
+
+  # One connection per process, opened on first use (after any fork).
+  def self.db
+    @db ||= Spinoff.sqlite(path, journal_mode: "wal", busy_timeout: 2000, foreign_keys: true)
+  end
+
+  # Applies pending migrations; returns the schema version.
+  def self.migrate = Spinoff::Migrator.run(db, Spinoff.migrations)
+
+  def self.item_json(row) = {id: row["id"], name: row["name"], quantity: row["quantity"]}
+end
+
+class InventoryApp < Road
+  on "/items" do
+    get "/:id(int)" do |id|
+      row = Inventory.db[:items].where(id: id).first
+      halt 404, {error: "not_found"} if row.nil?
+      Inventory.item_json(row)
+    end
+
+    post "" do
+      body = json_body
+      halt 422, {error: "invalid", fields: {body: "must be a JSON object"}} unless body.is_a?(Hash)
+      name = body["name"].is_a?(String) ? body["name"].strip : ""
+      quantity = body.key?("quantity") ? body["quantity"] : 0
+      fields = {}
+      fields[:name] = "is required" if name.empty?
+      fields[:quantity] = "must be a whole number, 0 or more" unless quantity.is_a?(Integer) && quantity >= 0
+      halt 422, {error: "invalid", fields: fields} unless fields.empty?
+      id = Inventory.db[:items].insert(name: name, quantity: quantity)
+      status 201
+      {id: id, name: name, quantity: quantity}
+    end
+  end
+
+  not_found { {error: "not_found"} }
+  error { |_e| {error: "internal"} }
+end
