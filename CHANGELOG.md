@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-12
+
 ### Fixed
 
 - On CRuby, overlapping Rack calls and nested `App.call`s each keep their own request context. Before, a request that overlapped another could read the other request's path, params and session, and send an empty body. Native builds are unchanged and still run one request at a time per process.
@@ -174,7 +176,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/shogi-dojo/road/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/shogi-dojo/road/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/shogi-dojo/road/compare/v0.3.3...v0.4.0
 [0.3.3]: https://github.com/shogi-dojo/road/compare/v0.3.2...v0.3.3
