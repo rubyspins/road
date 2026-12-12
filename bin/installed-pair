@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Proves the road and spin-off gems work together once installed, outside both source
+# trees: builds each gem from a clean export of its committed tree, installs only the
+# .gem files into a scratch GEM_HOME, makes fresh bundles that resolve third-party gems
+# (rack, sqlite3, puma) from what is already installed (--local: nothing is downloaded,
+# nothing is pushed), and then runs:
+#
+#   road alone        a JSON route; road/sqlite without spin-off names the missing gem
+#   spin-off alone    datasets, a migration and a restart
+#   the pair          examples/installed on Rack (puma, one thread) and as a native binary
+#                     from road-build: the same POST, GET, missing and duplicate requests,
+#                     then a restart, with identical status lines and JSON
+#   road-build        refuses a Spinel checkout at another revision, with the reason
+#
+#   SPINEL_ROOT=/path/to/spinel bin/installed-pair [SPINOFF_SOURCE] [SPINOFF_REF]
+#
+# SPINOFF_SOURCE is a spinoff git repository (path or URL; default
+# https://github.com/shogi-dojo/spinoff.git) and SPINOFF_REF the tag to build (default
+# v0.8.2); SPINOFF_REQUIREMENT replaces the app's spin-off requirement (default
+# ">= 0.8.2", "< 0.9") to try older releases. Road is this checkout's HEAD. Prints a report and exits non-zero on the first
+# mismatch; the scratch directory is printed and kept.
+set -euo pipefail
+export LANG="${LANG:-en_US.UTF-8}"
+ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SPINOFF_SOURCE=${1:-https://github.com/shogi-dojo/spinoff.git}
+SPINOFF_REF=${2:-v0.8.2}
+: "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/installed-pair.XXXXXX")
+WORK=$(cd "$WORK" && pwd -P)
+echo "work: $WORK"
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+# 1. Clean roots and packages.
+mkdir -p "$WORK/src/road" "$WORK/src/spinoff" "$WORK/packages"
+git -C "$ROAD_ROOT" archive HEAD | tar -x -C "$WORK/src/road"
+git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$SPINOFF_REF" "$SPINOFF_SOURCE" "$WORK/src/spinoff-git" 2> /dev/null
+git -C "$WORK/src/spinoff-git" archive HEAD | tar -x -C "$WORK/src/spinoff"
+echo "road:     $(git -C "$ROAD_ROOT" rev-parse --short=12 HEAD)$(git -C "$ROAD_ROOT" diff --quiet HEAD || echo ' (working tree has uncommitted changes, not included)')"
+echo "spin-off: $SPINOFF_REF $(git -C "$WORK/src/spinoff-git" rev-parse --short=12 HEAD)"
+(cd "$WORK/src/road" && gem build --quiet road.gemspec -o "$WORK/packages/road.gem" > /dev/null 2>&1)
+(cd "$WORK/src/spinoff" && gem build --quiet spinoff.gemspec -o "$WORK/packages/spin-off.gem" > /dev/null 2>&1)
+for gem in road spin-off; do
+  files=$(tar -xOf "$WORK/packages/$gem.gem" data.tar.gz | tar -tz | sort)
+  version=$(gem spec "$WORK/packages/$gem.gem" version 2>/dev/null | sed -n 's/^version: //p')
+  echo "$gem $version: $(echo "$files" | wc -l | tr -d ' ') files, sha256 $(sha "$WORK/packages/$gem.gem")"
+  echo "$files" > "$WORK/packages/$gem.files"
+done
+grep -qx "lib/spinoff/sqlite_gem.rb" "$WORK/packages/spin-off.files" || echo "note: spin-off package has no lib/spinoff/sqlite_gem.rb (a release before 0.8.2)"
+grep -qx "bin/road-build" "$WORK/packages/road.files" || fail "road package lacks bin/road-build"
+if grep -qEv '^(lib/.*|bin/road-build|README.md|CHANGELOG.md|LICENSE)$' "$WORK/packages/road.files"; then
+  fail "road package carries unexpected files"
+fi
+
+# 2. A scratch gem home holding only the two packages; everything else comes from the
+#    gems already installed, read-only.
+export GEM_HOME="$WORK/gems"
+export GEM_PATH="$GEM_HOME:$(gem env gempath 2>/dev/null)"
+gem install --local --no-document --quiet "$WORK/packages/road.gem" "$WORK/packages/spin-off.gem" > /dev/null 2>&1
+unset BUNDLE_GEMFILE BUNDLE_PATH BUNDLE_APP_CONFIG RUBYOPT RUBYLIB
+
+bundle_for() { # dir, gem lines...
+  local dir=$1; shift
+  mkdir -p "$dir"
+  { echo 'source "https://rubygems.org"'; printf '%s\n' "$@"; } > "$dir/Gemfile"
+  (cd "$dir" && BUNDLE_APP_CONFIG="$dir/.bundle" bundle install --local --quiet) || fail "bundle install in $dir"
+}
+in_bundle() { (cd "$1" && shift && BUNDLE_APP_CONFIG="$PWD/.bundle" bundle exec "$@"); }
+
+# 3. Road alone.
+bundle_for "$WORK/road-only" 'gem "road"' 'gem "rack", "~> 3.2"'
+cat > "$WORK/road-only/check.rb" <<'RUBY'
+require "road"
+require "rack/mock"
+class Hello < Road
+  get("/hi/:name") { |name| {hello: name} }
+end
+res = Rack::MockRequest.new(Hello).get("/hi/Ada")
+puts "road alone: #{res.status} #{res.body}"
+puts "road from: #{$LOADED_FEATURES.grep(%r{/road\.rb\z}).first.sub(ENV["GEM_HOME"], "$GEM_HOME")}"
+begin
+  require "road/sqlite"
+  puts "road/sqlite without spin-off: loaded (unexpected)"
+rescue LoadError => e
+  puts "road/sqlite without spin-off: #{e.message.sub(/ \(cannot load such file.*\)\z/, "")}"
+end
+RUBY
+in_bundle "$WORK/road-only" ruby check.rb | tee "$WORK/road-only.txt"
+grep -q '^road alone: 200 {"hello":"Ada"}$' "$WORK/road-only.txt" || fail "road alone"
+grep -q '^road from: \$GEM_HOME/gems/road-' "$WORK/road-only.txt" || fail "road not loaded from the scratch gem home"
+grep -q 'needs the spin-off gem' "$WORK/road-only.txt" || fail "road/sqlite gave no guidance"
+
+# 4. Spinoff alone: datasets, a migration, a restart.
+bundle_for "$WORK/spinoff-only" 'gem "spin-off"' 'gem "sqlite3", ">= 2.0"'
+cat > "$WORK/spinoff-only/check.rb" <<'RUBY'
+require "spinoff"
+Spinoff.migration(1) { |s| s.create_table(:kv) { |t| t.primary_key :id; t.string :k, null: false } }
+path = "spinoff-only.sqlite3"
+File.delete(path) if File.exist?(path)
+db = Spinoff.sqlite(path, journal_mode: "wal")
+ran = Spinoff::Migrator.run(db, Spinoff.migrations)
+db[:kv].insert(k: "a")
+db[:kv].insert(k: "b")
+db.close
+db = Spinoff.sqlite(path)
+puts "spin-off alone: version=#{ran} after restart=#{Spinoff::Migrator.run(db, Spinoff.migrations)} " \
+     "rows=#{db[:kv].order(:k).select_map(:k).join(",")} gem=#{Spinoff::VERSION}"
+puts "spin-off from: #{$LOADED_FEATURES.grep(%r{/spinoff\.rb\z}).first.sub(ENV["GEM_HOME"], "$GEM_HOME")}"
+RUBY
+in_bundle "$WORK/spinoff-only" ruby check.rb | tee "$WORK/spinoff-only.txt"
+grep -q '^spin-off alone: version=1 after restart=1 rows=a,b ' "$WORK/spinoff-only.txt" || fail "spin-off alone"
+grep -q '^spin-off from: \$GEM_HOME/gems/spin-off-' "$WORK/spinoff-only.txt" || fail "spin-off not loaded from the scratch gem home"
+
+# 5. The pair: the example app on Rack and natively.
+APP="$WORK/app"
+bundle_for "$APP" 'gem "road"' "gem \"spin-off\", ${SPINOFF_REQUIREMENT:-\">= 0.8.2\", \"< 0.9\"}" 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
+cp "$ROAD_ROOT/examples/installed/app.rb" "$ROAD_ROOT/examples/installed/server.rb" "$ROAD_ROOT/examples/installed/config.ru" "$APP/"
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info road --path | sed "s#$GEM_HOME#road: \$GEM_HOME#")
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info spin-off --path | sed "s#$GEM_HOME#spin-off: \$GEM_HOME#")
+
+free_port() { ruby -rsocket -e 's = TCPServer.new("127.0.0.1", 0); print s.addr[1]; s.close'; }
+wait_port() { for _ in $(seq 1 100); do curl -s -o /dev/null "http://127.0.0.1:$1/" && return 0; sleep 0.1; done; fail "nothing on port $1"; }
+request() { # port method path [json]
+  if [ -n "${4:-}" ]; then
+    curl -s -o /tmp/ip.$$ -w '%{http_code}' -X "$2" -H 'content-type: application/json' -d "$4" "http://127.0.0.1:$1$3"
+  else
+    curl -s -o /tmp/ip.$$ -w '%{http_code}' -X "$2" "http://127.0.0.1:$1$3"
+  fi
+  echo " $2 $3 $(cat /tmp/ip.$$)"; rm -f /tmp/ip.$$
+}
+fixtures() { # port
+  request "$1" POST /notes '{"title":"First"}'
+  request "$1" POST /notes '{"title":"Zweite – ünïcode"}'
+  request "$1" POST /notes '{"title":"First"}'
+  request "$1" POST /notes '{"title":"  "}'
+  request "$1" GET /notes/1
+  request "$1" GET /notes/2/raw
+  request "$1" GET /notes/99
+  request "$1" GET /nowhere
+}
+after_restart() { request "$1" GET /notes/2; request "$1" GET /notes/1/raw; request "$1" POST /notes '{"title":"Third"}'; }
+
+run_rack() {
+  local port; port=$(free_port)
+  (cd "$APP" && NOTES_DB=rack.sqlite3 BUNDLE_APP_CONFIG="$APP/.bundle" exec bundle exec puma -q -t 1:1 -w 0 -b "tcp://127.0.0.1:$port" config.ru > "$WORK/puma.log" 2>&1) &
+  SERVER=$!
+  wait_port "$port"; PORT=$port
+}
+run_native() {
+  local port; port=$(free_port)
+  (cd "$APP" && NOTES_DB=native.sqlite3 PORT=$port WORKERS=1 exec build/app serve > "$WORK/native.log" 2>&1) &
+  SERVER=$!
+  wait_port "$port"; PORT=$port
+}
+stop() { kill -TERM "$SERVER"; wait "$SERVER" 2>/dev/null || true; }
+trap 'kill -KILL ${SERVER:-} 2>/dev/null || true' EXIT
+
+rm -f "$APP"/rack.sqlite3* "$APP"/native.sqlite3*
+(cd "$APP" && NOTES_DB=rack.sqlite3 BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby server.rb migrate) > "$WORK/rack.txt"
+run_rack; fixtures "$PORT" >> "$WORK/rack.txt"; stop
+run_rack; echo "-- restart" >> "$WORK/rack.txt"; after_restart "$PORT" >> "$WORK/rack.txt"; stop
+
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" SPINEL_ROOT="$SPINEL_ROOT" bundle exec road-build server.rb -o build/app) 2> "$WORK/build.log" \
+  || { cat "$WORK/build.log"; fail "road-build"; }
+echo "native: $(tail -1 "$WORK/build.log" | sed "s#$APP/##")"
+if grep -qi refus "$WORK/build.log"; then fail "native build has refusals"; fi
+(cd "$APP" && NOTES_DB=native.sqlite3 build/app migrate) | sed 's/native\.sqlite3/rack.sqlite3/' > "$WORK/native.txt"
+run_native; fixtures "$PORT" >> "$WORK/native.txt"; stop
+run_native; echo "-- restart" >> "$WORK/native.txt"; after_restart "$PORT" >> "$WORK/native.txt"; stop
+
+cat "$WORK/rack.txt"
+diff -u "$WORK/rack.txt" "$WORK/native.txt" || fail "Rack and native answers differ"
+expected='notes: rack.sqlite3 at schema version 1
+201 POST /notes {"id":1,"title":"First"}
+201 POST /notes {"id":2,"title":"Zweite – ünïcode"}
+409 POST /notes {"error":"duplicate","title":"First"}
+422 POST /notes {"error":"title is required"}
+200 GET /notes/1 {"id":1,"title":"First"}
+200 GET /notes/2/raw {"id":2,"title":"Zweite – ünïcode"}
+404 GET /notes/99 {"error":"not_found"}
+404 GET /nowhere {"error":"not_found"}
+-- restart
+200 GET /notes/2 {"id":2,"title":"Zweite – ünïcode"}
+200 GET /notes/1/raw {"id":1,"title":"First"}
+201 POST /notes {"id":3,"title":"Third"}'
+[ "$(cat "$WORK/rack.txt")" = "$expected" ] || fail "answers differ from the expected fixture"
+echo "pair: Rack and native identical ($(wc -l < "$WORK/rack.txt" | tr -d ' ') lines), rows survive a restart"
+
+# 6. A compiler at another revision is refused with the reason.
+mkdir -p "$WORK/wrong-spinel/bin"
+git -C "$WORK/wrong-spinel" init --quiet
+git -C "$WORK/wrong-spinel" -c user.name=x -c user.email=x@example.test commit --quiet --allow-empty -m other
+if (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" SPINEL_ROOT="$WORK/wrong-spinel" bundle exec road-build server.rb -o build/wrong) 2> "$WORK/wrong.log"; then
+  fail "road-build accepted a Spinel at another revision"
+fi
+echo "wrong compiler: $(sed "s#$WORK/##" "$WORK/wrong.log")"
+grep -q 'not the pinned' "$WORK/wrong.log" || fail "road-build gave no reason"
+echo "installed pair: all checks pass"

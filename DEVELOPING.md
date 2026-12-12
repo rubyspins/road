@@ -31,7 +31,11 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 - After that PR merges, on main: `bin/release --tag` tags `v0.3.0` and pushes the tag.
 - `bin/probe` fails its `meta/version` check when `Road::VERSION` is not the newest release
   in CHANGELOG.md.
-- Apps depend on a released gem (`gem "road", "~> 0.2"`), never on main.
+- Apps depend on a released gem (`gem "road", "~> 0.5"`), never on main.
+- Before tagging, `SPINEL_ROOT=... bin/installed-pair` builds the road and spin-off gems from
+  clean exports, installs only those packages into a scratch gem home, and runs
+  examples/installed on Rack and natively from that bundle (no downloads, no pushes).
+  Pass a spinoff checkout and tag to try another spin-off release.
 - `Road::SPINEL` in lib/road/version.rb is the Spinel revision a release is verified on;
   moving it is a Changed line in the CHANGELOG.
 

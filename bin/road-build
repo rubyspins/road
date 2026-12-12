@@ -23,10 +23,11 @@ BUDGET = 30 # seconds, as bin/probe allows a probe
 out = nil
 timeout = BUDGET
 includes = [(ROOT / "lib").to_s]
+spinoff = true
 begin
   includes << File.join(Gem::Specification.find_by_name("spin-off").full_gem_path, "lib")
 rescue Gem::MissingSpecError
-  nil # no spin-off in this bundle: road/sqlite will not resolve, the rest of Road does
+  spinoff = false # no spin-off in this bundle: road/sqlite will not resolve, the rest of Road does
 end
 load_roots = []
 spinel = Pathname(ENV.fetch("SPINEL_ROOT", (ROOT.parent / "spinel").to_s)).expand_path
@@ -69,7 +70,10 @@ unless status
   tmp.delete if tmp.exist?
   abort "spinel exceeded the #{timeout}-second budget on #{entry}"
 end
-abort "spinel failed on #{entry} (exit #{status.exitstatus})" unless status.success? && tmp.file?
+unless status.success? && tmp.file?
+  hint = spinoff ? "" : "; this bundle has no spin-off gem, which road/sqlite and spinoff need (gem \"spin-off\", \">= 0.8.2\")"
+  abort "spinel failed on #{entry} (exit #{status.exitstatus})#{hint}"
+end
 tmp.rename(out) # an atomic swap, so a running service never sees half a binary
 seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start).round(1)
 warn "#{out} (#{(out.size / 1024.0).round} KiB, #{seconds}s, spinel #{REV[0, 9]})"
