@@ -9,12 +9,28 @@ sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 # 1. Clean roots and packages.
 mkdir -p "$WORK/src/road" "$WORK/src/spinoff" "$WORK/packages"
 git -C "$ROAD_ROOT" archive HEAD | tar -x -C "$WORK/src/road"
-git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$SPINOFF_REF" "$SPINOFF_SOURCE" "$WORK/src/spinoff-git" 2> /dev/null
+# A full clone: SPINOFF_REF may be a tag, a branch or a commit, and bin/package counts
+# the commits.
+git clone --quiet "$SPINOFF_SOURCE" "$WORK/src/spinoff-git" 2> /dev/null
+git -c advice.detachedHead=false -C "$WORK/src/spinoff-git" checkout --quiet --detach "$SPINOFF_REF"
 git -C "$WORK/src/spinoff-git" archive HEAD | tar -x -C "$WORK/src/spinoff"
 echo "road:     $(git -C "$ROAD_ROOT" rev-parse --short=12 HEAD)$(git -C "$ROAD_ROOT" diff --quiet HEAD || echo ' (working tree has uncommitted changes, not included)')"
 echo "spin-off: $SPINOFF_REF $(git -C "$WORK/src/spinoff-git" rev-parse --short=12 HEAD)"
-(cd "$WORK/src/road" && gem build --quiet road.gemspec -o "$WORK/packages/road.gem" > /dev/null 2>&1)
-(cd "$WORK/src/spinoff" && gem build --quiet spinoff.gemspec -o "$WORK/packages/spin-off.gem" > /dev/null 2>&1)
+# Each package as its own repository makes it: bin/package stamps a .dev version with
+# its commit. A spin-off release before bin/package existed is built with gem build.
+mkdir -p "$WORK/registry/gems"
+"$ROAD_ROOT/bin/package" --out "$WORK/registry/gems" > "$WORK/packages/road.txt" 2> /dev/null || fail "bin/package (road)"
+if [ -x "$WORK/src/spinoff-git/bin/package" ]; then
+  "$WORK/src/spinoff-git/bin/package" --out "$WORK/registry/gems" > "$WORK/packages/spin-off.txt" 2> /dev/null || fail "bin/package (spin-off)"
+else
+  (cd "$WORK/src/spinoff" && gem build --quiet spinoff.gemspec -o "$WORK/registry/gems/spin-off-$(ruby -e 'load "lib/spinoff/version.rb"; print Spinoff::VERSION').gem" > /dev/null 2>&1)
+fi
+cp "$WORK"/registry/gems/road-*.gem "$WORK/packages/road.gem"
+cp "$WORK"/registry/gems/spin-off-*.gem "$WORK/packages/spin-off.gem"
+# The two packages as a gem server (file://), for Gemfiles that road new writes with --source.
+gem generate_index --quiet -d "$WORK/registry" > /dev/null 2>&1 || fail "gem generate_index"
+REGISTRY="file://$WORK/registry"
+ROAD_VERSION=$(gem spec "$WORK/packages/road.gem" version 2>/dev/null | sed -n 's/^version: //p')
 for gem in road spin-off; do
   files=$(tar -xOf "$WORK/packages/$gem.gem" data.tar.gz | tar -tz | sort)
   version=$(gem spec "$WORK/packages/$gem.gem" version 2>/dev/null | sed -n 's/^version: //p')
