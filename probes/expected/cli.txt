@@ -1,0 +1,131 @@
+== no arguments: exit 0
+serving with 0 extra arguments
+== serve with arguments: exit 0
+serving with 2 extra arguments
+== help: exit 0
+usage: cli-probe COMMAND [ARGS]
+
+commands:
+  db migrate        Bring the schema to VERSION (default 3)
+  db status         Compare the database schema with this build
+  doctor            Check the registered prerequisites
+  help              Show this help
+  routes            List the HTTP routes
+  serve             Serve HTTP (a stub here) (default)
+  task NAME [ARGS]  Run an application task
+  task list         List the application tasks
+  version           Show the app revision, Road version, runtime and compiler pin
+== --help: exit 0
+usage: cli-probe COMMAND [ARGS]
+
+commands:
+  db migrate        Bring the schema to VERSION (default 3)
+  db status         Compare the database schema with this build
+  doctor            Check the registered prerequisites
+  help              Show this help
+  routes            List the HTTP routes
+  serve             Serve HTTP (a stub here) (default)
+  task NAME [ARGS]  Run an application task
+  task list         List the application tasks
+  version           Show the app revision, Road version, runtime and compiler pin
+== help with an argument: exit 2
+stderr: cli-probe: help takes no arguments
+stderr: Run 'cli-probe help' for usage.
+== version: exit 0
+cli-probe r42
+road <road-version>
+runtime <ok>
+spinel-pin <spinel-pin>
+== unknown command: exit 2
+stderr: cli-probe: unknown command: deploy
+stderr: Run 'cli-probe help' for usage.
+== unknown subcommand: exit 2
+stderr: cli-probe: unknown command: db drop
+stderr: Run 'cli-probe help' for usage.
+== task without a name: exit 2
+stderr: cli-probe: task needs a name; cli-probe task list shows them
+stderr: Run 'cli-probe help' for usage.
+== task list: exit 0
+  fail          Exit 1, as a failing task does
+  greet         Print a greeting: greet NAME
+  routes-check  Request every listed route
+== task greet: exit 0
+hello Ada
+== task greet without NAME: exit 2
+stderr: cli-probe: greet needs exactly one NAME
+== task fail: exit 1
+stderr: cli-probe: fail failed on purpose
+== unknown task: exit 2
+stderr: cli-probe: unknown task: nope
+stderr: Run 'cli-probe help' for usage.
+== registration errors: exit 0
+task: dup: task "same" is already defined or not allowed
+command: dup: command "x y" is already defined
+builtin: dup: command "help me" would shadow a built-in command
+default: dup: no command "absent" to make the default
+check: dup: check "c" is already defined
+== routes: exit 0
+GET     /
+HEAD    / (via GET)
+GET     /admin/users/:name
+HEAD    /admin/users/:name (via GET)
+GET     /files/*path
+HEAD    /files/*path (via GET)
+POST    /items
+GET     /items/:id(int)
+HEAD    /items/:id(int) (via GET)
+GET     /ops/up
+HEAD    /ops/up (via GET)
+GET     /ping
+HEAD    /ping
+== routes with an argument: exit 2
+stderr: cli-probe: routes takes no arguments
+stderr: Run 'cli-probe help' for usage.
+== routes checked by requests: exit 0
+GET / 200
+HEAD / 200
+GET /admin/users/ada 200
+HEAD /admin/users/ada 200
+GET /files/a/b.txt 200
+HEAD /files/a/b.txt 200
+POST /items 201
+GET /items/7 200
+HEAD /items/7 200
+GET /ops/up 200
+HEAD /ops/up 200
+GET /ping 200
+HEAD /ping 204
+== doctor, config unset: exit 1
+fail  env CLI_PROBE_DB: CLI_PROBE_DB is not set
+fail  database: no database configured
+doctor: 2 of 2 checks failed
+== db status, missing file: exit 1
+schema: missing database file (expected version 3)
+missing file still absent: true
+== doctor, missing file: exit 1
+ok    env CLI_PROBE_DB
+fail  database: database file does not exist
+doctor: 1 of 2 checks failed
+== db migrate 1: exit 0
+migrated to version 1
+== db status, stale: exit 1
+schema: version 1, expected 3 (behind; migrate it)
+== doctor, stale: exit 1
+ok    env CLI_PROBE_DB
+fail  database: schema is not at version 3
+doctor: 1 of 2 checks failed
+db status left the file unchanged: true
+== db migrate: exit 0
+migrated to version 3
+== db status, current: exit 0
+schema: version 3 (current)
+== doctor, current: exit 0
+ok    env CLI_PROBE_DB
+ok    database
+doctor: 2 of 2 checks passed
+== db migrate 4: exit 0
+migrated to version 4
+== db status, ahead: exit 1
+schema: version 4, expected 3 (ahead of this build)
+== db status, no schema_info: exit 1
+schema: version 0, expected 3 (behind; migrate it)

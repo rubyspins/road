@@ -1,0 +1,2 @@
+# Probe outputs are compared byte for byte; an empty body leaves a trailing space.
+probes/expected/*.txt -whitespace

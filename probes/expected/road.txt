@@ -1,0 +1,45 @@
+GET /boom: boom (ArgumentError)
+serve GET /hello/Ada: HTTP/1.1 200 OK | Hello, Ada!
+serve GET /hello/Grace: HTTP/1.1 200 OK | Hello, Grace!
+serve GET /missing: HTTP/1.1 404 Not Found | 
+serve GET /greet: HTTP/1.1 200 OK | Hi there!, Alan!
+serve GET /users/42/posts/7: HTTP/1.1 200 OK | user=42 post=7
+serve GET /hdr: HTTP/1.1 200 OK [x-echo: secret-123] | tok=secret-123
+serve POST /echo: HTTP/1.1 200 OK | hi road
+serve DELETE /echo: HTTP/1.1 405 Method Not Allowed [allow: POST] | 
+rack GET /hello/Ada: 200 | Hello, Ada!
+rack GET /missing: 404 | 
+rack GET /greet: 200 | Hey, Ada!
+rack GET /hdr: 200 [x-echo: rack-tok] | tok=rack-tok
+rack POST /echo: 200 | rack body
+rack DELETE /echo: 405 [allow: POST] | 
+tree GET /: HTTP/1.1 200 OK | root
+tree GET /items/new (static wins): HTTP/1.1 200 OK | static:new
+tree GET /items/42 (param): HTTP/1.1 200 OK | param:id=42 named=42
+tree GET /items/new/detail (backtrack deeper): HTTP/1.1 200 OK | param:item_id=new named=new
+tree GET /items/special (backtrack intermediate): HTTP/1.1 200 OK | param:id=special named=special
+tree GET /items/special/edit (static deep): HTTP/1.1 200 OK | static:special/edit
+tree POST /items/new (405 on static): HTTP/1.1 405 Method Not Allowed [allow: GET] | 
+tree POST /items/42 (405 on param): HTTP/1.1 405 Method Not Allowed [allow: GET] | 
+tree GET /items/42/unknown (404): HTTP/1.1 404 Not Found | 
+tree GET 5 params: HTTP/1.1 200 OK | 5p:acme/core/road/12/main.rb named=acme:main.rb
+tree GET /trail: HTTP/1.1 200 OK | no-slash
+tree GET /trail/: HTTP/1.1 200 OK | with-slash
+tree GET /hello/ (trailing slash 404): HTTP/1.1 404 Not Found | 
+tree GET /hello/Ada/ (trailing slash 404): HTTP/1.1 404 Not Found | 
+tree GET /files/latest (static over splat): HTTP/1.1 200 OK | latest-file
+tree GET /files/a/b/c.txt (splat): HTTP/1.1 200 OK | splat:a/b/c.txt named=a/b/c.txt
+tree GET /files/ (empty splat): HTTP/1.1 200 OK | splat: named=
+tree GET /hello/%E6%97%A5 (param decoded): HTTP/1.1 200 OK | Hello, 日 a+b/c!
+tree GET /files/%E6%97%A5/b%20c (splat decoded): HTTP/1.1 200 OK | splat:日/b c named=日/b c
+rack GET bytes: 200 | Hello, ї!
+rack GET query bytes: 200 | Hey, Ada!
+rack 5 params: 200 | 5p:g/t/r/9/a.rb named=g:a.rb
+query GET /greet UTF-8: HTTP/1.1 200 OK | Über, café ✓!
+form POST /form: HTTP/1.1 200 OK [x-echo: text/html; charset=utf-8] | <h1>&lt;script&gt;alert(1)&lt;/script&gt;</h1><p>Tom &amp; &quot;Jerry&quot; Ü it&#39;s</p><i>2</i>
+form POST /form raw UTF-8: HTTP/1.1 200 OK [x-echo: text/html; charset=utf-8] | <h1>café</h1><p></p><i>3</i>
+form POST /form empty: HTTP/1.1 200 OK [x-echo: text/html; charset=utf-8] | <h1></h1><p></p><i>0</i>
+json GET /api/item/7: HTTP/1.1 200 OK [x-echo: application/json] | {"id":7,"name":"a&amp;b"}
+rack POST /form: 200 [x-echo: text/html; charset=utf-8] | <h1>a&lt;b</h1><p>x y</p><i>2</i>
+serve GET /boom (action raises): HTTP/1.1 500 Internal Server Error | Internal Server Error
+version: <road-version> semver=true

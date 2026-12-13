@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<title>Items &amp; more · Road</title>
+<main>  <p class="notice">Saved &quot;x&quot;</p>
+<ul>
+  <li class="even">tea: 3</li>
+  <li class="odd">&lt;script&gt;: 4</li>
+  <li class="even">café &amp; co: 5</li>
+</ul>
+<p>Total: 12 — “3 items”</p>
+<p>Literal tag: <% not code %></p>
+<p>Trimmed: 2joined</p></main>
+</html>
+---
+<!doctype html>
+<html lang="uk">
+<title>Empty · Road</title>
+<main><ul>
+</ul>
+<p>Total: 0 — “0 items”</p>
+<p>Literal tag: <% not code %></p>
+<p>Trimmed: 2joined</p></main>
+</html>
+---
+No locals, raw <b>bold</b> and escaped &lt;b&gt;bold&lt;/b&gt;, & 'quotes' "too".
+<li class="even">solo: 1</li>

@@ -5,8 +5,11 @@ require_relative "../../lib/road/jwt"
 SECRET = "a-shared-secret-of-32-bytes-or-so"
 NOW = 1_900_000_000
 
+# Claims as name=value pairs: Hash#inspect changed format in Ruby 3.4, and the probe must
+# print the same bytes on every supported CRuby.
 def check(label, token, secret = SECRET)
-  puts "#{label}: #{Road::JWT.decode(token, secret, now: NOW)}"
+  claims = Road::JWT.decode(token, secret, now: NOW)
+  puts "#{label}: #{claims.map { |k, v| "#{k}=#{v}" }.join(" ")}"
 rescue Road::JWT::Error => e
   puts "#{label}: refused, #{e.message}"
 end

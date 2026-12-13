@@ -1,0 +1,14 @@
+GET /boom: boom (ArgumentError)
+GET /boom: boom (ArgumentError)
+GET / (defaults): HTTP/1.1 200 OK [x-frame-options: SAMEORIGIN | x-content-type-options: nosniff | content-type: text/plain | content-length: 4] home
+HEAD / (defaults): HTTP/1.1 200 OK [x-frame-options: SAMEORIGIN | x-content-type-options: nosniff | content-type: text/plain | content-length: 4] 
+GET /embed (route overrides): HTTP/1.1 200 OK [x-frame-options: ALLOW-FROM https://example.com | x-content-type-options: nosniff | content-type: text/plain | content-length: 10] embeddable
+GET /bare (route deletes): HTTP/1.1 200 OK [x-frame-options: SAMEORIGIN | content-type: text/plain | content-length: 10] no nosniff
+GET /missing (404): HTTP/1.1 404 Not Found [x-frame-options: SAMEORIGIN | x-content-type-options: nosniff | content-length: 0] 
+POST / (405): HTTP/1.1 405 Method Not Allowed [x-frame-options: SAMEORIGIN | x-content-type-options: nosniff | allow: GET | content-length: 0] 
+GET /boom (500 restores defaults): HTTP/1.1 500 Internal Server Error [x-frame-options: SAMEORIGIN | x-content-type-options: nosniff | content-type: text/plain | content-length: 21] Internal Server Error
+GET /halt (403): HTTP/1.1 403 Forbidden [x-frame-options: SAMEORIGIN | x-content-type-options: nosniff | content-type: text/plain | content-length: 2] no
+GET /gone (not_found!): HTTP/1.1 404 Not Found [x-frame-options: SAMEORIGIN | x-content-type-options: nosniff | content-length: 0] 
+GET /boom (error handler): HTTP/1.1 503 Service Unavailable [x-frame-options: DENY | content-type: text/plain | content-length: 12] handled boom
+GET /nope (not_found handler): HTTP/1.1 404 Not Found [x-frame-options: DENY | x-content-type-options: from not_found | content-type: text/plain | content-length: 12] nothing here
+rack GET /missing: 404 x-frame-options=SAMEORIGIN x-content-type-options=nosniff

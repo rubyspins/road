@@ -1,0 +1,19 @@
+insert id=1 changes=1
+insert id=2 changes=1
+insert id=3 changes=1
+insert id=4 changes=1
+insert id=5 changes=1
+row 2 "Привіт, світ" bytes=22 UTF-8 n=2000000014
+row 3 "quote ' and \"" bytes=13 UTF-8 n=3000000021
+row 4 "tab\tand\nnewline" bytes=15 UTF-8 n=4000000028
+row 5 "" bytes=0 UTF-8 n=5000000035
+past the end: false
+count=5 sum=15000000105
+exec error: no such table: missing
+prepare error: near "SELEC": syntax error
+step error: UNIQUE constraint failed: notes.id
+write after an open read: database is locked
+write after a reset read: ok
+closed
+mixed i:INTEGER=-7 f:FLOAT=2.5 t:TEXT="ü" n:NULL=nil twice:INTEGER=-14
+mixed i:NULL=nil f:FLOAT=-0.125 t:NULL=nil n:TEXT="x" twice:NULL=nil

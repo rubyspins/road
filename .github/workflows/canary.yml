@@ -1,0 +1,31 @@
+# Advisory: the same probes against upstream Spinel master (bin/probe --edge). A failure
+# opens no gate; it says master broke something Road relies on, or fixed a workaround.
+name: canary
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  edge:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    env:
+      LANG: C.UTF-8
+      SPINEL_EDGE_ROOT: ${{ github.workspace }}/../spinel-edge
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - run: git clone --filter=blob:none https://github.com/matz/spinel.git "$SPINEL_EDGE_ROOT"
+      - run: mkdir -p build/edge && bin/probe --edge > build/edge/matrix.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: edge-matrix
+          path: build/edge/
+          retention-days: 30

@@ -1,0 +1,6 @@
+/login: login | session=a%20b%3B%3D%E9%9B%AA; Path=/app; Domain=.example.test; Max-Age=60; HttpOnly; SameSite=None; Secure / callback=pending; Path=/auth; HttpOnly; SameSite=Lax
+/logout: logout | session=; Path=/app; Domain=.example.test; Max-Age=0; HttpOnly; SameSite=None; Secure / callback=; Path=/auth; Max-Age=0
+/explicit: explicit | explicit=yes; Path=/; Domain=Example.test
+/host-only: defaults | plain=yes; Path=/; HttpOnly; SameSite=Lax / old=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax
+/invalid: 18 | kept=yes; Path=/; HttpOnly; SameSite=Lax
+/plain: plain | 

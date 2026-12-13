@@ -40,6 +40,11 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
   `bin/check`, then a replay on Rack and natively compared with
   exercises/starter/expected/base.txt. `bin/starter-check --exercise DIR` grades a
   submission of the starter exercise (exercises/starter/README.md).
+- `bin/probe --ruby-only > build/ruby-only.json` is the fast CRuby gate: no compiler, every
+  probe against probes/expected/. Run it on each supported Ruby (3.3, 3.4, 4.0). When a
+  probe's output changes on purpose, `bin/probe --ruby-only --record` rewrites the
+  expected files; review that diff like code. docs/contract.md lists what each probe
+  guards and which gates run where.
 - `SPINEL_ROOT=... bin/cli-check` runs the `road` developer command from the installed
   packages: `road new` (compared with the starter), `road doctor`, `road test` and a
   Rack/native replay, `road generate migration` applied once on restart and its refusals,

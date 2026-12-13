@@ -1,0 +1,28 @@
+ok   other app during park: status
+ok   other app during park: body
+ok   other app during park: headers
+ok   other app during park: no cookies
+ok   parked request: body
+ok   parked request: headers
+ok   parked request: own cookies
+ok   same route during park: body
+ok   same route during park: header
+ok   same route after park: body
+ok   same route after park: header
+ok   sessions stay apart
+ok   session cookie survives overlap
+ok   catalog ignores accounts session
+ok   error during park: status
+ok   error during park: body
+ok   parked request after other error
+ok   parked error: body
+ok   request beside parked error
+ok   nested call: outer keeps its context
+ok   nested call during park
+ok   parked request after nested call
+ok   eight overlapping requests
+ok   later request: body
+ok   later request: headers
+ok   no request threads left behind
+ok   no context left on the main thread
+rack isolation: all checks passed
