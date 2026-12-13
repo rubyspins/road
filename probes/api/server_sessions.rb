@@ -218,6 +218,38 @@ CLOCK.advance(1)
 step("erin at expiry", SiteA, "GET", "/whoami", erin)
 puts "expired removed: #{SiteA::STORE.expire(2)} then #{SiteA::STORE.expire(2)} then #{SiteA::STORE.expire(100)}"
 
+# Signed-out page views that render a CSRF token store nothing; the token rides in a
+# cookie of its own and still guards the form (api-decisions #23).
+before_views = FIRST.count(CLOCK.now_s)
+20.times { visit(SiteA, "GET", "/form", nil) }
+puts "20 signed-out forms stored #{FIRST.count(CLOCK.now_s) - before_views} sessions"
+gina = Jar.new
+gina_token = step("gina form", SiteA, "GET", "/form", gina)
+step("gina's form again, same token", SiteA, "GET", "/form", gina)
+puts "same token: #{visit(SiteA, "GET", "/form", gina.header)[2] == gina_token}"
+step("gina logout with a wrong token", SiteA, "POST", "/logout", gina, "_csrf=#{"b" * 43}")
+step("gina logout with her token", SiteA, "POST", "/logout", gina, "_csrf=#{gina_token}")
+step("a forged csrf cookie is just a token", SiteA, "POST", "/logout",
+     Jar.new.tap { |j| j.put("road.sid.csrf", "not-a-token") }, "_csrf=not-a-token")
+
+# Every sweep_every-th new session deletes expired ones without a cron job; the same
+# visits with sweeping off leave them for expire().
+SWEEP_CLOCK = Road::ManualClock.new(1_900_000_000)
+class SweptSite < Road
+  STORE = server_sessions Road::MemorySessions.new, max_age: 60, clock: SWEEP_CLOCK, sweep_every: 3
+  get("/count") { session["n"] = "1"; text "ok" }
+end
+class UnsweptSite < Road
+  STORE = server_sessions Road::MemorySessions.new, max_age: 60, clock: SWEEP_CLOCK, sweep_every: 0
+  get("/count") { session["n"] = "1"; text "ok" }
+end
+2.times { visit(SweptSite, "GET", "/count", nil) }
+2.times { visit(UnsweptSite, "GET", "/count", nil) }
+SWEEP_CLOCK.advance(61)
+visit(SweptSite, "GET", "/count", nil)
+visit(UnsweptSite, "GET", "/count", nil)
+puts "expired left with sweep_every 3: #{SweptSite::STORE.expire(100)}, with sweep_every 0: #{UnsweptSite::STORE.expire(100)}"
+
 legacy = Jar.new
 legacy.put("road.session", "eyJuIjoiOSJ9.c2lnbmVk")
 step("old signed cookie retired", SiteA, "GET", "/count", legacy)

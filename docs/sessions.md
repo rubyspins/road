@@ -50,9 +50,19 @@ command. `install` runs `CREATE TABLE IF NOT EXISTS road_sessions …` with an i
 the account and one on the expiry time. The table can live in the app's own database
 file or in a file of its own.
 
-Run `App::STORE.expire(1000)` periodically to delete expired sessions, at most that
-many per call. `server_sessions` returns the store, so assign it to a constant to keep
-it. Expired sessions already read as empty; cleaning up only reclaims the space.
+Expired sessions are cleaned up on their own: every `sweep_every`-th new session (100
+by default) also deletes up to that many expired ones. Pass `sweep_every: 0` to turn this
+off and run `App::STORE.expire(1000)` from a job instead (`server_sessions` returns the
+store). Expired sessions already read as empty; cleaning up only reclaims the space.
+
+A signed-out visitor who has nothing in the session but its CSRF token gets no row.
+This covers any page that renders `csrf_tag`, such as a login form. The token travels
+in a cookie of its own, `<cookie>.csrf` (HttpOnly, with the same Path, Domain, Secure
+and Max-Age), and is checked against the form field or `X-CSRF-Token` header as usual.
+The first change beyond the token, or a login, creates the stored session and deletes
+that cookie. Logging out deletes it too. Anonymous traffic therefore cannot grow the
+table, at the cost of one more cookie for signed-out visitors. Probe:
+`probes/api/server_sessions.rb`.
 
 ### Rules
 

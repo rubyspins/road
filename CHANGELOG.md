@@ -12,6 +12,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
+- Server sessions store nothing for signed-out visitors whose session holds only a CSRF token, as on a login form. The token goes in its own `<cookie>.csrf` cookie and is checked as before. The first real change, a login or a logout deletes that cookie. `server_sessions(..., sweep_every: 100)` deletes up to that many expired sessions on every 100th new session, so the table no longer needs a cron job (`sweep_every: 0` turns it off). Before this, each signed-out page view that rendered `csrf_tag` inserted a `road_sessions` row, and nothing deleted expired rows unless the app called `expire`.
+
 - `Road::Worker` (`require "road/worker"`) is a loop for an app's own background process, such as a mail sender. It runs the block again at once while the block returns true, and otherwise after `interval`. An error is logged and counts as idle. SIGTERM or SIGINT finishes the pass in progress, and the loop exits 0. An app-owned worker no longer needs its own signal traps, and without them it ignored SIGTERM until the 10–20 s SIGKILL. Probe: `probes/worker.rb`.
 
 - `Road.broadcast(channel, message)` and `socket.subscribe(channel)`. A WebSocket push from any route reaches subscribers in every forked worker, and the jobs process can push too. Between processes it goes through one AF_UNIX datagram inbox per worker, which never blocks the sender. Messages are at most `Road::Bus::MAX` (2000) bytes. `socket.every(seconds)` calls the handler's `tick(socket)` from the event loop. Before this, a socket could send only from its own callbacks or from a request that happened to land on the same worker. Probe: `probes/broadcast.rb`, with two workers.
