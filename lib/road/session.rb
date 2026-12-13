@@ -46,7 +46,7 @@ class Road
       @secure = secure
     end
 
-    def load(ctx)
+    def load_session(ctx)
       raw = ctx.req.cookies[@name]
       data = raw ? decode(raw) : nil
       session = {}
@@ -55,7 +55,7 @@ class Road
       session
     end
 
-    def save(ctx)
+    def save_session(ctx)
       json = JSON.generate(ctx.session)
       return if json == ctx.session_json
       res = ctx.res

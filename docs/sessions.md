@@ -1,0 +1,140 @@
+# Sessions
+
+Road has two session stores. Both give handlers the same `session` Hash of String keys
+and String values, and `csrf_protection` works with either.
+
+| | Signed cookies (default) | Server-side |
+|---|---|---|
+| Require | `road/session` | `road/server_sessions`, plus a backend such as `road/sqlite_sessions` |
+| Setup | `sessions secret: …` | `server_sessions backend, …` |
+| Where the data is | in the cookie, signed (readable by the user) | in the backend; the cookie holds a random identifier |
+| Size | about 4 KB | 64 KiB of JSON |
+| Log out one session | clear it (an old copy of the cookie still works until `max_age`) | `logout_session`: gone on the server |
+| Log out every device | rotate the secret (logs out everyone) | `revoke_sessions(account)` |
+| Database | none | one indexed read per request that uses the session |
+
+## Server-side sessions
+
+```ruby
+require "road/server_sessions"
+require "road/sqlite_sessions"
+
+SESSIONS = Road::SQLiteSessions.new(ENV.fetch("SESSIONS_DB", "db/sessions.sqlite3"))
+
+class App < Road
+  STORE = server_sessions SESSIONS, max_age: 14 * 24 * 3600, secure: true
+  csrf_protection
+
+  post "/login" do
+    account = Accounts.authenticate(params["email"], params["password"]) # the app decides
+    halt 401, "Wrong email or password" unless account
+    login_session(account.id.to_s)
+    redirect "/"
+  end
+
+  post "/logout" do
+    logout_session
+    redirect "/"
+  end
+
+  post "/password" do
+    Accounts.change_password(session_account, params["password"])
+    revoke_sessions(session_account) # every device, this one included
+    redirect "/login"
+  end
+end
+```
+
+Create the table once with `SESSIONS.install`, for example in the app's `migrate`
+command. `install` runs `CREATE TABLE IF NOT EXISTS road_sessions …` with an index on
+the account and one on the expiry time. The table can live in the app's own database
+file or in a file of its own.
+
+Run `App::STORE.expire(1000)` periodically to delete expired sessions, at most that
+many per call. `server_sessions` returns the store, so assign it to a constant to keep
+it. Expired sessions already read as empty; cleaning up only reclaims the space.
+
+### Rules
+
+- **Identifiers.** Each is 32 random bytes, base64url-encoded into 43 characters. The
+  backend stores the SHA-256 of the identifier, never the identifier itself.
+- **Creation.** A session is stored the first time it changes. A request that only reads,
+  or never touches the session, creates nothing.
+- **Expiry.** It is absolute: `max_age` seconds after creation or the last
+  `login_session`. The cookie's `Max-Age` is the same. The clock can be injected
+  (`clock: Road::ManualClock.new(t)`) for tests.
+- **Login.** `login_session(account)` deletes the old identifier and issues a new one with
+  the same data and the account. It also drops the CSRF token, so a token planted before
+  login is useless afterwards. `session_account` returns that account, or `""` when the
+  session has not been logged in. What an account is (a user id, an email) is the app's
+  choice.
+- **Logout.** `logout_session`, or `session.clear`, deletes the session on the server and
+  deletes the cookie with the same `path` and `domain` used to set it.
+- **Revoking.** `revoke_sessions(account)` deletes every session of the account and
+  returns how many. Revoking does not need a request: `SESSIONS.session_revoke(account)`
+  works from a console or a job.
+- **Stale saves.** A request that loaded a session which another request then logged
+  out, revoked or rotated saves nothing and sends no cookie. The save is an `UPDATE`
+  that matches no row, so a revoked session stays revoked, and the browser keeps
+  whatever cookie the other request gave it.
+- **Failures.** When the backend raises (`Spinoff::SQLiteError`, including
+  `DatabaseBusy` past the busy timeout), the request answers 500 through the app's
+  `error` handler. Road never falls back to an empty session or a signed cookie, so a
+  broken store cannot log users in as nobody or skip a revocation.
+
+### Database cost (SQLite, per request)
+
+Measured by `probes/api/server_sessions.rb`, counting this process's statements:
+
+| Request | Statements |
+|---|---:|
+| does not touch `session` | 0 |
+| reads the session | 1 (`SELECT … WHERE id_digest = ? AND expires_at > ?`) |
+| changes it | 2 (that `SELECT` plus an `UPDATE`) |
+| first change of a new visitor | 1 (`INSERT`) |
+| `login_session` | 3 (`SELECT`, `DELETE`, `INSERT`) |
+
+Each worker opens its own connection on first use (WAL, `synchronous=NORMAL`,
+`busy_timeout` 2000 ms by default), and a forked child opens a new one.
+
+### Other backends
+
+A backend is any object with these six methods. Each takes the identifier's SHA-256 hex
+digest and Integer seconds:
+
+- `session_read(digest, now)` returns a `Road::SessionRecord` or nil.
+- `session_create(digest, account, data, expires_at, now)`
+- `session_update(digest, data, now)` returns true, or false when no live session is
+  there.
+- `session_delete(digest)`
+- `session_revoke(account)` returns the number of sessions removed.
+- `session_expire(now, limit)` returns the number of sessions removed.
+
+`Road::MemorySessions` keeps sessions in one process's memory, which suits tests and a
+single-worker app.
+
+## Moving from signed cookies
+
+Server sessions use a new cookie name (`road.sid`). Old signed cookies are therefore
+ignored and cannot be confused with session identifiers. To remove them from browsers,
+name the old cookie in `retire:`:
+
+```ruby
+class App < Road
+  server_sessions SESSIONS, retire: "road.session" # was: sessions secret: ENV["SESSION_SECRET"]
+end
+```
+
+When a request carrying the old cookie touches the session, Road deletes that cookie.
+Users are logged out once, by design: carrying a signed session over would trust data
+the new store never issued. If you must keep them logged in, read the old cookie in a
+`before` filter with `Road::SignedCookies#decode` and the old secret, then call
+`login_session` for the account it names. Do that only while the old secret is still
+trusted.
+
+## Custom stores
+
+Before 0.5.3, a `Road::SessionStore` subclass implemented `load(ctx)` and `save(ctx)`.
+The hooks are now `load_session(ctx)` and `save_session(ctx)`. With the old names,
+Spinel bound the store's `load` call to `OpenSSL::X509::Certificate.load` in any native
+app that also used spin-off's SQLite, and refused to compile it.
