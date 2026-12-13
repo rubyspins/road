@@ -10,6 +10,12 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Changed
+
+- Versions: main's `Road::VERSION` is now `0.6.0.dev`, and `bin/package` builds the committed HEAD as `0.6.0.dev.N.gSHA` (N counts the commits). Every build gets its own ordered version, the same commit gives the same bytes (`SOURCE_DATE_EPOCH`), and a release version is built only from its tag. Before this, main and the v0.5.2 tag were both 0.5.2 with different contents.
+- `road new` writes a Gemfile that asks for exactly the road that ran it (a source checkout gets a `path:` line) and the supported spin-off range; `--source URL` takes both gems from a gem server. Before this, the Gemfile pinned tag v0.5.2, which has no `bin/road`, so the printed next step failed.
+- `bin/installed-pair`, `bin/starter-check` and `bin/cli-check` package with `bin/package`, take a spin-off branch or commit, and bundle the exact packages. `bin/cli-check` installs the generated Gemfile unchanged from a `file://` gem server.
+
 ### Added
 
 - `websocket(handler)` now works under Rack. Road takes the socket through `rack.hijack` (Puma) and runs the connection on its own thread, with frames, ping, `every` and in-process `Road.broadcast`. A Rack server without `rack.hijack` gets a 501 and a logged reason. Before this, Rack sent a 101 and then nothing, so the same route silently behaved differently on the two runtimes. Probe: `probes/rack/websocket.rb`.

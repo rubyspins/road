@@ -2,17 +2,28 @@
 
 ## Install
 
-Road needs Ruby 3.3 or newer. Neither gem is on rubygems.org yet, so take the release tags:
+Road needs Ruby 3.3 or newer. Neither gem is on rubygems.org yet. `road new` writes a
+Gemfile that asks for exactly the road that ran it, and `--source URL` takes both gems
+from a gem server you run (a directory made by `gem generate_index` works, as `file://`
+or over HTTP):
 
 ```ruby
 source "https://rubygems.org"
 
-gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.5.2"
-# only if the app uses Road::SQLite or Spinoff datasets:
-gem "spin-off", git: "https://github.com/shogi-dojo/spinoff.git", tag: "v0.8.3"
+source "https://gems.example.test" do
+  gem "road", "0.6.0.dev.188.g0123456789ab"   # the package road new came from
+  # only if the app uses Road::SQLite or Spinoff datasets:
+  gem "spin-off", ">= 0.8.3", "< 0.9"
+end
 gem "rack", "~> 3.2"   # to run on CRuby, with a server such as puma
 gem "puma"
 ```
+
+Each package names its commit: `bin/package` in each repository builds the committed HEAD
+as `VERSION.N.gSHA` (main's VERSION ends in `.dev`), with the same bytes every time, and
+prints its sha256. A release version is built only from its tag. A bare `gem "road"`
+prefers a release to a `.dev` package, so name the version. The release tags still work
+as git sources: `gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.5.2"`.
 
 Once published, the same pair is `gem "road", "~> 0.5"` and
 `gem "spin-off", ">= 0.8.3", "< 0.9"`. Older releases fall short natively: before 0.8.3

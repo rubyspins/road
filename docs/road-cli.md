@@ -5,8 +5,8 @@
 `migrate`, `doctor`) are `Road::CLI`, compiled into the app.
 
 ```sh
-gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "vX.Y.Z"   # in a tools Gemfile
-bundle exec road new bookstore
+gem "road", "0.6.0.dev.188.g0123456789ab"   # in a tools Gemfile: the package's exact version
+bundle exec road new bookstore --source https://gems.example.test   # or file:///path/to/index
 cd bookstore && bundle install && bundle exec road test
 ```
 

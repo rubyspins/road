@@ -22,7 +22,8 @@ def clean! = (abort "Commit or stash your changes first" unless git("status", "-
 
 def cut(version)
   abort "#{version} is not MAJOR.MINOR.PATCH" unless parts(version)
-  abort "#{version} must be above the current #{current}" unless (parts(version) <=> parts(current)) == 1
+  # main carries X.Y.Z.dev between releases, which sorts below X.Y.Z.
+  abort "#{version} must be above the current #{current}" unless Gem::Version.new(version) > Gem::Version.new(current)
   clean!
   log = CHANGELOG.read
   head = log.index("## [Unreleased]\n") or abort "CHANGELOG.md has no ## [Unreleased] heading"
@@ -51,7 +52,7 @@ def tag
   abort "#{name} already exists" unless git("tag", "--list", name).empty?
   system("git", "-C", ROOT.to_s, "tag", "--annotate", name, "--message", "Road #{version}") or abort "git tag failed"
   system("git", "-C", ROOT.to_s, "push", "--quiet", "origin", name) or abort "git push failed"
-  puts "Tagged and pushed #{name}"
+  puts "Tagged and pushed #{name}. Next, on main: set Road::VERSION to the next X.Y.Z.dev."
 end
 
 case ARGV
