@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Acceptance for the road developer command (bin/road), from installed packages.
+#
+#   SPINEL_ROOT=/path/to/spinel bin/cli-check
+#
+# Builds and installs the road (this checkout's HEAD) and spin-off (v0.8.3) packages into
+# a scratch gem home, as bin/installed-pair does, and runs road from a bundle in
+# "my tools", making apps in "my apps" (paths with spaces). Checks:
+#
+#   1. road new: help, a dry run that writes nothing, bad and reserved names, a refused
+#      existing destination, and the app it makes equals the starter with its names
+#      replaced (compared by an independent sed);
+#   2. road doctor names what it checks and prints no environment values;
+#   3. the app boots: road test (CRuby, then native), and the same requests on Rack and
+#      on the native binary;
+#   4. road generate migration add_stock: the generated migration, once filled in,
+#      applies once on restart on both runtimes; a duplicate name, an index that disagrees
+#      with the files and a stray version all fail without changing a file;
+#   5. a failing test makes road test exit non-zero;
+#   6. road build forwards arguments and exit status, and road-build still works.
+#
+# Prints a transcript and exits non-zero on the first failure; the scratch directory is kept.
+set -euo pipefail
+export LANG="${LANG:-en_US.UTF-8}"
+ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SPINOFF_SOURCE=https://github.com/shogi-dojo/spinoff.git
+SPINOFF_REF=v0.8.3
+: "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/cli-check.XXXXXX")
+WORK=$(cd "$WORK" && pwd -P)
+echo "work: $WORK"
+. "$ROAD_ROOT/bin/support/installed-gems.sh"
+
+TOOLS="$WORK/my tools"
+APPS="$WORK/my apps"
+APP="$APPS/bookstore"
+mkdir -p "$APPS"
+bundle_for "$TOOLS" 'gem "road"'
+road() { (cd "$TOOLS" && BUNDLE_APP_CONFIG="$TOOLS/.bundle" bundle exec road "$@"); }
+road_in_app() { (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" SPINEL_ROOT="$SPINEL_ROOT" bundle exec road "$@"); }
+expect_status() { # expected, label, command...
+  local want=$1 label=$2; shift 2
+  local got=0
+  "$@" > "$WORK/out.txt" 2>&1 || got=$?
+  sed 's/^/    /' "$WORK/out.txt"
+  [ "$got" = "$want" ] || fail "$label: exit $got, expected $want"
+  echo "  $label: exit $got"
+}
+tree_sum() { (cd "$1" && find . -type f ! -path './build/*' ! -path './.bundle/*' ! -name '*.sqlite3*' -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16); }
+
+echo "== 1. road new"
+road --version
+road help new | head -n 1
+expect_status 0 "dry run" road new bookstore --path "$APPS" --dry-run
+[ ! -e "$APP" ] || fail "the dry run wrote $APP"
+expect_status 2 "bad name" road new Book-Store --path "$APPS"
+expect_status 2 "reserved name" road new spinoff --path "$APPS"
+expect_status 1 "missing parent" road new bookstore --path "$APPS/nowhere"
+expect_status 0 "create" road new bookstore --path "$APPS"
+expect_status 1 "existing destination" road new bookstore --path "$APPS"
+[ "$(ls -A "$APPS")" = bookstore ] || fail "road new left something else in my apps: $(ls -A "$APPS")"
+
+# The starter with its names replaced by sed, against what road new wrote.
+EXPECTED="$WORK/expected-bookstore"
+mkdir -p "$EXPECTED"
+grep -v '^#' "$ROAD_ROOT/examples/starter/FILES" | grep -v '^$' | while read -r rel; do
+  mkdir -p "$EXPECTED/$(dirname "$rel")"
+  sed -e 's/InventoryApp/BookstoreApp/g' -e 's/INVENTORY_DB/BOOKSTORE_DB/g' -e 's/Inventory/Bookstore/g' \
+      -e 's/inventory/bookstore/g' "$ROAD_ROOT/examples/starter/$rel" > "$EXPECTED/$rel"
+done
+version=$(ruby -e 'load ARGV[0]; print Road::VERSION' "$ROAD_ROOT/lib/road/version.rb")
+sed -i.bak -E "s/^(gem \"road\",.*tag: )\"v[0-9.]+\"/\1\"v$version\"/" "$EXPECTED/Gemfile" && rm "$EXPECTED/Gemfile.bak"
+diff -r "$EXPECTED" "$APP" > "$WORK/new.diff" || { cat "$WORK/new.diff"; fail "road new differs from the starter with its names replaced"; }
+[ -x "$APP/bin/check" ] || fail "bin/check is not executable"
+echo "  bookstore equals the starter renamed: $(find "$APP" -type f | wc -l | tr -d ' ') files, Gemfile on road v$version"
+
+echo "== 2. road doctor"
+bundle_for "$APP" 'gem "road"' 'gem "spin-off", ">= 0.8.3", "< 0.9"' 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
+road_in_app doctor | tee "$WORK/doctor.txt" | sed 's/^/    /'
+grep -q '^doctor: all checks pass$' "$WORK/doctor.txt" || fail "road doctor found something missing"
+if grep -qF "$SPINEL_ROOT" "$WORK/doctor.txt"; then fail "road doctor printed SPINEL_ROOT's value"; fi
+(cd "$TOOLS" && BUNDLE_APP_CONFIG="$TOOLS/.bundle" SPINEL_ROOT= bundle exec road doctor > "$WORK/doctor-bare.txt" 2>&1) && fail "road doctor passed without spin-off and SPINEL_ROOT"
+echo "  in a bundle without spin-off or SPINEL_ROOT: $(tail -n 1 "$WORK/doctor-bare.txt")"
+
+echo "== 3. the app boots"
+road_in_app test | tee "$WORK/test.txt" | sed 's/^/    /'
+[ "$(grep -c 'all checks pass' "$WORK/test.txt")" = 2 ] || fail "road test did not pass on both runtimes"
+replay() { # port
+  request "$1" POST /items '{"name":"Dune","quantity":2}'
+  request "$1" GET /items/1
+  request "$1" GET /items/9
+}
+run_rack() { # db
+  local port; port=$(free_port)
+  (cd "$APP" && BOOKSTORE_DB="$1" BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby server.rb migrate > /dev/null)
+  (cd "$APP" && BOOKSTORE_DB="$1" BUNDLE_APP_CONFIG="$APP/.bundle" exec bundle exec puma -q -t 1:1 -w 0 -b "tcp://127.0.0.1:$port" config.ru > "$WORK/puma.log" 2>&1) &
+  SERVER=$!; wait_port "$port"; PORT=$port
+}
+run_native() { # db
+  local port; port=$(free_port)
+  (cd "$APP" && BOOKSTORE_DB="$1" build/bookstore migrate > /dev/null)
+  (cd "$APP" && BOOKSTORE_DB="$1" PORT=$port WORKERS=1 exec build/bookstore > "$WORK/native.log" 2>&1) &
+  SERVER=$!; wait_port "$port"; PORT=$port
+}
+stop() { kill "$SERVER" 2> /dev/null || true; wait "$SERVER" 2> /dev/null || true; }
+for runtime in rack native; do
+  rm -f "$WORK/$runtime.sqlite3"*
+  run_$runtime "$WORK/$runtime.sqlite3"; replay "$PORT" > "$WORK/replay-$runtime.txt"; stop
+done
+diff "$WORK/replay-rack.txt" "$WORK/replay-native.txt" || fail "Rack and native answer differently"
+sed 's/^/    /' "$WORK/replay-rack.txt"
+echo "  Rack and native identical"
+
+echo "== 4. road generate migration"
+expect_status 0 "dry run" road_in_app generate migration add_stock --dry-run
+[ ! -e "$APP/db/migrations/002_add_stock.rb" ] || fail "the dry run wrote the migration"
+expect_status 0 "generate" road_in_app generate migration add_stock
+sed -n '1,$p' "$APP/db/migrations/002_add_stock.rb" | sed 's/^/    /'
+tail -n 1 "$APP/db/migrations.rb" | grep -qx 'require_relative "migrations/002_add_stock"' || fail "db/migrations.rb does not list 002_add_stock"
+sed -i.bak 's/^  # schema.add_column(:items, :stock/  schema.add_column(:items, :stock/' "$APP/db/migrations/002_add_stock.rb" && rm "$APP/db/migrations/002_add_stock.rb.bak"
+before=$(tree_sum "$APP")
+expect_status 1 "duplicate name" road_in_app generate migration add_stock
+[ "$(tree_sum "$APP")" = "$before" ] || fail "a refused duplicate changed files"
+cp "$APP/db/migrations/002_add_stock.rb" "$APP/db/migrations/002_add_price.rb"
+expect_status 1 "two files for version 2" road_in_app generate migration add_author
+rm "$APP/db/migrations/002_add_price.rb"
+cp "$APP/db/migrations.rb" "$WORK/index.rb"
+grep -v 002_add_stock "$WORK/index.rb" > "$APP/db/migrations.rb"
+expect_status 1 "a file the index does not require" road_in_app generate migration add_author
+cp "$WORK/index.rb" "$APP/db/migrations.rb"
+[ "$(tree_sum "$APP")" = "$before" ] || fail "a refused generate changed files"
+echo "  refused generates left every file as it was"
+road_in_app test | tee "$WORK/test2.txt" | sed 's/^/    /'
+[ "$(grep -c 'all checks pass' "$WORK/test2.txt")" = 2 ] || fail "road test failed after the migration"
+for runtime in rack native; do
+  db="$WORK/$runtime.sqlite3" # made at version 1 by the replay above
+  if [ $runtime = rack ]; then
+    first=$(cd "$APP" && BOOKSTORE_DB="$db" BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby server.rb migrate)
+    again=$(cd "$APP" && BOOKSTORE_DB="$db" BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby server.rb migrate)
+  else
+    first=$(cd "$APP" && BOOKSTORE_DB="$db" build/bookstore migrate)
+    again=$(cd "$APP" && BOOKSTORE_DB="$db" build/bookstore migrate)
+  fi
+  columns=$(sqlite3 "$db" "SELECT group_concat(name, ',') FROM pragma_table_info('items')")
+  echo "  $runtime restart: ${first##* at }, then ${again##* at }; items columns $columns; row 1 $(sqlite3 "$db" 'SELECT name, quantity, stock FROM items WHERE id = 1')"
+  [ "$columns" = "id,name,quantity,stock" ] || fail "$runtime: stock was not added exactly once"
+  case "$first$again" in *"version 2"*"version 2") ;; *) fail "$runtime: not at version 2 after two restarts" ;; esac
+done
+
+echo "== 5. a failing test"
+cp "$APP/test/app_test.rb" "$WORK/app_test.rb"
+sed -i.bak 's/check "missing", "#{missing.status} #{missing.body}", .*/check "missing", "#{missing.status}", "200"/' "$APP/test/app_test.rb" && rm "$APP/test/app_test.rb.bak"
+expect_status 1 "road test with a failing test" road_in_app test
+cp "$WORK/app_test.rb" "$APP/test/app_test.rb"
+
+echo "== 6. road build and road-build"
+expect_status 1 "road build without -o" road_in_app build server.rb
+expect_status 0 "road build" road_in_app build server.rb -o "build/via road"
+expect_status 0 "road-build" bash -c "cd \"$APP\" && BUNDLE_APP_CONFIG=\"$APP/.bundle\" SPINEL_ROOT=\"$SPINEL_ROOT\" bundle exec road-build server.rb -o build/direct"
+[ -x "$APP/build/via road" ] && [ -x "$APP/build/direct" ] || fail "no executables from road build and road-build"
+(cd "$WORK" && BUNDLE_GEMFILE="$TOOLS/Gemfile" BUNDLE_APP_CONFIG="$TOOLS/.bundle" bundle exec road test > "$WORK/outside.txt" 2>&1) && fail "road test outside an app passed"
+echo "  road test outside an app: $(cat "$WORK/outside.txt")"
+echo "cli-check: all checks pass"

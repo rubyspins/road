@@ -1,0 +1,319 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# The developer's road command, for CRuby only. It never goes into a native app: an
+# app's own commands are Road::CLI, compiled with the app.
+#
+#   road new NAME [--path DIR] [--dry-run]    a new app from the starter, in DIR/NAME
+#   road generate migration NAME [--dry-run]  the next db/migrations/NNN_NAME.rb, listed in db/migrations.rb
+#   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
+#   road test                                 the app's bin/check (CRuby, then native with SPINEL_ROOT)
+#   road doctor                               Ruby, gems, the compiler pin and tools: ok, or what is missing
+#   road help [COMMAND]
+#
+# Nothing is installed or fetched: road new writes files and says what to run next.
+require "fileutils"
+require "rbconfig"
+require_relative "../lib/road/version"
+
+module RoadCommand
+  ROOT = File.expand_path("..", __dir__)
+  STARTER = File.join(ROOT, "examples", "starter")
+  NAME = /\A[a-z][a-z0-9_]{0,39}\z/
+  # Names an app cannot take: they clash with a gem, a constant or a directory of the app.
+  RESERVED = %w[road spinoff spin_off rack puma sqlite3 json test app bin db build lib config server
+                object kernel class module string].freeze
+  MIGRATION = /\A(\d+)_([a-z][a-z0-9_]*)\.rb\z/
+  INDEX_LINE = %r{\Arequire_relative "migrations/([^"]+)"\z}
+
+  HELP = {
+    "new" => <<~TEXT,
+      road new NAME [--path DIR] [--dry-run]
+        Creates DIR/NAME (DIR defaults to the current directory) from the starter: a JSON
+        service on SQLite with one Spinoff migration, a test and bin/check. NAME is lowercase
+        letters, digits and _, starting with a letter; the app's module, Road class, binary and
+        database variable are named after it. Refuses a destination that exists. --dry-run
+        lists the files and writes nothing. Installs nothing: run bundle install yourself.
+    TEXT
+    "generate" => <<~TEXT,
+      road generate migration NAME [--dry-run]
+        In an app made by road new (run it in the app's directory): writes
+        db/migrations/NNN_NAME.rb with the next free version and adds its require_relative
+        line to db/migrations.rb. Refuses a NAME that is already a migration, and an index
+        that disagrees with the files (a version used twice, a file not required, a required
+        file missing). Writes both files or neither.
+    TEXT
+    "build" => <<~TEXT,
+      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS]
+        Runs road-build with these arguments and exits with its status.
+    TEXT
+    "test" => <<~TEXT,
+      road test
+        Runs the app's bin/check in the app's directory and exits with its status.
+    TEXT
+    "doctor" => <<~TEXT,
+      road doctor
+        Checks Ruby, the road, spin-off, rack and puma gems, a Spinel checkout at
+        Road::SPINEL, a C compiler, git and the SQLite library. Prints ok or what is missing,
+        and never the values of environment variables. Exits 1 when something is missing.
+    TEXT
+    "help" => "road help [COMMAND]\n"
+  }.freeze
+
+  module_function
+
+  def main(argv)
+    command = argv.shift
+    case command
+    when "new" then new_app(argv)
+    when "generate", "g" then generate(argv)
+    when "build" then build(argv)
+    when "test" then test_app(argv)
+    when "doctor" then doctor(argv)
+    when nil, "help", "-h", "--help" then help(argv.first)
+    when "-v", "--version"
+      puts "road #{Road::VERSION} (Spinel #{Road::SPINEL[0, 12]})"
+      0
+    else
+      warn "road: unknown command #{command.inspect}"
+      help(nil, $stderr)
+      2
+    end
+  end
+
+  def help(command, out = $stdout)
+    if command && HELP[command]
+      out.print HELP[command]
+      return 0
+    end
+    out.puts "road #{Road::VERSION}: developer commands, on CRuby"
+    HELP.each_value { |text| out.puts "  #{text.lines.first}" }
+    out.puts "road help COMMAND shows one command."
+    command.nil? ? 0 : 2
+  end
+
+  def refuse(message, status = 1)
+    warn "road: #{message}"
+    status
+  end
+
+  # ---- road new ----------------------------------------------------------------
+
+  def new_app(argv)
+    dry = !argv.delete("--dry-run").nil?
+    parent = Dir.pwd
+    if (at = argv.index("--path"))
+      parent = argv[at + 1]
+      return refuse("--path needs a directory", 2) if parent.nil?
+      argv.slice!(at, 2)
+    end
+    return refuse("usage: #{HELP["new"].lines.first.strip}", 2) unless argv.length == 1 && !argv[0].start_with?("-")
+    name = argv[0]
+    problem = name_problem(name)
+    return refuse(problem, 2) if problem
+    return refuse("no such directory: #{parent}") unless File.directory?(parent)
+    dest = File.join(File.expand_path(parent), name)
+    return refuse("#{dest} exists already: choose another name or --path") if File.exist?(dest)
+
+    files = starter_files
+    puts "#{dry ? "would create" : "create"} #{dest}"
+    files.each { |rel| puts "  #{rel}" }
+    return 0 if dry
+
+    staging = File.join(File.expand_path(parent), ".#{name}.road-new-#{Process.pid}")
+    begin
+      files.each do |rel|
+        source = File.join(STARTER, rel)
+        target = File.join(staging, rel)
+        FileUtils.mkdir_p(File.dirname(target))
+        File.write(target, render(rel, File.read(source, encoding: "UTF-8"), name))
+        File.chmod(File.stat(source).mode & 0o777, target)
+      end
+      File.rename(staging, dest) # every file at once, or none
+    ensure
+      FileUtils.rm_rf(staging)
+    end
+    shown = dest.include?(" ") ? %("#{dest}") : dest
+    puts "next: cd #{shown} && bundle install && road test"
+    0
+  end
+
+  def name_problem(name)
+    unless NAME.match?(name)
+      return "an app name is lowercase letters, digits and _, starting with a letter, up to 40 (got #{name.inspect})"
+    end
+    return "#{name.inspect} is taken by a gem, a constant or an app directory: choose another" if RESERVED.include?(name)
+    nil
+  end
+
+  # The starter's files, as its FILES list names them, in that order.
+  def starter_files
+    File.readlines(File.join(STARTER, "FILES"), chomp: true).reject { |line| line.empty? || line.start_with?("#") }
+  end
+
+  def camel(name) = name.split("_").map(&:capitalize).join
+
+  # The starter's names (FILES lists them) become the app's; the Gemfile takes this
+  # road's release tag.
+  def render(rel, text, name)
+    module_name = camel(name)
+    out = text.gsub("InventoryApp", "#{module_name}App").gsub("INVENTORY_DB", "#{name.upcase}_DB")
+              .gsub("Inventory", module_name).gsub("inventory", name)
+    if rel == "Gemfile"
+      out = out.sub(/^(gem "road",.*tag: )"v[0-9.]+"/) { %(#{$1}"v#{Road::VERSION}") }
+    end
+    out
+  end
+
+  # ---- road generate migration -------------------------------------------------
+
+  def generate(argv)
+    dry = !argv.delete("--dry-run").nil?
+    kind, name = argv
+    return refuse("usage: #{HELP["generate"].lines.first.strip}", 2) unless kind == "migration" && name && argv.length == 2
+    return refuse("a migration name is lowercase letters, digits and _, starting with a letter (got #{name.inspect})", 2) unless NAME.match?(name)
+    dir = File.join("db", "migrations")
+    index = File.join("db", "migrations.rb")
+    return refuse("no #{index} here: run this in the directory of an app made by road new") unless File.file?(index) && File.directory?(dir)
+
+    files = Dir.children(dir).reject { |file| file.start_with?(".") }.sort
+    strays = files.reject { |file| MIGRATION.match?(file) }
+    return refuse("#{dir} holds files that are not NNN_name.rb: #{strays.join(", ")}") unless strays.empty?
+    found = files.map { |file| m = MIGRATION.match(file); [m[1].to_i, m[2], file.delete_suffix(".rb")] }
+    clashes = found.group_by(&:first).select { |_, group| group.length > 1 }
+    unless clashes.empty?
+      return refuse("version used by more than one migration: #{clashes.values.flatten(1).map(&:last).join(", ")}")
+    end
+    same = found.find { |_, migration, _| migration == name }
+    return refuse("a migration named #{name} exists already: #{dir}/#{same[2]}.rb") if same
+
+    text = File.read(index)
+    required = text.lines.map(&:strip).filter_map { |line| line[INDEX_LINE, 1] }
+    listed = found.map(&:last)
+    if required != listed
+      problems = []
+      problems << "not required: #{(listed - required).join(", ")}" unless (listed - required).empty?
+      problems << "required but missing: #{(required - listed).join(", ")}" unless (required - listed).empty?
+      problems << "not in version order" if problems.empty?
+      return refuse("#{index} disagrees with #{dir} (#{problems.join("; ")}): fix that first")
+    end
+
+    version = (found.map(&:first).max || 0) + 1
+    width = [3, *found.map { |_, _, base| base[/\A\d+/].length }].max
+    base = "#{version.to_s.rjust(width, "0")}_#{name}"
+    path = File.join(dir, "#{base}.rb")
+    line = %(require_relative "migrations/#{base}"\n)
+    puts "#{dry ? "would create" : "create"} #{path}"
+    puts "#{dry ? "would add" : "add"} to #{index}: #{line.strip}"
+    return 0 if dry
+
+    staged = "#{index}.road-#{Process.pid}"
+    created = false
+    begin
+      File.write(staged, text.end_with?("\n") || text.empty? ? text + line : "#{text}\n#{line}")
+      File.open(path, File::WRONLY | File::CREAT | File::EXCL) { |out| out.write(template(version, name)) }
+      created = true
+      File.rename(staged, index) # the index changes last, in one step
+    rescue SystemCallError, IOError => e
+      File.delete(path) if created && File.exist?(path)
+      return refuse("could not write the migration (#{e.message}); nothing changed")
+    ensure
+      File.delete(staged) if File.exist?(staged)
+    end
+    0
+  end
+
+  def template(version, name)
+    <<~RUBY
+      # #{name}: write the change below. The app applies it once, the next time its migrate
+      # command runs (bundle exec ruby server.rb migrate, or the binary's migrate). Never edit a
+      # migration that has run: add another. The operations: spin-off's docs/migrations.md.
+      Spinoff.migration(#{version}) do |schema|
+        # schema.add_column(:items, :stock, :integer, null: false, default: 0)
+      end
+    RUBY
+  end
+
+  # ---- road build / road test --------------------------------------------------
+
+  def build(argv)
+    system(RbConfig.ruby, File.join(ROOT, "bin", "road-build"), *argv)
+    status_of($?)
+  end
+
+  def test_app(argv)
+    return refuse("usage: road test (in the app's directory)", 2) unless argv.empty?
+    check = File.join(Dir.pwd, "bin", "check")
+    return refuse("no bin/check here: run road test in the directory of an app made by road new") unless File.file?(check)
+    system([check, check]) # the array form: no shell, so a path with spaces stays one path
+    status_of($?)
+  end
+
+  def status_of(process)
+    return 1 if process.nil?
+    process.exitstatus || 128 + process.termsig.to_i
+  end
+
+  # ---- road doctor -------------------------------------------------------------
+
+  def doctor(argv)
+    return refuse("usage: road doctor", 2) unless argv.empty?
+    missing = 0
+    line = lambda do |label, ok, detail|
+      missing += 1 unless ok
+      puts format("%-8s %-15s %s", ok ? "ok" : "missing", label, detail)
+    end
+    ruby_ok = Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.3")
+    line.call("Ruby", ruby_ok, ruby_ok ? RUBY_VERSION : "#{RUBY_VERSION}, Road needs 3.3 or later")
+    line.call("road", true, Road::VERSION)
+    {"spin-off" => "Road::SQLite, Spinoff and migrations", "rack" => "serving on CRuby", "puma" => "serving on CRuby"}.each do |gem, use|
+      version = gem_version(gem)
+      line.call(gem, !version.nil?, version || "not in this bundle (needed for #{use})")
+    end
+    line.call("Spinel", *spinel_status)
+    cc = %w[cc clang gcc].find { |tool| on_path(tool) }
+    line.call("C compiler", !cc.nil?, cc ? "#{cc} on PATH" : "none of cc, clang, gcc on PATH (Spinel needs one)")
+    line.call("git", !on_path("git").nil?, on_path("git") ? "on PATH" : "not on PATH (road-build reads the Spinel revision with it)")
+    sqlite = sqlite_library
+    line.call("SQLite", !sqlite.nil?, sqlite || "libsqlite3 not found (native apps with Road::SQLite link it)")
+    puts missing.zero? ? "doctor: all checks pass" : "doctor: #{missing} missing"
+    missing.zero? ? 0 : 1
+  end
+
+  def spinel_status
+    root = ENV["SPINEL_ROOT"]
+    pin = Road::SPINEL[0, 12]
+    return [false, "SPINEL_ROOT is not set (native builds need a checkout at #{pin})"] if root.nil? || root.empty?
+    head = IO.popen(["git", "-C", root, "rev-parse", "HEAD"], err: File::NULL, &:read).to_s.strip
+    return [false, "SPINEL_ROOT is set but is not a git checkout"] if head.empty?
+    return [false, "SPINEL_ROOT is at #{head[0, 12]}, Road #{Road::VERSION} needs #{pin}"] if head != Road::SPINEL
+    binary = File.join(root, "bin", "spinel")
+    version = File.executable?(binary) ? IO.popen([binary, "--version"], err: File::NULL, &:read).to_s : ""
+    return [false, "SPINEL_ROOT is at #{pin} but bin/spinel is not built from it"] unless version.include?(Road::SPINEL[0, 8])
+    [true, "SPINEL_ROOT at #{pin}, bin/spinel built"]
+  end
+
+  def gem_version(name)
+    Gem::Specification.find_by_name(name).version.to_s
+  rescue Gem::MissingSpecError
+    nil
+  end
+
+  def on_path(tool)
+    ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).each do |dir|
+      path = File.join(dir, tool)
+      return path if File.file?(path) && File.executable?(path)
+    end
+    nil
+  end
+
+  def sqlite_library
+    found = %w[/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib /usr/local/opt/sqlite/lib/libsqlite3.dylib
+               /usr/lib/x86_64-linux-gnu/libsqlite3.so.0 /usr/lib/aarch64-linux-gnu/libsqlite3.so.0
+               /usr/lib64/libsqlite3.so.0 /usr/lib/libsqlite3.so.0].find { |path| File.exist?(path) }
+    return found if found
+    RbConfig::CONFIG["host_os"].include?("darwin") ? "the system libsqlite3" : nil # macOS keeps it in the dyld cache
+  end
+end
+
+exit RoadCommand.main(ARGV.dup)

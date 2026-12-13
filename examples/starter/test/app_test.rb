@@ -17,7 +17,9 @@ path = ENV.fetch("INVENTORY_DB", "build/test.sqlite3")
 Dir.mkdir("build") if path.start_with?("build/") && !Dir.exist?("build")
 [path, "#{path}-wal", "#{path}-shm"].each { |f| File.delete(f) if File.exist?(f) }
 Inventory.path = path
-check "migrate", Inventory.migrate, 1
+latest = Spinoff.migrations.map { |m| m.version }.max
+check "migrate to the latest version", Inventory.migrate, latest
+check "every migration file is in db/migrations.rb", Spinoff::Migrator.missing("db/migrations").length, 0
 
 client = Road::Testing::Client.new(InventoryApp)
 json = {"Content-Type" => "application/json"}

@@ -1,7 +1,8 @@
 # Inventory starter
 
 A tiny Road service: items in SQLite, `GET /items/:id` and `POST /items`, one migration,
-one test that runs on CRuby and natively. Copy the files in `FILES` to start an app.
+one test that runs on CRuby and natively. `road new NAME` starts an app from it (or copy the
+files `FILES` lists).
 
 ```sh
 bundle install

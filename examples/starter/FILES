@@ -11,7 +11,7 @@ db/migrations/001_create_items.rb
 test/app_test.rb
 bin/check
 #
-# Names to change for another app (task 18's `road new` will do this):
+# Names to change for another app (`road new NAME` does this):
 #   Inventory      module holding the database (app.rb, server.rb, test/app_test.rb)
 #   InventoryApp   the Road class (app.rb, config.ru, server.rb, test/app_test.rb)
 #   inventory      the CLI name and binary (server.rb, bin/check, README.md)
