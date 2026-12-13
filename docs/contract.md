@@ -73,7 +73,7 @@ supported.
 | `cookie`, `cookies` | Parsed on first use | [api/request](../probes/api/request.rb) |
 | `sessions secret:` (`road/session`) | One cookie holding base64url(JSON) of a `Hash[String, String]`, signed with HMAC-SHA256. The secret is 32 bytes or more. It is written only when the session changed. | [api/session](../probes/api/session.rb) |
 | `csrf_protection`, `csrf_token` | A per-session token, checked on unsafe methods | [api/session](../probes/api/session.rb) |
-| `server_sessions` and its helpers (`road/server_sessions`, `road/sqlite_sessions`) | An opaque cookie identifier. Login rotates the identifier. A save never brings back a revoked session. A backend failure answers 500. See [sessions.md](sessions.md). | [api/server_sessions](../probes/api/server_sessions.rb), [rack/server_sessions](../probes/rack/server_sessions.rb) |
+| `server_sessions` and its helpers (`road/server_sessions`, `road/sqlite_sessions`) | An opaque cookie identifier. Login rotates the identifier. A save never brings back a revoked session. A backend failure answers 500. A signed-out session that holds only its CSRF token is not stored: the token is kept in a `<cookie>.csrf` cookie, which login and logout delete. Every `sweep_every`-th new session (100) deletes up to that many expired sessions. See [sessions.md](sessions.md). | [api/server_sessions](../probes/api/server_sessions.rb), [rack/server_sessions](../probes/rack/server_sessions.rb) |
 | The `SessionStore` hooks `load_session(ctx)`, `save_session(ctx)` | **Experimental.** The names changed after 0.5.2. | [api/session](../probes/api/session.rb) |
 | OpenSSL without `road/session` | HMAC works independently. Accessing a disabled session raises. | [api/openssl_no_sessions](../probes/api/openssl_no_sessions.rb) |
 
@@ -89,7 +89,10 @@ supported.
 | `road/sqlite` (`Road::SQLite`, an alias of `Spinoff::SQLite`; `Road::SQLiteError`) | stable alias; the methods are spin-off's | both | [road_sqlite](../probes/road_sqlite.rb), [board](../examples/board/probe.rb) |
 | `road/schema_status` | experimental | both | [cli](../probes/cli/check.rb) |
 | `road/cli` (`Road::CLI`: command, default, task, check, require_env, routes; the built-in help, version and doctor commands; exit 0/1/2) | stable | both | [cli](../probes/cli/check.rb) |
-| `road/websocket` (`websocket(handler)`, `opened`/`received`/`closed`, `send_text`, `send_binary`) | experimental | native server only. Rooms belong to one worker. | [websocket](../probes/websocket_check.rb) |
+| `road/websocket` (`websocket(handler)`, `opened`/`received`/`closed`, `send_text`, `send_binary`) | experimental | both. Natively under `Road::Server`. Under Rack through `rack.hijack` (Puma), with one thread per socket; without `rack.hijack` the route answers 501 | [websocket](../probes/websocket_check.rb), [rack/websocket](../probes/rack/websocket.rb) |
+| `socket.subscribe(channel)`, `socket.unsubscribe(channel)`, `Road.broadcast(channel, message)` (`Road::Bus::MAX`, 2000 bytes) | experimental | both. `Road::Server`: every forked worker and the jobs process, through one non-blocking datagram inbox per worker (a full inbox drops the message for that worker). Rack: the current process only; Puma's workers do not share it | [broadcast](../probes/broadcast.rb), [rack/websocket](../probes/rack/websocket.rb) |
+| `socket.every(seconds)` and the handler's `tick(socket)` | experimental | both | [broadcast](../probes/broadcast.rb), [rack/websocket](../probes/rack/websocket.rb) |
+| `road/worker` (`Road::Worker.new(name, interval:).run { }`: again at once while the block returns true; errors logged; TERM/INT finish the pass and exit 0) | experimental | both | [worker](../probes/worker.rb) |
 
 ### Server: `Road::Server`, native
 
@@ -114,6 +117,7 @@ across threads (class instance variables, caches) is not made thread-safe by Roa
 | Tool | Level | Check |
 |---|---|---|
 | `road` (new, generate migration, build, test, doctor) | experimental in 1.0: generators may grow | `bin/cli-check` |
+| `road doctor` and `road-build` warning about `use` lines in `config.ru` (Rack middleware never runs natively) | stable | [rack/middleware_warning](../probes/rack/middleware_warning.rb) |
 | `road-build ENTRY -o OUT` | stable | `bin/installed-pair`, `bin/starter-check` |
 | `road-views` | stable | `bin/probe` (generated/...) |
 
