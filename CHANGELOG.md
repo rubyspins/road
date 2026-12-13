@@ -12,6 +12,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
+- `Road.broadcast(channel, message)` and `socket.subscribe(channel)`. A WebSocket push from any route reaches subscribers in every forked worker, and the jobs process can push too. Between processes it goes through one AF_UNIX datagram inbox per worker, which never blocks the sender. Messages are at most `Road::Bus::MAX` (2000) bytes. `socket.every(seconds)` calls the handler's `tick(socket)` from the event loop. Before this, a socket could send only from its own callbacks or from a request that happened to land on the same worker. Probe: `probes/broadcast.rb`, with two workers.
+
 - docs/contract.md: the proposed 1.x contract. It covers stability levels; every documented API marked stable, experimental or private, with its runtime and its probe; the supported Ruby, Spinel, spin-off and platform versions; the gates; the upgrade guide from 0.5; and how to report problems.
 - `bin/probe --ruby-only`: a fast CRuby gate that needs no compiler. Every probe's CRuby output must equal `probes/expected/NAME.txt` (the Road version and the Spinel pin are written as placeholders), in this mode and in the full native run. A probe without an expected file, or an expected file without a probe, fails. `--record` rewrites the files. `PROBE_BUNDLE=0` runs probes without bundler, and `SPINOFF_LIB` points at spin-off's lib.
 - All probe modes share a lock to protect shared fixture databases. The CRuby-only probes in probes/rack/ (thread isolation, server sessions under overlapping threads) are now part of `bin/probe`.

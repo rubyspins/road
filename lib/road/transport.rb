@@ -7,6 +7,7 @@
 #   t.read(fd)           # => String of bytes read, "" when none yet, nil when the peer closed
 #   t.write(fd, str)     # => true when every byte went out
 #   t.close(fd)
+#   t.watch(fd)          # also report fd from wait: a broadcast inbox (Road::Bus)
 #
 # Native builds use NativeTransport: epoll on Linux, kqueue on macOS and the BSDs,
 # and raw accept/read/send on nonblocking descriptors, through a C fragment
@@ -88,6 +89,45 @@ class Road
       io.close rescue nil if io
     end
   end
+
+  # The broadcast bus between forked processes (Road.broadcast): one AF_UNIX datagram
+  # pair per worker. The worker reads its inbox end; any process sends to the other end.
+  # A datagram arrives whole or not at all, and a send never blocks: when an inbox is
+  # full the message is dropped and send returns false. The native Bus is below.
+  module Bus
+    MAX = 2000 # bytes per message, under macOS's default datagram limit (2048)
+  end
+
+  if RUBY_ENGINE != "spinel"
+    module Bus
+      IOS = {}
+
+      # => [inbox fd, outbox fd]
+      def self.pair
+        a, b = UNIXSocket.pair(:DGRAM)
+        [a, b].each { |io| io.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 262_144) rescue nil }
+        [a, b].each { |io| io.setsockopt(Socket::SOL_SOCKET, Socket::SO_SNDBUF, 262_144) rescue nil }
+        IOS[a.fileno] = a
+        IOS[b.fileno] = b
+        [a.fileno, b.fileno]
+      end
+
+      def self.io(fd) = IOS[fd]
+
+      def self.send(fd, bytes)
+        IOS[fd].sendmsg_nonblock(bytes, exception: false).is_a?(Integer)
+      rescue SystemCallError, IOError
+        false
+      end
+    end
+
+    class SelectTransport
+      # Also report fd from wait: a broadcast inbox.
+      def watch(fd)
+        @ios[fd] = Road::Bus.io(fd)
+      end
+    end
+  end
 end
 
 if RUBY_ENGINE == "spinel"
@@ -150,6 +190,28 @@ if RUBY_ENGINE == "spinel"
       }
 
       int road_close(int fd) { return close(fd); }
+
+      /* Road::Bus: an AF_UNIX datagram pair; road_bus_pair returns the inbox end and
+         road_bus_outbox the other. Sends never block: a full inbox drops the message. */
+      static int road_bus_out = -1;
+      int road_bus_pair(void) {
+        int sv[2];
+        if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) != 0) return -1;
+        int size = 262144;
+        for (int i = 0; i < 2; i++) {
+          setsockopt(sv[i], SOL_SOCKET, SO_RCVBUF, &size, sizeof size);
+          setsockopt(sv[i], SOL_SOCKET, SO_SNDBUF, &size, sizeof size);
+          road_nonblock(sv[i]);
+        }
+        road_bus_out = sv[1];
+        return sv[0];
+      }
+      int road_bus_outbox(void) { return road_bus_out; }
+      int road_bus_send(int fd, const char *buf, long len) {
+        ssize_t n;
+        do { n = send(fd, buf, (size_t)len, 0); } while (n < 0 && errno == EINTR);
+        return n == len ? 1 : 0;
+      }
 
       static void road_client_opts(int fd) {
         int one = 1;
@@ -236,6 +298,9 @@ if RUBY_ENGINE == "spinel"
     ffi_func :road_poll_fd, [:int], :int
     ffi_func :road_poll_del, [:int, :int], :int
     ffi_func :road_set_write_wait, [:int], :int
+    ffi_func :road_bus_pair, [], :int
+    ffi_func :road_bus_outbox, [], :int
+    ffi_func :road_bus_send, [:int, :binstr, :long], :int
   end
 
   class Road
@@ -298,6 +363,19 @@ if RUBY_ENGINE == "spinel"
       def close(fd)
         RoadNet.road_close(fd)
       end
+
+      def watch(fd)
+        RoadNet.road_poll_add(@set, fd, 0)
+      end
+    end
+
+    module Bus
+      def self.pair
+        inbox = RoadNet.road_bus_pair
+        [inbox, RoadNet.road_bus_outbox]
+      end
+
+      def self.send(fd, bytes) = RoadNet.road_bus_send(fd, bytes, bytes.bytesize) == 1
     end
   end
 end

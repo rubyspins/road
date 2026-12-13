@@ -331,8 +331,25 @@ A Road native server can upgrade a GET route by calling `websocket(handler)` aft
 authorization. A handler receives `opened(socket)`, `received(socket, data)`, and
 `closed(socket)`. Send text with `socket.send_text(string)` or bytes with
 `socket.send_binary(string)`. Upgraded connections are owned by the server loop,
-which handles masking, fragmentation and ping/pong. In-memory room state belongs to
-one worker. Applications that share rooms across workers need a shared back end.
+which handles masking, fragmentation and ping/pong.
+
+To push without a request, use one of these:
+
+- `socket.subscribe(channel)` and `Road.broadcast(channel, message)`. A broadcast from
+  any route, any worker process or the jobs process (`every`) reaches every subscribed
+  socket in every worker as a text frame. Between processes it travels as one AF_UNIX
+  datagram per worker. The channel and message together take at most
+  `Road::Bus::MAX` (2000) bytes, and anything larger raises `ArgumentError`. When the
+  payload is bigger, send an id and let each socket read the rest. A worker whose inbox
+  is full (256 KiB of unread messages) misses that message, and the sender is not
+  blocked. Unsubscribing happens when the socket closes.
+- `socket.every(seconds)` calls the handler's `tick(socket)` every `seconds` (0.05 at
+  least) from the worker's event loop, until `socket.every(0)` or the socket closes.
+  Use it to poll shared state.
+
+Without a `Road::Server` (Rack, tests), a broadcast reaches only the current process.
+State kept in memory, such as a room's member list, still belongs to one worker.
+Probe: `probes/broadcast.rb`.
 
 Require `road/nested_params` and call `Road::NestedParams.parse(encoded)` for
 URL-encoded bracket fields such as `answer[name]=A&choices[]=red&choices[]=blue`.

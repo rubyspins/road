@@ -1,0 +1,8 @@
+sockets on 2 workers
+broadcast answered with a count
+every socket heard it
+{"refused":"broadcast over 2000 bytes"}
+tick 1
+tick 2
+tick 3
+ticks stopped
