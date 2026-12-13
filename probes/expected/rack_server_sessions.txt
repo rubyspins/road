@@ -1,0 +1,8 @@
+ok   ada logged in
+ok   bob logs in while ada's request is parked
+ok   bob's request sees bob
+ok   ada's request still sees ada
+ok   ada's save went to ada's session
+ok   bob's session untouched by ada
+ok   no context left on the main thread
+rack server sessions: all checks passed

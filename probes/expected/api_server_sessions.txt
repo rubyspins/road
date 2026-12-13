@@ -1,0 +1,56 @@
+ada first visit: HTTP/1.1 200 OK | count 1 | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+ada again, second connection: HTTP/1.1 200 OK | count 2 (second connection) | set-cookie: -
+ada after a restart (reopened): HTTP/1.1 200 OK | count 3 | set-cookie: -
+bob first visit, own session: HTTP/1.1 200 OK | count 1 | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+bob does not see ada: HTTP/1.1 200 OK | account="" n="1" | set-cookie: -
+stored digest, not the cookie: 2 sessions, cookie in table 0
+ada form: HTTP/1.1 200 OK | <token> | set-cookie: -
+login without token: HTTP/1.1 403 Forbidden | Invalid CSRF token | set-cookie: -
+ada logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+identifier rotated: true
+old identifier no longer works: HTTP/1.1 200 OK | account="" n=nil | set-cookie: -
+ada after login keeps data: HTTP/1.1 200 OK | account="ada" n="3" | set-cookie: -
+pre-login CSRF token refused: HTTP/1.1 403 Forbidden | Invalid CSRF token | set-cookie: -
+ada new form: HTTP/1.1 200 OK | <token> | set-cookie: -
+new CSRF token: true (43 chars)
+ada's tablet form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+ada logs in on the tablet: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+bob form: HTTP/1.1 200 OK | <token> | set-cookie: -
+bob logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+ada sessions 2, bob sessions 1
+tablet form after login: HTTP/1.1 200 OK | <token> | set-cookie: -
+tablet revokes every ada session: HTTP/1.1 200 OK | revoked 2 | set-cookie: -
+ada's laptop is logged out: HTTP/1.1 200 OK | account="" n=nil | set-cookie: -
+ada's tablet is logged out: HTTP/1.1 200 OK | account="" n=nil | set-cookie: -
+bob is still in: HTTP/1.1 200 OK | account="bob" n="1" | set-cookie: -
+revoking no account revokes nothing: 0, live 1
+bob's request in flight while revoked: HTTP/1.1 200 OK | count 2 | set-cookie: -
+bob not resurrected: 0 sessions
+bob afterwards: HTTP/1.1 200 OK | account="" n=nil | set-cookie: -
+carol form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+carol logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+carol's request in flight while logged out elsewhere: HTTP/1.1 200 OK | count 1 | set-cookie: -
+carol not resurrected: 0 sessions
+dave form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+dave logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+dave form after login: HTTP/1.1 200 OK | <token> | set-cookie: -
+dave logs out (same Domain and Path): HTTP/1.1 200 OK | logged out | set-cookie: road.sid=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax
+dave sessions: 0
+erin visits: HTTP/1.1 200 OK | count 1 | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+live before expiry: 4
+erin one second before expiry: HTTP/1.1 200 OK | account="" n="1" | set-cookie: -
+erin at expiry: HTTP/1.1 200 OK | account="" n=nil | set-cookie: -
+expired removed: 2 then 2 then 0
+old signed cookie retired: HTTP/1.1 200 OK | count 1 | set-cookie: road.session=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax ~ road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+untouched session writes nothing: HTTP/1.1 200 OK | no session touched | set-cookie: -
+SQL statements per request (this connection):
+  first change (insert): 1 SQL statements
+  read only: 1 SQL statements
+  changed: 2 SQL statements
+  not touched: 0 SQL statements
+  login (delete + insert): 3 SQL statements
+GET /count: disk I/O error (Spinoff::SQLiteError)
+store failure answers 500: HTTP/1.1 500 Internal Server Error | Internal Server Error | set-cookie: -
+GET /count: database is locked (Spinoff::DatabaseBusy)
+store locked on save answers 500: HTTP/1.1 500 Internal Server Error | Internal Server Error | set-cookie: -
+max_age 0: max_age must be a positive number of seconds

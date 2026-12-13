@@ -1,0 +1,27 @@
+workers=1 idle keep-alive: HTTP/1.1 200 OK | then closed=true | exit=0 bounded=true orphans=0
+workers=1 restart at once: ok=5
+workers=1 handler running at SIGTERM: started=true | HTTP/1.1 200 OK | slow done after 800 ms | exit=0 bounded=true orphans=0
+workers=1 SIGTERM to every process: started=true | HTTP/1.1 200 OK | exit=0 bounded=true orphans=0
+workers=1 upload finished during shutdown: spooled=true | HTTP/1.1 200 OK | up.bin 300000 bytes | temp files=0 | exit=0
+workers=1 upload stalled at SIGTERM: spooled=true | response=none | handled=false | temp files=0 | exit=0 bounded=true orphans=0
+workers=1 download read during shutdown: HTTP/1.1 200 OK | complete=true | exit=0
+workers=1 download stalled at SIGTERM: HTTP/1.1 200 OK | cut short=true | exit=0 bounded=true orphans=0
+workers=1 websocket at SIGTERM: HTTP/1.1 101 Switching Protocols | close frame=1001 | handler closed=true | exit=0 bounded=true orphans=0
+workers=1 temp files left: 0
+workers=2 idle keep-alive: HTTP/1.1 200 OK | then closed=true | exit=0 bounded=true orphans=0
+workers=2 restart at once: ok=5
+workers=2 handler running at SIGTERM: started=true | HTTP/1.1 200 OK | slow done after 800 ms | exit=0 bounded=true orphans=0
+workers=2 SIGTERM to every process: started=true | HTTP/1.1 200 OK | exit=0 bounded=true orphans=0
+workers=2 upload finished during shutdown: spooled=true | HTTP/1.1 200 OK | up.bin 300000 bytes | temp files=0 | exit=0
+workers=2 upload stalled at SIGTERM: spooled=true | response=none | handled=false | temp files=0 | exit=0 bounded=true orphans=0
+workers=2 download read during shutdown: HTTP/1.1 200 OK | complete=true | exit=0
+workers=2 download stalled at SIGTERM: HTTP/1.1 200 OK | cut short=true | exit=0 bounded=true orphans=0
+workers=2 websocket at SIGTERM: HTTP/1.1 101 Switching Protocols | close frame=1001 | handler closed=true | exit=0 bounded=true orphans=0
+workers=2 temp files left: 0
+worker killed mid-request: response=none bytes=0 | others served=10/10 | replaced=true
+stop after a replaced worker: exit=0 bounded=true orphans=0
+parent killed: children=3 all stopped=true port released=true
+job scheduler: runs=true processes=1 workers=3
+stop with idle jobs: exit=0 bounded=true orphans=0
+job running at SIGTERM: running=true | finished=true | new runs after=0 | exit=0 bounded=true orphans=0
+4 start/stop cycles: same processes=true same descriptors=true temp files=0

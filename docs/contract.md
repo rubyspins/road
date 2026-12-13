@@ -1,0 +1,165 @@
+# The 1.x contract (proposed)
+
+This is what Road promises from 1.0 on, and how each promise is checked. Until 1.0 ships,
+this page is a proposal. 0.x minor releases may still break the API. The CHANGELOG names
+every break.
+
+## Stability levels
+
+- **Stable.** The API is frozen for every 1.x release. A break needs 2.0. Before an API
+  is removed, it is deprecated for at least one minor release, with a CHANGELOG
+  Deprecated entry and a one-time warning on CRuby. Every stable API has a probe in the
+  parity gate.
+- **Experimental.** The API works and is probed, but a 1.x minor release may change it.
+  The CHANGELOG says how to move. Use it if you will follow the CHANGELOG.
+- **Private.** Not part of the API, even when it is reachable from app code: constants
+  and methods not listed here or in [road-api.md](road-api.md), and everything under
+  `Road::Server` other than the methods listed below. These can change in any release.
+
+**Runtime columns.** *Rack* means CRuby 3.3 or later behind any Rack 3 server, one thread
+per process (see "Rack threads" below). *Native* means a binary built by `road-build`
+with the Spinel revision in `Road::SPINEL`. *Both* means the same bytes on both
+runtimes, checked by the probe.
+
+## Supported versions
+
+| Dependency | Supported | Checked by |
+|---|---|---|
+| CRuby | 3.3, 3.4, 4.0 (`required_ruby_version >= 3.3`) | `bin/probe --ruby-only` per version (workflow `ruby`) |
+| Spinel | exactly `Road::SPINEL` (one revision per Road release) | `bin/probe` refuses any other; `road doctor` |
+| spin-off (optional) | `>= 0.8.3, < 0.9`, needed only for `road/sqlite`, `road/sqlite_sessions`, `road/schema_status` | `bin/probe` (bundle at v0.8.3); `bin/installed-pair` |
+| rack | 3.x on CRuby | the Gemfile pins 3.2.9 for the probes |
+| sqlite3 gem | 2.x, CRuby side of spin-off | the Gemfile pins 2.10.2 |
+| libsqlite3 | 3.37 or later, native | macOS system 3.43.2; Debian 12/13 |
+| libcrypto | OpenSSL 3, native, only for sessions and JWT | Homebrew openssl@3; Debian libssl3 |
+| Platforms (native) | macOS arm64, Linux amd64 | `bin/probe` on each before a tag |
+
+Linux arm64 and macOS x86_64 build, but no release is checked on them. They are not
+supported.
+
+## App API
+
+### Routing and dispatch: stable, both runtimes
+
+| API | Probe |
+|---|---|
+| `get/post/put/patch/delete/options/head`, `:name`, `:name(int)`, `*rest` | [api/routing](../probes/api/routing.rb), [api/typed](../probes/api/typed.rb) |
+| Route precedence: static beats `:name(int)` beats `:name` beats `*splat`, with backtracking | [api/routing](../probes/api/routing.rb) |
+| `on "/prefix"` nesting, `mount "/prefix", App` | [api/routing](../probes/api/routing.rb) |
+| 404 for unknown paths; 405 with `Allow`; HEAD answered by GET without a body | [api/routing](../probes/api/routing.rb), [api/conditional_get](../probes/api/conditional_get.rb) |
+| `before`/`after` with an optional prefix; `not_found`; `error { \|e\| }`; `halt`; `redirect`; `not_found!` | [api/hooks](../probes/api/hooks.rb) |
+| `Road::Halt < Exception` (`rescue => e` does not catch it) | [api/hooks](../probes/api/hooks.rb) |
+| A route that returns a Hash or Array is sent as JSON | [api/returns](../probes/api/returns.rb) |
+| `default_headers` | [api/default_headers](../probes/api/default_headers.rb) |
+| `log_requests` line format | [api/request_log](../probes/api/request_log.rb) |
+
+### Request and response: stable, both runtimes
+
+| API | Probe |
+|---|---|
+| `params` (path wins, then form, then query), `query`, `form`, `body`, `json_body` (400 on bad JSON), `header`, `path`, `request_method`, `host` | [api/request](../probes/api/request.rb) |
+| `ip`: rightmost public `X-Forwarded-For`, then `X-Real-IP`, then `REMOTE_ADDR`. Natively it needs a proxy | [api/client](../probes/api/client.rb) |
+| `text`, `html`, `json`, `status`, `content_type`, `set_header` | [api/request](../probes/api/request.rb), [road](../probes/road/probe.rb) |
+| `upload`, `uploads`, `Road::Upload`, spooling above 1 MiB, `MAX_BODY` natively | [api/multipart](../probes/api/multipart.rb), [server](../probes/server/check.rb) |
+| `static "/assets", "public"`, `send_file` | [api/static](../probes/api/static.rb) |
+| Conditional GET (`road/conditional_get`): `etag(tag, weak:)`, `if_none_match`, 304 | [api/conditional_get](../probes/api/conditional_get.rb) |
+| `Road::Testing` client (`App.serve` and its test client) | [api/test_client](../probes/api/test_client.rb) |
+
+### Cookies and sessions: stable, both runtimes
+
+| API | Semantics | Probe |
+|---|---|---|
+| `set_cookie`, `delete_cookie` | The value is percent-encoded. Defaults: `path: "/"`, `HttpOnly`, `SameSite=Lax`. Deletion is `Max-Age=0`. A nil `domain` keeps the cookie host-only, and the domain syntax is checked before writing. | [api/cookie_domain](../probes/api/cookie_domain.rb) |
+| `cookie`, `cookies` | Parsed on first use | [api/request](../probes/api/request.rb) |
+| `sessions secret:` (`road/session`) | One cookie holding base64url(JSON) of a `Hash[String, String]`, signed with HMAC-SHA256. The secret is 32 bytes or more. It is written only when the session changed. | [api/session](../probes/api/session.rb) |
+| `csrf_protection`, `csrf_token` | A per-session token, checked on unsafe methods | [api/session](../probes/api/session.rb) |
+| `server_sessions` and its helpers (`road/server_sessions`, `road/sqlite_sessions`) | An opaque cookie identifier. Login rotates the identifier. A save never brings back a revoked session. A backend failure answers 500. See [sessions.md](sessions.md). | [api/server_sessions](../probes/api/server_sessions.rb), [rack/server_sessions](../probes/rack/server_sessions.rb) |
+| The `SessionStore` hooks `load_session(ctx)`, `save_session(ctx)` | **Experimental.** The names changed after 0.5.2. | [api/session](../probes/api/session.rb) |
+| An app without `road/session` links no libcrypto | | [api/openssl_no_sessions](../probes/api/openssl_no_sessions.rb) |
+
+### Optional features: separate requires
+
+| Feature | Level | Runtime | Probe |
+|---|---|---|---|
+| `road/cors` (`cors origins:, ...`) | stable | both | [api/cors](../probes/api/cors.rb) |
+| `road/jwt` (HS256 only; `encode`, `decode` with `exp`/`nbf`, refuses `alg` other than HS256) | stable | both | [api/jwt](../probes/api/jwt.rb) |
+| `road/typed_params` | stable | both | [api/typed_params](../probes/api/typed_params.rb) |
+| `road/nested_params` (`Road::NestedParams.parse`, `Invalid`) | stable | both | [nested_params](../probes/nested_params.rb) |
+| `road/template` and `bin/road-views` (precompiled ERB) | stable | both | [views](../probes/views/probe.rb); the generated views are checked against their templates |
+| `road/sqlite` (`Road::SQLite`, an alias of `Spinoff::SQLite`; `Road::SQLiteError`) | stable alias; the methods are spin-off's | both | [road_sqlite](../probes/road_sqlite.rb), [board](../examples/board/probe.rb) |
+| `road/schema_status` | experimental | both | [cli](../probes/cli/check.rb) |
+| `road/cli` (`Road::CLI`: command, default, task, check, require_env, routes; the built-in help, version and doctor commands; exit 0/1/2) | stable | both | [cli](../probes/cli/check.rb) |
+| `road/websocket` (`websocket(handler)`, `opened`/`received`/`closed`, `send_text`, `send_binary`) | experimental | native server only. Rooms belong to one worker. | [websocket](../probes/websocket_check.rb) |
+
+### Server: `Road::Server`, native
+
+| API | Level | Probe |
+|---|---|---|
+| `Road::Server.from_env(handler).run`; `BIND`, `PORT`, `WORKERS`, `IDLE_TIMEOUT`, `MAX_BODY`, `SHUTDOWN_TIMEOUT` | stable | [server](../probes/server/check.rb) |
+| Readiness line, graceful SIGTERM with its deadline, crashed-worker restart, orphan exit ([operations.md](operations.md)) | stable | [lifecycle](../probes/lifecycle/check.rb) |
+| `server.every(seconds) { }` jobs: one forked jobs process, run once per scheduler and in practice at least once, a running job finishes on stop | stable | [server](../probes/server/check.rb), [lifecycle](../probes/lifecycle/check.rb) |
+| Each worker dispatches one request at a time. Throughput scales with `WORKERS`. | stable | [lifecycle](../probes/lifecycle/check.rb) |
+| Streaming responses and SSE | **not provided** | — |
+| Rack middleware natively | **never** | — |
+
+### Rack threads
+
+On CRuby, every Rack call keeps its own request context, including overlapping threads
+and nested `App.call`s. This is checked by [rack/isolation](../probes/rack/isolation.rb).
+The supported setup is still one thread per process (`puma -t 1:1`): app state shared
+across threads (class instance variables, caches) is not made thread-safe by Road.
+
+## Tools: CRuby only
+
+| Tool | Level | Check |
+|---|---|---|
+| `road` (new, generate migration, build, test, doctor) | experimental in 1.0: generators may grow | `bin/cli-check` |
+| `road-build ENTRY -o OUT` | stable | `bin/installed-pair`, `bin/starter-check` |
+| `road-views` | stable | `bin/probe` (generated/...) |
+
+## Gates
+
+| Gate | Command | Where | When |
+|---|---|---|---|
+| CRuby fast check | `bin/probe --ruby-only` | 3.3, 3.4, 4.0 on Ubuntu (hosted) | every PR |
+| Native parity | `SPINEL_ROOT=... bin/probe` | macOS arm64 and Linux amd64; hosted runners when the compiler builds there, else a required local run | every PR that touches lib/ or probes/, and before a tag |
+| Installed packages | `bin/installed-pair`, `bin/starter-check`, `bin/cli-check` | macOS arm64 | before a tag |
+| Compiler canary | `bin/probe --edge` | any | advisory, weekly |
+| Load and benchmarks | `probes/bench/run`, `bin/membench` | local | never a gate (not deterministic) |
+
+**What fails a gate:**
+
+- A probe whose CRuby output differs from `probes/expected/NAME.txt`.
+- A native output that differs from the CRuby output.
+- A probe without an expected file, or an expected file without a probe.
+- A refused or failed native build.
+- A Spinel checkout at another revision.
+- A `Road::VERSION` that disagrees with the CHANGELOG.
+
+Each run's `build/matrix.json` records the platform, the Ruby, the compiler revision and
+version string, and every check's status and diagnostic. Archive it with the candidate's
+package checksums (`bin/support/installed-gems.sh` prints them) as the evidence for a
+release.
+
+## Upgrading to 1.0
+
+From the last public 0.x (0.5.x):
+
+- **Custom `SessionStore` subclasses:** rename `load(ctx)` to `load_session(ctx)` and
+  `save(ctx)` to `save_session(ctx)`. The built-in stores are already renamed.
+- **spin-off:** move to `>= 0.8.3, < 0.9` if you use `road/sqlite`.
+- **Spinel:** rebuild your compiler at the new `Road::SPINEL`. `road doctor` checks it.
+- **Apps made from the starter:** before 0.6.0, the starter's `bin/check` exited 0 when a
+  test failed. Take the new `bin/check` from `road new`.
+
+## Reporting a problem
+
+Report a bug on the repository's issue tracker with the smallest probe that shows it:
+the CRuby output, the native output, and `road doctor`.
+
+Do not report security problems in public issues. Report them privately through
+GitHub's private vulnerability reporting on shogi-dojo/road, which the maintainers must
+turn on before 1.0 (it was off on 2026-12-13). Until then, report them privately to a
+maintainer. Include the affected version and the runtime (Rack or native).
+
+Never attach credentials, session secrets or app databases to a report.

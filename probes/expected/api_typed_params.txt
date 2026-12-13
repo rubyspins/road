@@ -1,0 +1,53 @@
+missing integer: nil
+integer default: 25
+boolean default: false
+zero: 0
+positive sign and zeros: 42
+negative: -42
+maximum: 999999999999999999
+minimum: -999999999999999999
+positive overflow: "duration"
+message: "invalid parameter: duration"
+positive overflow: "invalid"
+negative overflow: "duration"
+message: "invalid parameter: duration"
+negative overflow: "invalid"
+empty: "duration"
+message: "invalid parameter: duration"
+empty: "invalid"
+sign only: "duration"
+message: "invalid parameter: duration"
+sign only: "invalid"
+trailing junk: "duration"
+message: "invalid parameter: duration"
+trailing junk: "invalid"
+whitespace: "duration"
+message: "invalid parameter: duration"
+whitespace: "invalid"
+non-UTF-8 input: "duration"
+message: "invalid parameter: duration"
+non-UTF-8 input: "invalid"
+array: "duration"
+message: "invalid parameter: duration"
+array: "invalid"
+present nil: "duration"
+message: "invalid parameter: duration"
+present nil: "invalid"
+true: true
+false: false
+one: true
+zero flag: false
+query status: "200"
+query: "8:120:false:007:120:false"
+form status: "200"
+form: "8:120:false:007:120:false"
+lower bound status: "200"
+lower bound: "8:0:false:007:0:0"
+below bound status: "422"
+below bound: "invalid parameter: duration"
+above bound status: "422"
+above bound: "invalid parameter: duration"
+unknown flag status: "422"
+unknown flag: "invalid parameter: ranked"
+empty flag status: "422"
+empty flag: "invalid parameter: ranked"

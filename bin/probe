@@ -10,14 +10,35 @@
 # or fixes something we work around. It is advisory: the pin above is what Road ships.
 #
 #   SPINEL_EDGE_ROOT=/path/to/spinel-edge bin/probe --edge > build/edge/matrix.json
+#
+# Expected outputs: every probe's CRuby output must also equal probes/expected/NAME.txt,
+# with Road::VERSION and Road::SPINEL written as <road-version> and <spinel-pin>. A probe
+# without an expected file, or an expected file without a probe, fails. --record rewrites
+# the expected files from this run's CRuby outputs (review the diff before committing).
+#
+# --ruby-only: the fast gate for CRuby versions (3.3, 3.4, 4.0). No Spinel: it runs the
+# version check, the generated-view check and every probe on CRuby against its expected
+# output, plus the CRuby-only probes in probes/rack/. Without bundler (PROBE_BUNDLE=0)
+# probes run on plain ruby, for a Ruby that has only Road's own files; the probes that
+# need spin-off then need RUBYLIB and SPINOFF_LIB pointing at its lib.
+#
+#   bin/probe --ruby-only > build/ruby-only.json
 require "json"
 require "pathname"
 require "rbconfig"
 require_relative "../lib/road/version"
 
 EDGE = !ARGV.delete("--edge").nil?
+RUBY_ONLY = !ARGV.delete("--ruby-only").nil?
+RECORD = !ARGV.delete("--record").nil?
+abort "usage: bin/probe [--edge | --ruby-only] [--record]" unless ARGV.empty?
 ROOT = Pathname(__dir__).parent.expand_path
-OUT = EDGE ? ROOT / "build/edge" : ROOT / "build"
+OUT = if EDGE then ROOT / "build/edge"
+      elsif RUBY_ONLY then ROOT / "build/ruby-only"
+      else ROOT / "build"
+      end
+EXPECTED = ROOT / "probes/expected"
+BUNDLE = ENV.fetch("PROBE_BUNDLE", "1") != "0"
 SPIN = if EDGE
   Pathname(ENV.fetch("SPINEL_EDGE_ROOT", (ROOT.parent / "spinel-edge").to_s)).expand_path
 else
@@ -78,8 +99,11 @@ end
 
 # road/sqlite requires "spinoff/sqlite" from the spin-off gem (Gemfile); spinel finds it
 # through -I, as bin/road-build does for apps.
+# SPINOFF_LIB overrides the bundle's (with PROBE_BUNDLE=0, also put it on RUBYLIB).
 def spinoff_lib
-  @spinoff_lib ||= capture("bundle", "exec", "ruby", "-e", 'print Gem::Specification.find_by_name("spin-off").full_gem_path') + "/lib"
+  @spinoff_lib ||= ENV.fetch("SPINOFF_LIB") do
+    capture("bundle", "exec", "ruby", "-e", 'print Gem::Specification.find_by_name("spin-off").full_gem_path') + "/lib"
+  end
 end
 
 def compile_probe(source, name, flags = ["--strict-require", "-I", ROOT / "lib", "-I", spinoff_lib])
@@ -91,8 +115,10 @@ end
 # Road parity: each probe runs on CRuby, compiles natively, and the native output must
 # equal the CRuby output byte for byte. ruby_args and native_args build the commands;
 # native_args receives the compiled binary.
+def bundled_ruby = BUNDLE ? ["bundle", "exec", "ruby"] : [RbConfig.ruby]
+
 PARITY = [
-  ["road", "probes/road/probe.rb", ->(src) { ["bundle", "exec", "ruby", src] }, ->(bin) { [bin] }],
+  ["road", "probes/road/probe.rb", ->(src) { [*bundled_ruby, src] }, ->(bin) { [bin] }],
   ["server", "probes/server/app.rb",
    ->(src) { [RbConfig.ruby, "probes/server/check.rb", RbConfig.ruby, src] },
    ->(bin) { [RbConfig.ruby, "probes/server/check.rb", bin] }],
@@ -104,18 +130,67 @@ PARITY = [
    ->(src) { [RbConfig.ruby, "probes/websocket_check.rb", RbConfig.ruby, src] },
    ->(bin) { [RbConfig.ruby, "probes/websocket_check.rb", bin] }],
   ["road_sqlite", "probes/road_sqlite.rb",
-   ->(src) { ["bundle", "exec", "ruby", src, "build/road_sqlite-ruby.db"] }, ->(bin) { [bin, "build/road_sqlite-native.db"] }],
-  ["board", "examples/board/probe.rb", ->(src) { ["bundle", "exec", "ruby", src] }, ->(bin) { [bin] }],
+   ->(src) { [*bundled_ruby, src, "build/road_sqlite-ruby.db"] }, ->(bin) { [bin, "build/road_sqlite-native.db"] }],
+  ["board", "examples/board/probe.rb", ->(src) { [*bundled_ruby, src] }, ->(bin) { [bin] }],
   ["cli", "probes/cli/app.rb",
-   ->(src) { [RbConfig.ruby, "probes/cli/check.rb", "bundle", "exec", "ruby", src] },
+   ->(src) { [RbConfig.ruby, "probes/cli/check.rb", *bundled_ruby, src] },
    ->(bin) { [RbConfig.ruby, "probes/cli/check.rb", bin] }],
-  ["views", "probes/views/probe.rb", ->(src) { ["bundle", "exec", "ruby", src] }, ->(bin) { [bin] }],
+  ["views", "probes/views/probe.rb", ->(src) { [*bundled_ruby, src] }, ->(bin) { [bin] }],
   # One probe per app-facing feature (docs/road-api.md); support.rb is their shared helper.
   *Dir[(ROOT / "probes/api/*.rb").to_s].sort.reject { |f| f.end_with?("/support.rb") }.map do |file|
     ["api_#{File.basename(file, ".rb")}", Pathname(file).relative_path_from(ROOT).to_s,
-     ->(src) { ["bundle", "exec", "ruby", src] }, ->(bin) { [bin] }]
+     ->(src) { [*bundled_ruby, src] }, ->(bin) { [bin] }]
   end
 ].freeze
+
+# CRuby only (threads, Rack): checked against their expected output, never compiled.
+RUBY_PROBES = Dir[(ROOT / "probes/rack/*.rb").to_s].sort.map do |file|
+  ["rack_#{File.basename(file, ".rb")}", Pathname(file).relative_path_from(ROOT).to_s]
+end.freeze
+
+def normalized(text)
+  text.gsub(Road::SPINEL, "<spinel-pin>").gsub(/(?<![\d.])#{Regexp.escape(Road::VERSION)}(?![\d.])/, "<road-version>")
+end
+
+# Compares a passing CRuby run with probes/expected/NAME.txt (or records it).
+def expect(result, name, log)
+  return result unless result["status"] == "pass"
+  file = EXPECTED / "#{name}.txt"
+  actual = normalized(File.read(log, mode: "rb").force_encoding(Encoding::UTF_8).scrub.strip) + "\n"
+  if RECORD
+    EXPECTED.mkpath
+    file.write(actual)
+    return result
+  end
+  problem = if !file.exist?
+              "no expected output #{file.relative_path_from(ROOT)} (bin/probe --record writes it)"
+            elsif (want = file.read) != actual
+              a = actual.lines
+              w = want.lines
+              i = (0...[a.size, w.size].max).find { |k| a[k] != w[k] }
+              "differs from #{file.relative_path_from(ROOT)} at line #{i + 1}: " \
+                "expected #{w[i].to_s.chomp.inspect}, got #{a[i].to_s.chomp.inspect}"
+            end
+  problem ? result.merge("status" => "failure", "diagnostic" => problem) : result
+end
+
+# Expected files that no probe produces are failures too, so a deleted or renamed probe
+# cannot silently drop out of the gate.
+def stale_expected(matrix)
+  names = PARITY.map(&:first) + RUBY_PROBES.map(&:first)
+  Dir[(EXPECTED / "*.txt").to_s].sort.each do |file|
+    name = File.basename(file, ".txt")
+    next if names.include?(name)
+    matrix["expected/#{name}"] = {"status" => "failure", "diagnostic" => "#{file.sub("#{ROOT}/", "")} has no probe"}
+  end
+end
+
+def ruby_probes(matrix)
+  RUBY_PROBES.each do |name, path|
+    log = OUT / "ruby-#{name}.log"
+    matrix["ruby/#{name}"] = expect(run([*bundled_ruby, ROOT / path], log, 60), name, log)
+  end
+end
 
 # Generated view files (bin/road-views) must match their templates.
 VIEWS = ["probes/views/views", "examples/board/views"].freeze
@@ -129,7 +204,8 @@ def parity(matrix)
   PARITY.each do |name, path, ruby_args, native_args|
     source = ROOT / path
     ruby_log = OUT / "ruby-#{name}.log"
-    matrix["ruby/#{name}"] = run(ruby_args.call(source), ruby_log, 60)
+    matrix["ruby/#{name}"] = expect(run(ruby_args.call(source), ruby_log, 60), name, ruby_log)
+    next if RUBY_ONLY
     binary, build = compile_probe(source, "road-#{name}")
     matrix["native/#{name}"] = {"build" => build, "status" => build["status"]}
     next if build["status"] != "pass" || matrix["ruby/#{name}"]["status"] != "pass"
@@ -172,7 +248,22 @@ def version_check
   {"status" => problem ? "failure" : "pass", "diagnostic" => problem || "Road::VERSION #{version}"}
 end
 
+def ruby_only_main
+  matrix = {}
+  report = {"platform" => capture("uname", "-srm"), "ruby" => RUBY_DESCRIPTION, "mode" => "ruby-only",
+            "bundle" => BUNDLE, "checks" => matrix}
+  matrix["meta/version"] = version_check
+  parity(matrix)
+  ruby_probes(matrix)
+  stale_expected(matrix)
+  puts JSON.pretty_generate(report)
+  failing = matrix.reject { |_, v| v["status"] == "pass" }.keys
+  warn "ruby-only #{RUBY_VERSION}: #{failing.empty? ? "all #{matrix.size} checks pass" : "failing #{failing.join(", ")}"}"
+  failing.empty? ? 0 : 1
+end
+
 def main
+  return ruby_only_main if RUBY_ONLY
   rev = EDGE ? update_edge : REV
   abort "Set SPINEL_ROOT to a checkout at #{REV}" if capture("git", "-C", SPIN, "rev-parse", "HEAD") != rev
   compiler_version = capture(SPIN / "bin/spinel", "--version")
@@ -182,6 +273,8 @@ def main
             "pinned" => REV, "edge" => EDGE, "compiler" => compiler_version, "checks" => matrix}
   matrix["meta/version"] = version_check
   parity(matrix)
+  ruby_probes(matrix)
+  stale_expected(matrix)
   puts JSON.pretty_generate(report)
   failing = matrix.reject { |_, v| v["status"] == "pass" }.keys
   warn "#{EDGE ? "edge" : "pinned"} #{compiler_version}: " \

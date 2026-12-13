@@ -1,0 +1,27 @@
+GET /big: session cookie is 6726 bytes, over 4000 (ArgumentError)
+GET /s: sessions are off: call sessions(secret: ...) in the app (ArgumentError)
+RFC 4231 case 2: 5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
+base64url: YWI_Pn4 ab?>~ nil
+compare: true false false
+short secret: session secret must be at least 32 bytes
+first visit: HTTP/1.1 200 OK | count 1 | set-cookie: road.session=eyJuIjoiMSJ9.N7b2UGgiSdD7F8XmhJgO9m23EaB86dUblFZ289Aop9k; Path=/; HttpOnly; SameSite=Lax
+second visit: HTTP/1.1 200 OK | count 2 | set-cookie: road.session=eyJuIjoiMiJ9.gfiu6LZwwC2IWSlUJsO30NgzQqzO7VLo_3h7rTjHIsQ; Path=/; HttpOnly; SameSite=Lax
+read only, no cookie written: HTTP/1.1 200 OK | n="2" keys=n | set-cookie: -
+untouched session: HTTP/1.1 200 OK | no session touched | set-cookie: -
+forged payload reads empty: HTTP/1.1 200 OK | n=nil keys= | set-cookie: -
+cut signature reads empty: HTTP/1.1 200 OK | n=nil keys= | set-cookie: -
+no dot reads empty: HTTP/1.1 200 OK | n=nil keys= | set-cookie: -
+other secret reads empty: HTTP/1.1 200 OK | n=nil keys= | set-cookie: -
+non-String value dropped: HTTP/1.1 200 OK | n=nil keys=k | set-cookie: -
+JSON array reads empty: HTTP/1.1 200 OK | n=nil keys= | set-cookie: -
+logout deletes cookie: HTTP/1.1 200 OK | bye | set-cookie: road.session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax
+too big answers 500: HTTP/1.1 500 Internal Server Error | Internal Server Error | set-cookie: -
+form: HTTP/1.1 200 OK | token 43 chars | cookie attrs: Path=/; Max-Age=3600; HttpOnly; SameSite=Lax; Secure
+post without token: HTTP/1.1 403 Forbidden | Invalid CSRF token | set-cookie: -
+post with wrong token: HTTP/1.1 403 Forbidden | Invalid CSRF token | set-cookie: -
+post with form token: HTTP/1.1 200 OK | saved | new cookie: false
+delete with header token: HTTP/1.1 200 OK | deleted
+token without session: HTTP/1.1 403 Forbidden | Invalid CSRF token | set-cookie: -
+get needs no token: HTTP/1.1 200 OK
+head needs no token: HTTP/1.1 200 OK
+no store: HTTP/1.1 500 Internal Server Error

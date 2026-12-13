@@ -1,0 +1,16 @@
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiLQntC70LXQvdCwIiwicGlkIjo3LCJleHAiOjE5MDAwMDAwNjB9.F8VoxiDenkZN4wBSNvQ5y8ZGXXjBinZRkmtC1Ee6_4M
+valid: sub=Олена pid=7 exp=1900000060
+no exp: sub=a
+other secret: refused, bad signature
+tampered: refused, bad signature
+expired: refused, expired
+not yet: refused, not valid yet
+exp is text: refused, exp and nbf must be numbers
+alg none: refused, unexpected alg
+alg RS256: refused, unexpected alg
+not an object: refused, malformed JWT
+not json: refused, malformed JWT
+two parts: refused, not a JWT
+empty: refused, not a JWT
+ruby-jwt: sub=olena
+empty secret: a JWT needs a secret

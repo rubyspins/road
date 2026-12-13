@@ -12,6 +12,11 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
+- docs/contract.md: the proposed 1.x contract. It covers stability levels; every documented API marked stable, experimental or private, with its runtime and its probe; the supported Ruby, Spinel, spin-off and platform versions; the gates; the upgrade guide from 0.5; and how to report problems.
+- `bin/probe --ruby-only`: a fast CRuby gate that needs no compiler. Every probe's CRuby output must equal `probes/expected/NAME.txt` (the Road version and the Spinel pin are written as placeholders), in this mode and in the full native run. A probe without an expected file, or an expected file without a probe, fails. `--record` rewrites the files. `PROBE_BUNDLE=0` runs probes without bundler, and `SPINOFF_LIB` points at spin-off's lib.
+- The CRuby-only probes in probes/rack/ (thread isolation, server sessions under overlapping threads) are now part of `bin/probe`.
+- Proposed GitHub Actions workflows, not yet run on hosted runners. `ci` runs `bin/probe --ruby-only` on Ruby 3.3, 3.4 and 4.0, and the native parity matrix on macOS arm64 and Linux amd64 with a cached compiler at `Road::SPINEL`. `canary` runs `bin/probe --edge` weekly and is advisory.
+
 - `road`, the developer command (CRuby only; the gem now installs it next to `road-build`). `road new NAME` makes an app from the starter: names replaced, the Gemfile on this road's tag, a dry run, refused names and existing destinations, nothing installed. `road generate migration NAME` adds the next numbered migration and its `require_relative` line, refusing duplicates and an index that disagrees with the files without changing anything. `road build` forwards to road-build, `road test` runs the app's `bin/check`, and `road doctor` checks Ruby, the gems, the compiler pin and the tools. The gem now carries the starter's files. docs/road-cli.md has the help and a full transcript; `bin/cli-check` runs it all from installed packages, in paths with spaces.
 
 - examples/starter: an inventory service to start an app from, using only the packaged gems. It has a Spinoff migration, `GET /items/:id` and `POST /items` with explicit 404/422 errors, a test that runs on CRuby and natively, `bin/check`, a short AGENTS.md, and a FILES list with the names to change. docs/getting-started.md points to it.
@@ -19,6 +24,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 - `bin/starter-check` installs the road and spin-off packages and copies the starter into a path with spaces. It runs the starter's `bin/check`, then replays create, invalid input, fetch, missing, a restart and migrating again on Rack and natively. exercises/starter holds the starter exercise (a unique-SKU ticket) with its expected replay; `bin/starter-check --exercise DIR` grades a submission.
 
 ### Fixed
+
+- probes/api/jwt.rb printed claims with `Hash#inspect`, whose format changed in Ruby 3.4, so its output differed between CRuby versions. It now prints `name=value` pairs.
 
 - The starter's `bin/check` exited 0 when its test failed (it piped the output through `tail`). It now exits 1, and keeps the full output in `build/test-ruby.txt` and `build/test-native.txt`.
 - examples/starter/AGENTS.md was listed in `FILES` but never committed.

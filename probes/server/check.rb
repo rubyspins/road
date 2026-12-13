@@ -157,9 +157,18 @@ def big_files(command)
   stop(pid, "sigterm after big files")
 end
 
+# The child pids of parent: /proc on Linux (slim images have no pgrep), pgrep elsewhere.
+def child_pids(parent)
+  return `pgrep -P #{parent}`.split.map(&:to_i) unless File.directory?("/proc/self")
+  Dir.children("/proc").grep(/\A\d+\z/).filter_map do |p|
+    stat = File.read("/proc/#{p}/stat") rescue next
+    p.to_i if stat[stat.rindex(")") + 2..].split[1].to_i == parent
+  end.sort
+end
+
 # Kills one of the parent's two workers and checks that the parent starts another.
 def replaced_worker(parent)
-  children = -> { `pgrep -P #{parent}`.split.map(&:to_i) }
+  children = -> { child_pids(parent) }
   victim = children.call.first or return "no workers found"
   Process.kill("KILL", victim)
   deadline = now + 5

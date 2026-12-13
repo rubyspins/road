@@ -1,0 +1,28 @@
+get: HTTP/1.1 200 OK | Hello, Ada!
+pipelined: HTTP/1.1 200 OK, HTTP/1.1 200 OK
+head over 8 KiB: HTTP/1.1 431 Request Header Fields Too Large
+unterminated head over 8 KiB: HTTP/1.1 431 Request Header Fields Too Large
+body over 64 KiB: HTTP/1.1 413 Content Too Large
+body at 64 KiB: HTTP/1.1 200 OK | 0 bytes
+idle socket: closed=true within_2.5s=true bytes=0
+half-sent head: closed=true bytes=0
+burst of 200 connections: connected=200 ok=200
+sigterm: exit=0 signaled=false
+killed worker: replaced=true workers=2 ok=20/20
+sigterm with 2 workers: exit=0 signaled=false
+upload small.bin: HTTP/1.1 200 OK | small.bin 1000 bytes sum=126769 spooled=false note=big one mode=644 | expected sum=126769
+download small.bin: HTTP/1.1 200 OK | 1000 bytes same=true
+upload spooled.bin: HTTP/1.1 200 OK | spooled.bin 40000 bytes sum=5098395 spooled=true note=big one mode=644 | expected sum=5098395
+download spooled.bin: HTTP/1.1 200 OK | 40000 bytes same=true
+upload three-mb.bin: HTTP/1.1 200 OK | three-mb.bin 3145728 bytes sum=401057892 spooled=true note=big one mode=644 | expected sum=401057892
+download three-mb.bin: HTTP/1.1 200 OK | 3145728 bytes same=true
+head of a streamed file: HTTP/1.1 200 OK | content-length: 3145728 | body=0
+file then pipelined request: HTTP/1.1 200 OK, HTTP/1.1 200 OK | ends=true
+temporary files left: 0
+sigterm after big files: exit=0 signaled=false
+job ran three times: true
+in one process: 1
+requests do not wait for a job: true
+killed jobs process is replaced: true
+sigterm with jobs: exit=0 signaled=false
+no job after sigterm: true
