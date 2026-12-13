@@ -246,8 +246,8 @@ end
 
     # Puts the file at dest and returns dest: a temporary file is moved there (copied a
     # chunk at a time across filesystems), held bytes are written. Mode 0644. (Not
-    # "save": Spinel types same-named methods together, and SessionStore#save takes a
-    # Context.)
+    # "save": Spinel types same-named methods together, and the session store's save
+    # took a Context.)
     def save_as(dest)
       temp = @path
       if temp
@@ -970,11 +970,13 @@ end
       store = @store
       ctx.store = store
       ctx.session = nil
+      ctx.session_id = ""
+      ctx.session_account = ""
       defaults(res) unless @default_headers.empty?
       node = find(req.path, values)
       handle(node, route_for(node, req.method), req, res, values)
       protect(req, res) { @after.each { |filter| filter.call(req.path) } } unless @after.empty?
-      protect(req, res) { store.save(ctx) } if ctx.session && res.status < 500
+      protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
       log(req, res, start) if @log_requests
       res
     end
@@ -1107,15 +1109,18 @@ end
 
   # Where session data lives between requests. Road keeps only this hook, so an app
   # without sessions links no crypto; lib/road/session.rb has the signed-cookie store.
-  # load returns the session Hash (String keys and values) for the request in flight
-  # and save writes it back into the response.
+  # load_session returns the session Hash (String keys and values) for the request in
+  # flight and save_session writes it back into the response.
   #
   # This base class is the store of an app without sessions: session raises. The store
   # is never nil, because Spinel binds a call on a nil-only receiver to any method of
   # that name in the program (store.load once became OpenSSL::X509::Certificate.load).
+  # The hooks were load and save until 0.5.3: a program with sessions and spin-off's
+  # SQLite still bound store.load(ctx) to X509's load and refused to compile, so their
+  # names are now Road's own.
   class SessionStore
-    def load(ctx) = raise(ArgumentError, "sessions are off: call sessions(secret: ...) in the app")
-    def save(ctx) = nil
+    def load_session(ctx) = raise(ArgumentError, "sessions are off: call sessions(secret: ...) in the app")
+    def save_session(ctx) = nil
   end
 
   NO_SESSIONS = SessionStore.new
@@ -1124,7 +1129,9 @@ end
   # CURRENT without a receiver. A native worker is a single-threaded event loop that
   # serves one request at a time, so there CURRENT is one context per process.
   class Context
-    attr_accessor :req, :res, :store, :session, :session_json
+    # session_id and session_account belong to server-side stores (road/server_sessions):
+    # the cookie's identifier and the account the session was logged in to, "" for none.
+    attr_accessor :req, :res, :store, :session, :session_json, :session_id, :session_account
 
     def initialize
       @req = Request.new
@@ -1132,6 +1139,8 @@ end
       @store = NO_SESSIONS
       @session = nil
       @session_json = ""
+      @session_id = ""
+      @session_account = ""
     end
   end
 
@@ -1171,6 +1180,16 @@ end
       def session_json = current.session_json
       def session_json=(value)
         current.session_json = value
+      end
+
+      def session_id = current.session_id
+      def session_id=(value)
+        current.session_id = value
+      end
+
+      def session_account = current.session_account
+      def session_account=(value)
+        current.session_account = value
       end
     end
 
@@ -1297,7 +1316,7 @@ end
       ctx = CURRENT
       current = ctx.session
       return current if current
-      ctx.session = ctx.store.load(ctx)
+      ctx.session = ctx.store.load_session(ctx)
     end
 
     def request_method = CURRENT.req.method
