@@ -1,10 +1,15 @@
-# Runs probes/broadcast.rb with two workers: sockets land on both, one HTTP request
-# broadcasts, and every socket hears it; a ticking socket counts to three and stops.
+# Runs probes/broadcast.rb with two workers and a jobs process. One HTTP request
+# broadcasts and every socket hears it; then the jobs process (always another process)
+# broadcasts and every socket hears that too. Which worker accepts a socket is up to the
+# kernel, so the check does not depend on it. A ticking socket counts to three and stops.
 require "socket"
 require "timeout"
 
 port = TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
-pid = Process.spawn({ "PORT" => port.to_s, "BIND" => "127.0.0.1", "WORKERS" => "2" }, *ARGV, out: File::NULL)
+trigger = File.expand_path("build/broadcast-trigger-#{Process.pid}")
+File.delete(trigger) if File.exist?(trigger)
+pid = Process.spawn({ "PORT" => port.to_s, "BIND" => "127.0.0.1", "WORKERS" => "2", "TRIGGER" => trigger },
+                    *ARGV, out: File::NULL)
 sockets = []
 
 def connect(port)
@@ -45,18 +50,20 @@ end
 
 begin
   Timeout.timeout(20) do
-    workers = {}
-    while workers.size < 2 && sockets.size < 60
+    8.times do
       sock = connect(port)
       upgrade(sock, "/room")
-      workers[text(sock)] = true
+      text(sock) # "worker <pid>"
       sockets << sock
     end
-    puts "sockets on #{workers.size} workers"
+    puts "#{sockets.size} sockets open"
     reached = http(port, "POST /say?text=hello")
     puts "broadcast answered #{reached =~ /"reached_here":\d+/ ? "with a count" : reached}"
     heard = sockets.count { |sock| text(sock) == "hello" }
     puts "#{heard == sockets.size ? "every" : "only #{heard} of"} socket heard it"
+    File.write(trigger, "")
+    heard = sockets.count { |sock| text(sock) == "from the jobs process" }
+    puts "from the jobs process: #{heard == sockets.size ? "every" : "only #{heard} of"} socket heard it"
     puts http(port, "GET /too_big")
 
     ticker = connect(port)

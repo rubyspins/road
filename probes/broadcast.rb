@@ -44,4 +44,14 @@ class BroadcastApp < Road
   end
 end
 
-Road::Server.from_env(BroadcastApp.handler).run
+# The jobs process is never one of the workers, so its broadcast always crosses
+# processes: the check asks for one by creating TRIGGER.
+TRIGGER = ENV.fetch("TRIGGER", "build/broadcast-trigger")
+server = Road::Server.from_env(BroadcastApp.handler)
+server.every(0.05) do
+  if File.exist?(TRIGGER)
+    File.delete(TRIGGER)
+    Road.broadcast('room', 'from the jobs process')
+  end
+end
+server.run

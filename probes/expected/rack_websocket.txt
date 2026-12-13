@@ -6,8 +6,8 @@ echo: [1, "echo hi"]
 ping answered: [10, "p"]
 broadcast reached 1 socket(s)
 broadcast frame: [1, "extra"]
-handler: closed
 close echoed: [8, "\x03\xE8"]
+handler: closed
 after close, broadcast reaches 0
 ticker: [1, "tick 1"]
 ticker: [1, "tick 2"]
