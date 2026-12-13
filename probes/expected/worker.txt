@@ -1,0 +1,8 @@
+outbox: started
+sent one, 2 left
+sent one, 1 left
+sent one, 0 left
+outbox: stopped
+stderr: outbox: smtp down (RuntimeError)
+exit 0
+stopped within 0.5 s

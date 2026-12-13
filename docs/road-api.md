@@ -325,6 +325,20 @@ empty-array check each for before and after filters. [benchmarks.md](benchmarks.
 measures it against `main` (no measurable change) and against Rails, Sinatra, Hanami
 and Roda.
 
+## Background workers
+
+`Server#every(seconds) { … }` runs a job in a process forked beside the workers. For a
+process of the app's own, under a process manager or in its own container, use
+`Road::Worker` (`require "road/worker"`):
+
+```ruby
+exit Road::Worker.new("mail", interval: 0.5).run { Confirmations.deliver_pending > 0 }
+```
+
+The block runs again at once while it returns `true`, and otherwise after `interval`
+seconds. An error is printed to stderr and the loop goes on. SIGTERM and SIGINT let the
+pass in progress finish, and `run` returns 0. Probe: `probes/worker.rb`.
+
 ## WebSockets and nested form fields
 
 A Road native server can upgrade a GET route by calling `websocket(handler)` after
