@@ -40,6 +40,11 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
   `bin/check`, then a replay on Rack and natively compared with
   exercises/starter/expected/base.txt. `bin/starter-check --exercise DIR` grades a
   submission of the starter exercise (exercises/starter/README.md).
+- `SPINEL_ROOT=... bin/cli-check` runs the `road` developer command from the installed
+  packages: `road new` (compared with the starter), `road doctor`, `road test` and a
+  Rack/native replay, `road generate migration` applied once on restart and its refusals,
+  a failing test, and `road build` next to `road-build`. docs/road-cli.md holds a
+  transcript.
 - `Road::SPINEL` in lib/road/version.rb is the Spinel revision a release is verified on;
   moving it is a Changed line in the CHANGELOG.
 

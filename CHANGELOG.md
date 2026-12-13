@@ -12,12 +12,17 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
+- `road`, the developer command (CRuby only; the gem now installs it next to `road-build`). `road new NAME` makes an app from the starter: names replaced, the Gemfile on this road's tag, a dry run, refused names and existing destinations, nothing installed. `road generate migration NAME` adds the next numbered migration and its `require_relative` line, refusing duplicates and an index that disagrees with the files without changing anything. `road build` forwards to road-build, `road test` runs the app's `bin/check`, and `road doctor` checks Ruby, the gems, the compiler pin and the tools. The gem now carries the starter's files. docs/road-cli.md has the help and a full transcript; `bin/cli-check` runs it all from installed packages, in paths with spaces.
+
 - examples/starter: an inventory service to start an app from, using only the packaged gems. It has a Spinoff migration, `GET /items/:id` and `POST /items` with explicit 404/422 errors, a test that runs on CRuby and natively, `bin/check`, a short AGENTS.md, and a FILES list with the names to change. docs/getting-started.md points to it.
 - Server-side sessions, optional (`require "road/server_sessions"`; signed cookies stay the default). `server_sessions backend` puts only a random 43-character identifier in the cookie, and the backend stores its SHA-256. Sessions expire on the server. `login_session(account)` rotates the identifier and drops the CSRF token. `logout_session` ends one session, `revoke_sessions(account)` ends all of an account's sessions, and `expire(limit)` cleans up in batches. A save never recreates a session that was logged out, revoked or rotated while the request ran. A failing backend answers 500 and never falls back to a signed session. `retire: "road.session"` deletes the old signed cookie. `Road::MemorySessions` is for one process and tests; `Road::SQLiteSessions` (`require "road/sqlite_sessions"`, needs spin-off) keeps sessions in a `road_sessions` table. docs/sessions.md covers it; probes: `probes/api/server_sessions.rb` and, for Rack threads, `probes/rack/server_sessions.rb`.
 - `bin/starter-check` installs the road and spin-off packages and copies the starter into a path with spaces. It runs the starter's `bin/check`, then replays create, invalid input, fetch, missing, a restart and migrating again on Rack and natively. exercises/starter holds the starter exercise (a unique-SKU ticket) with its expected replay; `bin/starter-check --exercise DIR` grades a submission.
 
 ### Fixed
 
+- The starter's `bin/check` exited 0 when its test failed (it piped the output through `tail`). It now exits 1, and keeps the full output in `build/test-ruby.txt` and `build/test-native.txt`.
+- examples/starter/AGENTS.md was listed in `FILES` but never committed.
+- The starter's test checks that the database is at the newest migration and that every migration file is required, so it keeps passing as migrations are added.
 - DEVELOPING.md named an old Spinel commit; it now names `Road::SPINEL`'s.
 - A native app could not use sessions together with spin-off's SQLite. Spinel bound the session store's `load(ctx)` call to `OpenSSL::X509::Certificate.load` and refused the program ("no implicit conversion of Road::Context into String"). The store hooks are now `load_session` and `save_session`: a custom `Road::SessionStore` subclass must rename its `load` and `save`.
 

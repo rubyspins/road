@@ -13,9 +13,13 @@ Gem::Specification.new do |s|
   s.homepage = "https://github.com/shogi-dojo/road"
   s.metadata = {"changelog_uri" => "https://github.com/shogi-dojo/road/blob/main/CHANGELOG.md",
                 "source_code_uri" => "https://github.com/shogi-dojo/road"}
-  s.files = Dir["lib/**/*.rb"] + ["bin/road-build", "README.md", "CHANGELOG.md", "LICENSE"]
+  # road new copies the starter's files, as its FILES list names them.
+  starter = File.readlines(File.join(__dir__, "examples/starter/FILES"), chomp: true)
+                .reject { |line| line.empty? || line.start_with?("#") }.map { |file| "examples/starter/#{file}" }
+  s.files = Dir["lib/**/*.rb"] + ["bin/road", "bin/road-build", "README.md", "CHANGELOG.md", "LICENSE",
+                                  "examples/starter/FILES"] + starter
   s.bindir = "bin"
-  s.executables = ["road-build"]
+  s.executables = ["road", "road-build"]
   s.required_ruby_version = ">= 3.3"
   # Optional: road/sqlite requires "spinoff/sqlite". Apps that use it add gem "spin-off", ">= 0.8.3", "< 0.9".
 end

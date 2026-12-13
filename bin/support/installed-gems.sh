@@ -23,7 +23,9 @@ for gem in road spin-off; do
 done
 grep -qx "lib/spinoff/sqlite_gem.rb" "$WORK/packages/spin-off.files" || echo "note: spin-off package has no lib/spinoff/sqlite_gem.rb (a release before 0.8.2)"
 grep -qx "bin/road-build" "$WORK/packages/road.files" || fail "road package lacks bin/road-build"
-if grep -qEv '^(lib/.*|bin/road-build|README.md|CHANGELOG.md|LICENSE)$' "$WORK/packages/road.files"; then
+grep -qx "bin/road" "$WORK/packages/road.files" || fail "road package lacks bin/road"
+grep -qx "examples/starter/AGENTS.md" "$WORK/packages/road.files" || fail "road package lacks the starter's AGENTS.md"
+if grep -qEv '^(lib/.*|bin/road|bin/road-build|examples/starter/.*|README.md|CHANGELOG.md|LICENSE)$' "$WORK/packages/road.files"; then
   fail "road package carries unexpected files"
 fi
 

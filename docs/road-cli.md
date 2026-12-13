@@ -1,0 +1,138 @@
+# The road command
+
+`road` is the developer's command and runs on CRuby only. It ships in the road gem with
+`road-build`, and it never goes into a native app: an app's own commands (`serve`,
+`migrate`, `doctor`) are `Road::CLI`, compiled into the app.
+
+```sh
+gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "vX.Y.Z"   # in a tools Gemfile
+bundle exec road new bookstore
+cd bookstore && bundle install && bundle exec road test
+```
+
+| Command | What it does |
+|---|---|
+| `road new NAME [--path DIR] [--dry-run]` | Creates DIR/NAME from [the starter](../examples/starter), the files its `FILES` lists. It names the module, the Road class, the binary and the database variable after NAME (`bookstore` gives `Bookstore`, `BookstoreApp`, `build/bookstore`, `BOOKSTORE_DB`), and the Gemfile takes this road's release tag. NAME is lowercase letters, digits and `_`, starting with a letter, up to 40 characters; names that clash with a gem or an app directory are refused. It refuses a destination that exists. The files are written into a hidden staging directory and renamed into place in one step, so a failure leaves nothing. `--dry-run` lists the files. Nothing is installed. |
+| `road generate migration NAME [--dry-run]` | Run in the app's directory. Writes `db/migrations/NNN_NAME.rb` (next version, at least three digits) with a `Spinoff.migration(N)` block to fill in, and appends its `require_relative` line to `db/migrations.rb`. It refuses: a NAME that is already a migration; a version used by two files; a file that is not `NNN_name.rb`; and an index that disagrees with the files (one not required, one required but missing, out of order). On a refusal or a write error, no file changes. The index is replaced last, in one rename. |
+| `road build ARGS...` | `road-build ARGS...`, with its exit status. |
+| `road test` | The app's `bin/check`, with its exit status: the test on CRuby, then road-build and the test natively when `SPINEL_ROOT` is set. |
+| `road doctor` | One line for each of: Ruby (3.3 or later), road, spin-off, rack, puma, a Spinel checkout at `Road::SPINEL` with `bin/spinel` built from it, a C compiler, git and libsqlite3. Each line says ok or what is missing. It never prints environment values, only whether `SPINEL_ROOT` is set and at the right revision. Exits 1 if anything is missing. |
+| `road help [COMMAND]`, `road --version` | |
+
+Exit status: 0 on success, 1 on a refusal or failure, 2 on a usage error.
+
+## A complete run
+
+`bin/cli-check` builds the road and spin-off packages, installs only those two into a
+scratch gem home, and runs `road` from a bundle in `my tools`, making the app in
+`my apps` (both paths contain a space). Its transcript, with the scratch path shortened
+to `$WORK`:
+
+```text
+work: $WORK
+road:     <HEAD of the checkout>
+spin-off: v0.8.3 3fb476b33021
+road 0.5.2: 36 files, sha256 …
+spin-off 0.8.3: 10 files, sha256 …
+== 1. road new
+road 0.5.2 (Spinel 2cee0d012074)
+road new NAME [--path DIR] [--dry-run]
+    would create $WORK/my apps/bookstore
+      Gemfile
+      .gitignore
+      AGENTS.md
+      README.md
+      app.rb
+      config.ru
+      server.rb
+      db/migrations.rb
+      db/migrations/001_create_items.rb
+      test/app_test.rb
+      bin/check
+  dry run: exit 0
+    road: an app name is lowercase letters, digits and _, starting with a letter, up to 40 (got "Book-Store")
+  bad name: exit 2
+    road: "spinoff" is taken by a gem, a constant or an app directory: choose another
+  reserved name: exit 2
+    road: no such directory: $WORK/my apps/nowhere
+  missing parent: exit 1
+    create $WORK/my apps/bookstore
+      Gemfile
+      .gitignore
+      AGENTS.md
+      README.md
+      app.rb
+      config.ru
+      server.rb
+      db/migrations.rb
+      db/migrations/001_create_items.rb
+      test/app_test.rb
+      bin/check
+    next: cd "$WORK/my apps/bookstore" && bundle install && road test
+  create: exit 0
+    road: $WORK/my apps/bookstore exists already: choose another name or --path
+  existing destination: exit 1
+  bookstore equals the starter renamed: 11 files, Gemfile on road v0.5.2
+== 2. road doctor
+    ok       Ruby            4.0.10
+    ok       road            0.5.2
+    ok       spin-off        0.8.3
+    ok       rack            3.2.9
+    ok       puma            8.2.0
+    ok       Spinel          SPINEL_ROOT at 2cee0d012074, bin/spinel built
+    ok       C compiler      cc on PATH
+    ok       git             on PATH
+    ok       SQLite          /opt/homebrew/opt/sqlite/lib/libsqlite3.dylib
+    doctor: all checks pass
+  in a bundle without spin-off or SPINEL_ROOT: doctor: 4 missing
+== 3. the app boots
+    ruby:   all checks pass
+    build:  build/bookstore (2662 KiB, 5.6s, spinel 2cee0d012)
+    native: all checks pass
+    201 POST /items {"id":1,"name":"Dune","quantity":2}
+    200 GET /items/1 {"id":1,"name":"Dune","quantity":2}
+    404 GET /items/9 {"error":"not_found"}
+  Rack and native identical
+== 4. road generate migration
+    would create db/migrations/002_add_stock.rb
+    would add to db/migrations.rb: require_relative "migrations/002_add_stock"
+  dry run: exit 0
+    create db/migrations/002_add_stock.rb
+    add to db/migrations.rb: require_relative "migrations/002_add_stock"
+  generate: exit 0
+    # add_stock: write the change below. The app applies it once, the next time its migrate
+    # command runs (bundle exec ruby server.rb migrate, or the binary's migrate). Never edit a
+    # migration that has run: add another. The operations: spin-off's docs/migrations.md.
+    Spinoff.migration(2) do |schema|
+      # schema.add_column(:items, :stock, :integer, null: false, default: 0)
+    end
+    road: a migration named add_stock exists already: db/migrations/002_add_stock.rb
+  duplicate name: exit 1
+    road: version used by more than one migration: 002_add_price, 002_add_stock
+  two files for version 2: exit 1
+    road: db/migrations.rb disagrees with db/migrations (not required: 002_add_stock): fix that first
+  a file the index does not require: exit 1
+  refused generates left every file as it was
+    ruby:   all checks pass
+    build:  build/bookstore (2678 KiB, 5.2s, spinel 2cee0d012)
+    native: all checks pass
+  rack restart: schema version 2, then schema version 2; items columns id,name,quantity,stock; row 1 Dune|2|0
+  native restart: schema version 2, then schema version 2; items columns id,name,quantity,stock; row 1 Dune|2|0
+== 5. a failing test
+    ruby:   1 checks failed
+    build:  build/bookstore (2678 KiB, 5.1s, spinel 2cee0d012)
+    native: 1 checks failed
+  road test with a failing test: exit 1
+== 6. road build and road-build
+    usage: bin/road-build ENTRY.rb -o OUTPUT
+  road build without -o: exit 1
+    $WORK/my apps/bookstore/server.rb -> $WORK/my apps/bookstore/build/via road.new
+    $WORK/my apps/bookstore/build/via road (2678 KiB, 5.4s, spinel 2cee0d012)
+  road build: exit 0
+    $WORK/my apps/bookstore/server.rb -> $WORK/my apps/bookstore/build/direct.new
+    $WORK/my apps/bookstore/build/direct (2678 KiB, 5.3s, spinel 2cee0d012)
+  road-build: exit 0
+  road test outside an app: road: no bin/check here: run road test in the directory of an app made by road new
+cli-check: all checks pass
+exit 0
+```

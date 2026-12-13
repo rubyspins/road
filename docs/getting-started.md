@@ -22,7 +22,8 @@ refused, and 0.2.0, the release Road pinned before, has no migrations. Without s
 
 [examples/starter](../examples/starter) is the app to start from: an inventory service
 with a migration, GET and POST, explicit errors, a test that runs on both runtimes and a
-`bin/check`. Copy the files its `FILES` lists. [examples/installed](../examples/installed)
+`bin/check`. `bundle exec road new NAME` copies it under your app's name, and
+`road generate migration NAME` adds the next migration ([the road command](road-cli.md)). [examples/installed](../examples/installed)
 is the smallest app using both gems. Copy its three
 files into a directory with the Gemfile above, then:
 
