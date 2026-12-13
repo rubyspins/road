@@ -31,6 +31,11 @@ cp "$WORK"/registry/gems/spin-off-*.gem "$WORK/packages/spin-off.gem"
 gem generate_index --quiet -d "$WORK/registry" > /dev/null 2>&1 || fail "gem generate_index"
 REGISTRY="file://$WORK/registry"
 ROAD_VERSION=$(gem spec "$WORK/packages/road.gem" version 2>/dev/null | sed -n 's/^version: //p')
+SPINOFF_VERSION=$(gem spec "$WORK/packages/spin-off.gem" version 2>/dev/null | sed -n 's/^version: //p')
+# Bundles name the exact packages: a bare gem "road" would take an installed release over
+# a .dev package.
+ROAD_GEM="gem \"road\", \"$ROAD_VERSION\""
+SPINOFF_GEM="gem \"spin-off\", \"$SPINOFF_VERSION\""
 for gem in road spin-off; do
   files=$(tar -xOf "$WORK/packages/$gem.gem" data.tar.gz | tar -tz | sort)
   version=$(gem spec "$WORK/packages/$gem.gem" version 2>/dev/null | sed -n 's/^version: //p')

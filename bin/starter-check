@@ -40,7 +40,7 @@ APP="$WORK/my apps/inventory"
 mkdir -p "$APP"
 (cd "$SOURCE" && tar -cf - --exclude ./build --exclude ./.bundle --exclude ./.git \
   --exclude '*.sqlite3' --exclude '*.sqlite3-*' .) | (cd "$APP" && tar -xf -)
-bundle_for "$APP" 'gem "road"' 'gem "spin-off", ">= 0.8.3", "< 0.9"' 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
+bundle_for "$APP" "$ROAD_GEM" "$SPINOFF_GEM" 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
 echo "app: $(cd "$APP" && find . -type f ! -path './.bundle/*' ! -name 'Gemfile*' | wc -l | tr -d ' ') files from $(basename "$SOURCE") into \"my apps/inventory\""
 
 # 1. The app's own check, verbatim.

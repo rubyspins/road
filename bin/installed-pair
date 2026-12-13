@@ -15,9 +15,10 @@
 #   SPINEL_ROOT=/path/to/spinel bin/installed-pair [SPINOFF_SOURCE] [SPINOFF_REF]
 #
 # SPINOFF_SOURCE is a spinoff git repository (path or URL; default
-# https://github.com/shogi-dojo/spinoff.git) and SPINOFF_REF the tag to build (default
-# v0.8.3); SPINOFF_REQUIREMENT replaces the app's spin-off requirement (default
-# ">= 0.8.3", "< 0.9") to try older releases. Road is this checkout's HEAD. Prints a report and exits non-zero on the first
+# https://github.com/shogi-dojo/spinoff.git) and SPINOFF_REF the tag, branch or commit to
+# build (default v0.8.3). The bundles ask for exactly the built packages;
+# SPINOFF_REQUIREMENT (say '">= 0.8.0", "< 0.9"') replaces the pair app's spin-off
+# requirement to try older releases. Road is this checkout's HEAD, packaged by bin/package. Prints a report and exits non-zero on the first
 # mismatch; the scratch directory is printed and kept.
 set -euo pipefail
 export LANG="${LANG:-en_US.UTF-8}"
@@ -32,7 +33,7 @@ echo "work: $WORK"
 . "$ROAD_ROOT/bin/support/installed-gems.sh"
 
 # 3. Road alone.
-bundle_for "$WORK/road-only" 'gem "road"' 'gem "rack", "~> 3.2"'
+bundle_for "$WORK/road-only" "$ROAD_GEM" 'gem "rack", "~> 3.2"'
 cat > "$WORK/road-only/check.rb" <<'RUBY'
 require "road"
 require "rack/mock"
@@ -55,7 +56,7 @@ grep -q '^road from: \$GEM_HOME/gems/road-' "$WORK/road-only.txt" || fail "road 
 grep -q 'needs the spin-off gem' "$WORK/road-only.txt" || fail "road/sqlite gave no guidance"
 
 # 4. Spinoff alone: datasets, a migration, a restart.
-bundle_for "$WORK/spinoff-only" 'gem "spin-off"' 'gem "sqlite3", ">= 2.0"'
+bundle_for "$WORK/spinoff-only" "$SPINOFF_GEM" 'gem "sqlite3", ">= 2.0"'
 cat > "$WORK/spinoff-only/check.rb" <<'RUBY'
 require "spinoff"
 Spinoff.migration(1) { |s| s.create_table(:kv) { |t| t.primary_key :id; t.string :k, null: false } }
@@ -77,7 +78,7 @@ grep -q '^spin-off from: \$GEM_HOME/gems/spin-off-' "$WORK/spinoff-only.txt" || 
 
 # 5. The pair: the example app on Rack and natively.
 APP="$WORK/app"
-bundle_for "$APP" 'gem "road"' "gem \"spin-off\", ${SPINOFF_REQUIREMENT:-\">= 0.8.3\", \"< 0.9\"}" 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
+bundle_for "$APP" "$ROAD_GEM" "${SPINOFF_REQUIREMENT:+gem \"spin-off\", $SPINOFF_REQUIREMENT}${SPINOFF_REQUIREMENT:-$SPINOFF_GEM}" 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
 cp "$ROAD_ROOT/examples/installed/app.rb" "$ROAD_ROOT/examples/installed/server.rb" "$ROAD_ROOT/examples/installed/config.ru" "$APP/"
 (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info road --path | sed "s#$GEM_HOME#road: \$GEM_HOME#")
 (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info spin-off --path | sed "s#$GEM_HOME#spin-off: \$GEM_HOME#")

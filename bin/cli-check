@@ -35,7 +35,7 @@ TOOLS="$WORK/my tools"
 APPS="$WORK/my apps"
 APP="$APPS/bookstore"
 mkdir -p "$APPS"
-bundle_for "$TOOLS" 'gem "road"'
+bundle_for "$TOOLS" "$ROAD_GEM"
 road() { (cd "$TOOLS" && BUNDLE_APP_CONFIG="$TOOLS/.bundle" bundle exec road "$@"); }
 road_in_app() { (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" SPINEL_ROOT="$SPINEL_ROOT" bundle exec road "$@"); }
 expect_status() { # expected, label, command...
