@@ -3,4 +3,4 @@
 /explicit: explicit | explicit=yes; Path=/; Domain=Example.test
 /host-only: defaults | plain=yes; Path=/; HttpOnly; SameSite=Lax / old=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax
 /invalid: 18 | kept=yes; Path=/; HttpOnly; SameSite=Lax
-/plain: plain |
+/plain: plain | 

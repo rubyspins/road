@@ -75,7 +75,7 @@ supported.
 | `csrf_protection`, `csrf_token` | A per-session token, checked on unsafe methods | [api/session](../probes/api/session.rb) |
 | `server_sessions` and its helpers (`road/server_sessions`, `road/sqlite_sessions`) | An opaque cookie identifier. Login rotates the identifier. A save never brings back a revoked session. A backend failure answers 500. See [sessions.md](sessions.md). | [api/server_sessions](../probes/api/server_sessions.rb), [rack/server_sessions](../probes/rack/server_sessions.rb) |
 | The `SessionStore` hooks `load_session(ctx)`, `save_session(ctx)` | **Experimental.** The names changed after 0.5.2. | [api/session](../probes/api/session.rb) |
-| An app without `road/session` links no libcrypto | | [api/openssl_no_sessions](../probes/api/openssl_no_sessions.rb) |
+| OpenSSL without `road/session` | HMAC works independently. Accessing a disabled session raises. | [api/openssl_no_sessions](../probes/api/openssl_no_sessions.rb) |
 
 ### Optional features: separate requires
 
@@ -97,9 +97,9 @@ supported.
 |---|---|---|
 | `Road::Server.from_env(handler).run`; `BIND`, `PORT`, `WORKERS`, `IDLE_TIMEOUT`, `MAX_BODY`, `SHUTDOWN_TIMEOUT` | stable | [server](../probes/server/check.rb) |
 | Readiness line, graceful SIGTERM with its deadline, crashed-worker restart, orphan exit ([operations.md](operations.md)) | stable | [lifecycle](../probes/lifecycle/check.rb) |
-| `server.every(seconds) { }` jobs: one forked jobs process, run once per scheduler and in practice at least once, a running job finishes on stop | stable | [server](../probes/server/check.rb), [lifecycle](../probes/lifecycle/check.rb) |
+| `server.every(seconds) { }` jobs: one jobs process per scheduler. Runs may repeat. Shutdown waits up to the deadline | stable | [server](../probes/server/check.rb), [lifecycle](../probes/lifecycle/check.rb) |
 | Each worker dispatches one request at a time. Throughput scales with `WORKERS`. | stable | [lifecycle](../probes/lifecycle/check.rb) |
-| Streaming responses and SSE | **not provided** | — |
+| Application-generated streaming responses and SSE (file streaming is supported) | **not provided** | — |
 | Rack middleware natively | **never** | — |
 
 ### Rack threads
@@ -143,13 +143,13 @@ release.
 
 ## Upgrading to 1.0
 
-From the last public 0.x (0.5.x):
+For apps upgrading from 0.5.x:
 
 - **Custom `SessionStore` subclasses:** rename `load(ctx)` to `load_session(ctx)` and
   `save(ctx)` to `save_session(ctx)`. The built-in stores are already renamed.
 - **spin-off:** move to `>= 0.8.3, < 0.9` if you use `road/sqlite`.
 - **Spinel:** rebuild your compiler at the new `Road::SPINEL`. `road doctor` checks it.
-- **Apps made from the starter:** before 0.6.0, the starter's `bin/check` exited 0 when a
+- **Apps made from the starter:** in the original inventory example, the starter's `bin/check` exited 0 when a
   test failed. Take the new `bin/check` from `road new`.
 
 ## Reporting a problem

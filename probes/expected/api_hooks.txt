@@ -22,4 +22,4 @@ plain error: HTTP/1.1 500 Internal Server Error [content-type: text/plain | cont
 plain 404: HTTP/1.1 404 Not Found [content-length: 0] 
 plain halt: HTTP/1.1 418 I'm a teapot [content-length: 0] 
 error handler raises: HTTP/1.1 500 Internal Server Error [content-type: text/plain | content-length: 21] Internal Server Error
-not_found handler halts into itself: HTTP/1.1 404 Not Found [content-length: 0]
+not_found handler halts into itself: HTTP/1.1 404 Not Found [content-length: 0] 

@@ -31,7 +31,7 @@ require_relative "../lib/road/version"
 EDGE = !ARGV.delete("--edge").nil?
 RUBY_ONLY = !ARGV.delete("--ruby-only").nil?
 RECORD = !ARGV.delete("--record").nil?
-abort "usage: bin/probe [--edge | --ruby-only] [--record]" unless ARGV.empty?
+abort "usage: bin/probe [--edge | --ruby-only] [--record]" unless ARGV.empty? && !(EDGE && RUBY_ONLY)
 ROOT = Pathname(__dir__).parent.expand_path
 OUT = if EDGE then ROOT / "build/edge"
       elsif RUBY_ONLY then ROOT / "build/ruby-only"
@@ -91,7 +91,7 @@ end
 def verify(args, name, expected, env = {}, timeout = 60)
   log = OUT / "#{name}.log"
   result = run(args, log, timeout, env)
-  if result["status"] == "pass" && File.read(log).strip != expected
+  if result["status"] == "pass" && File.binread(log) != expected
     result.update("status" => "failure", "diagnostic" => "output differs from #{expected.inspect}")
   end
   result
@@ -156,20 +156,20 @@ end
 def expect(result, name, log)
   return result unless result["status"] == "pass"
   file = EXPECTED / "#{name}.txt"
-  actual = normalized(File.read(log, mode: "rb").force_encoding(Encoding::UTF_8).scrub.strip) + "\n"
+  actual = normalized(File.binread(log))
   if RECORD
     EXPECTED.mkpath
-    file.write(actual)
+    file.binwrite(actual)
     return result
   end
   problem = if !file.exist?
               "no expected output #{file.relative_path_from(ROOT)} (bin/probe --record writes it)"
-            elsif (want = file.read) != actual
+            elsif (want = file.binread) != actual
               a = actual.lines
               w = want.lines
               i = (0...[a.size, w.size].max).find { |k| a[k] != w[k] }
               "differs from #{file.relative_path_from(ROOT)} at line #{i + 1}: " \
-                "expected #{w[i].to_s.chomp.inspect}, got #{a[i].to_s.chomp.inspect}"
+                "expected #{w[i].inspect}, got #{a[i].inspect}"
             end
   problem ? result.merge("status" => "failure", "diagnostic" => problem) : result
 end
@@ -209,7 +209,7 @@ def parity(matrix)
     binary, build = compile_probe(source, "road-#{name}")
     matrix["native/#{name}"] = {"build" => build, "status" => build["status"]}
     next if build["status"] != "pass" || matrix["ruby/#{name}"]["status"] != "pass"
-    result = verify(native_args.call(binary), "native-#{name}", File.read(ruby_log).strip)
+    result = verify(native_args.call(binary), "native-#{name}", File.binread(ruby_log))
     matrix["native/#{name}"].update("run" => result, "status" => result["status"])
   end
 end
@@ -283,7 +283,8 @@ def main
 end
 
 OUT.mkpath
-File.open(OUT / "probe.lock", "a") do |lock|
+# All modes share fixture databases in build/, even when logs go elsewhere.
+File.open(ROOT / "build/probe.lock", "a") do |lock|
   abort "Another probe run is using this checkout" unless lock.flock(File::LOCK_EX | File::LOCK_NB)
   exit main
 end
