@@ -7,7 +7,7 @@ ping answered: [10, "p"]
 broadcast reached 1 socket(s)
 broadcast frame: [1, "extra"]
 close echoed: [8, "\x03\xE8"]
-handler: closed
+handler closed: true
 after close, broadcast reaches 0
 ticker: [1, "tick 1"]
 ticker: [1, "tick 2"]

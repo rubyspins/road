@@ -8,6 +8,8 @@ require "timeout"
 require_relative "../../lib/road"
 require_relative "../../lib/road/websocket"
 
+CLOSED = Queue.new # the handler runs on the connection's thread
+
 class Echo
   def opened(socket)
     socket.subscribe("news")
@@ -15,7 +17,7 @@ class Echo
   end
 
   def received(socket, data) = socket.send_text("echo #{data}")
-  def closed(_socket) = $stdout.puts("handler: closed")
+  def closed(_socket) = CLOSED << true
   def tick(_socket) = nil
 end
 
@@ -79,7 +81,7 @@ Timeout.timeout(10) do
   puts "broadcast frame: #{read_frame(client).inspect}"
   client.write(frame(8, [1000].pack("n")))
   puts "close echoed: #{read_frame(client).inspect}"
-  sleep 0.1
+  puts "handler closed: #{CLOSED.pop}"
   puts "after close, broadcast reaches #{Road.broadcast("news", "gone")}"
 
   ticker, = upgrade("/ticks")
