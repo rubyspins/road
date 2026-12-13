@@ -15,6 +15,7 @@
 require "fileutils"
 require "rbconfig"
 require_relative "../lib/road/version"
+require_relative "../lib/road/rack_middleware"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -276,6 +277,8 @@ module RoadCommand
     line.call("git", !on_path("git").nil?, on_path("git") ? "on PATH" : "not on PATH (road-build reads the Spinel revision with it)")
     sqlite = sqlite_library
     line.call("SQLite", !sqlite.nil?, sqlite || "libsqlite3 not found (native apps with Road::SQLite link it)")
+    middleware = Road::RackMiddleware.warning(Dir.pwd)
+    puts format("%-8s %-15s %s", middleware ? "warning" : "ok", "config.ru", middleware || "no Rack middleware (or no config.ru)")
     puts missing.zero? ? "doctor: all checks pass" : "doctor: #{missing} missing"
     missing.zero? ? 0 : 1
   end

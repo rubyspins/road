@@ -12,6 +12,9 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
+- `websocket(handler)` now works under Rack. Road takes the socket through `rack.hijack` (Puma) and runs the connection on its own thread, with frames, ping, `every` and in-process `Road.broadcast`. A Rack server without `rack.hijack` gets a 501 and a logged reason. Before this, Rack sent a 101 and then nothing, so the same route silently behaved differently on the two runtimes. Probe: `probes/rack/websocket.rb`.
+- `road doctor` and `road-build` warn when `config.ru` adds Rack middleware (`use ...`). The native binary never runs it, so rate limiting or CORS done there is silently missing natively. Probe: `probes/rack/middleware_warning.rb`.
+
 - Server sessions store nothing for signed-out visitors whose session holds only a CSRF token, as on a login form. The token goes in its own `<cookie>.csrf` cookie and is checked as before. The first real change, a login or a logout deletes that cookie. `server_sessions(..., sweep_every: 100)` deletes up to that many expired sessions on every 100th new session, so the table no longer needs a cron job (`sweep_every: 0` turns it off). Before this, each signed-out page view that rendered `csrf_tag` inserted a `road_sessions` row, and nothing deleted expired rows unless the app called `expire`.
 
 - `Road::Worker` (`require "road/worker"`) is a loop for an app's own background process, such as a mail sender. It runs the block again at once while the block returns true, and otherwise after `interval`. An error is logged and counts as idle. SIGTERM or SIGINT finishes the pass in progress, and the loop exits 0. An app-owned worker no longer needs its own signal traps, and without them it ignored SIGTERM until the 10–20 s SIGKILL. Probe: `probes/worker.rb`.

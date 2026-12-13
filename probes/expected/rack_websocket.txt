@@ -1,0 +1,14 @@
+road: websocket refused with 501: This server cannot hand the socket over (no rack.hijack). Run the app under Puma, or under Road::Server natively.
+no rack.hijack: 501 text/plain This server cannot hand the socket over ...
+rack status -1; client sees HTTP/1.1 101 Switching Protocols, accept header true
+first frame: [1, "opened"]
+echo: [1, "echo hi"]
+ping answered: [10, "p"]
+broadcast reached 1 socket(s)
+broadcast frame: [1, "extra"]
+handler: closed
+close echoed: [8, "\x03\xE8"]
+after close, broadcast reaches 0
+ticker: [1, "tick 1"]
+ticker: [1, "tick 2"]
+ticks stopped

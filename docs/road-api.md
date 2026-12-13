@@ -325,6 +325,14 @@ empty-array check each for before and after filters. [benchmarks.md](benchmarks.
 measures it against `main` (no measurable change) and against Rails, Sinatra, Hanami
 and Roda.
 
+## Rack middleware
+
+`config.ru` can wrap a Road app in Rack middleware (`use Rack::Attack`), and on CRuby
+that works. The native binary has no Rack, so that middleware does not run there, and
+nothing fails. Behaviour that must hold on both runtimes belongs inside Road: `before`
+and `after` filters and Road's own parts (`csrf_protection`, `cors`, sessions).
+`road doctor` and `road-build` warn when `config.ru` has `use` lines.
+
 ## Background workers
 
 `Server#every(seconds) { … }` runs a job in a process forked beside the workers. For a
@@ -361,7 +369,14 @@ To push without a request, use one of these:
   least) from the worker's event loop, until `socket.every(0)` or the socket closes.
   Use it to poll shared state.
 
-Without a `Road::Server` (Rack, tests), a broadcast reaches only the current process.
+Under Rack, Road takes the socket through `rack.hijack` (Puma has it) and runs the
+connection on a thread of its own. Frames, ping, `every` and `Road.broadcast` all behave
+as on the native server, but only within that process. Puma's workers are separate
+processes, so state they share needs `every(seconds)` polling. A Rack server without
+`rack.hijack` makes the route answer 501 and log why, never a 101 with nothing behind it.
+Probe: `probes/rack/websocket.rb`.
+
+Without a `Road::Server` (tests), a broadcast reaches only the current process.
 State kept in memory, such as a room's member list, still belongs to one worker.
 Probe: `probes/broadcast.rb`.
 

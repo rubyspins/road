@@ -1,0 +1,88 @@
+# CRuby only: websocket(handler) under Rack. With rack.hijack (as Puma offers) Road takes
+# the socket, writes the 101 and runs the connection on a thread: frames, ping, ticks and
+# Road.broadcast work as under Road::Server, within this process. Without rack.hijack the
+# route answers 501 instead of a 101 that leads nowhere. The "client" here is the other
+# end of a socketpair. Run: ruby probes/rack/websocket.rb
+require "socket"
+require "timeout"
+require_relative "../../lib/road"
+require_relative "../../lib/road/websocket"
+
+class Echo
+  def opened(socket)
+    socket.subscribe("news")
+    socket.send_text("opened")
+  end
+
+  def received(socket, data) = socket.send_text("echo #{data}")
+  def closed(_socket) = $stdout.puts("handler: closed")
+  def tick(_socket) = nil
+end
+
+class Ticker
+  def initialize = @n = 0
+  def opened(socket) = socket.every(0.1)
+  def received(_socket, _data) = nil
+  def closed(_socket) = nil
+
+  def tick(socket)
+    @n += 1
+    socket.send_text("tick #{@n}")
+    socket.every(0) if @n == 2
+  end
+end
+
+class RackSockets < Road
+  get("/echo") { websocket(Echo.new) }
+  get("/ticks") { websocket(Ticker.new) }
+end
+
+def env_for(path, hijack)
+  env = {"REQUEST_METHOD" => "GET", "PATH_INFO" => path, "QUERY_STRING" => "",
+         "HTTP_UPGRADE" => "websocket", "HTTP_CONNECTION" => "Upgrade",
+         "HTTP_SEC_WEBSOCKET_VERSION" => "13", "HTTP_SEC_WEBSOCKET_KEY" => "dGhlIHNhbXBsZSBub25jZQ=="}
+  env["rack.hijack"] = hijack if hijack
+  env
+end
+
+def frame(opcode, payload)
+  mask = "road"
+  bytes = payload.bytes.each_with_index.map { |b, i| b ^ mask.getbyte(i & 3) }
+  [128 | opcode, 128 | payload.bytesize].pack("CC") + mask + bytes.pack("C*")
+end
+
+def read_frame(io)
+  opcode, length = io.read(2).unpack("CC")
+  [opcode & 15, io.read(length)]
+end
+
+def upgrade(path)
+  client, server = UNIXSocket.pair
+  status, = RackSockets.call(env_for(path, -> { server }))
+  head = +""
+  head << client.readpartial(1) until head.end_with?("\r\n\r\n")
+  [client, status, head.lines.first.strip, head.include?("sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")]
+end
+
+Timeout.timeout(10) do
+  status, headers, body = RackSockets.call(env_for("/echo", nil))
+  puts "no rack.hijack: #{status} #{headers["content-type"]} #{body.join.strip[0, 40]}..."
+
+  client, status, line, accept = upgrade("/echo")
+  puts "rack status #{status}; client sees #{line}, accept header #{accept}"
+  puts "first frame: #{read_frame(client).inspect}"
+  client.write(frame(1, "hi"))
+  puts "echo: #{read_frame(client).inspect}"
+  client.write(frame(9, "p"))
+  puts "ping answered: #{read_frame(client).inspect}"
+  puts "broadcast reached #{Road.broadcast("news", "extra")} socket(s)"
+  puts "broadcast frame: #{read_frame(client).inspect}"
+  client.write(frame(8, [1000].pack("n")))
+  puts "close echoed: #{read_frame(client).inspect}"
+  sleep 0.1
+  puts "after close, broadcast reaches #{Road.broadcast("news", "gone")}"
+
+  ticker, = upgrade("/ticks")
+  2.times { puts "ticker: #{read_frame(ticker).inspect}" }
+  puts IO.select([ticker], nil, nil, 0.4).nil? ? "ticks stopped" : "ticks kept going"
+end

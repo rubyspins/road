@@ -201,6 +201,79 @@ class Road
     end
   end
 
+  if RUBY_ENGINE != "spinel"
+    module WebSocket
+      # The Connection's transport over a hijacked Rack socket. Writes are serialized:
+      # the reader thread (pongs, ticks) and request threads (Road.broadcast) share it.
+      class RackTransport
+        def initialize(io)
+          @io = io
+          @lock = Mutex.new
+        end
+
+        def write(_fd, str)
+          @lock.synchronize { @io.write(str) }
+          true
+        rescue SystemCallError, IOError
+          false
+        end
+      end
+
+      UNSUPPORTED = "This server cannot hand the socket over (no rack.hijack). Run the app under " \
+                    "Puma, or under Road::Server natively."
+
+      # Upgrades a Rack request whose route called websocket(handler): takes the socket
+      # (full rack.hijack, as Puma offers), writes the 101 and runs the connection on a
+      # thread of its own: reads, pings after 30 s idle, closes at 60 s, and calls the
+      # handler's tick on schedule (Connection#every). Road.broadcast reaches sockets in
+      # this process only; Puma workers are separate processes, so state shared between
+      # them needs every(seconds) polling or the native server.
+      def self.rack(env, res)
+        hijack = env["rack.hijack"]
+        unless hijack
+          warn "road: websocket refused with 501: #{UNSUPPORTED}"
+          return [501, {"content-type" => "text/plain"}, [UNSUPPORTED + "\n"]]
+        end
+        io = hijack.call
+        io = env["rack.hijack_io"] unless io.respond_to?(:write)
+        head = +"HTTP/1.1 101 Switching Protocols\r\n"
+        res.headers.each { |name, value| head << "#{name}: #{value}\r\n" unless name == "content-length" }
+        head << "\r\n"
+        io.write(head)
+        Thread.new { serve(io, res.upgrade) }
+        [-1, {}, []]
+      end
+
+      def self.serve(io, handler)
+        socket = Connection.new(RackTransport.new(io), 0, handler)
+        socket.open
+        last_read = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        until socket.closed?
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          due = socket.tick_due
+          wait = 1.0
+          wait = [[due - now, 0.0].max, wait].min if due > 0
+          if IO.select([io], nil, nil, wait)
+            chunk = io.read_nonblock(16_384, exception: false)
+            break if chunk.nil?
+            next if chunk == :wait_readable
+            last_read = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            socket.receive(chunk)
+          end
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          due = socket.tick_due
+          socket.tick(now) if due > 0 && due <= now
+          break if socket.expired?(now, last_read)
+        end
+      rescue StandardError => error
+        warn "websocket: #{error.class}: #{error.message}"
+      ensure
+        io.close rescue nil
+        socket&.disconnected
+      end
+    end
+  end
+
   # Road.broadcast's registry in one process: channel => subscribed connections, plus
   # the outboxes of every worker's inbox when the server runs forked workers.
   class Broadcast

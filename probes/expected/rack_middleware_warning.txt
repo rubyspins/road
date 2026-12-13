@@ -1,0 +1,4 @@
+no config.ru: nil
+no middleware: nil
+found: [[3, "Rack::Attack"], [4, "Rack::Deflater"]]
+config.ru adds Rack middleware that the native binary does not run: Rack::Attack (config.ru:3), Rack::Deflater (config.ru:4). Move what must hold on both runtimes into Road filters.

@@ -46,6 +46,9 @@ entry = ARGV.shift
 abort "usage: bin/road-build ENTRY.rb -o OUTPUT" unless entry && out && ARGV.empty?
 entry = Pathname(entry).expand_path
 abort "no such entry file: #{entry}" unless entry.file?
+require_relative "../lib/road/rack_middleware"
+middleware = Road::RackMiddleware.warning(entry.dirname.to_s)
+warn "road-build: warning: #{middleware}" if middleware
 
 head = IO.popen(["git", "-C", spinel.to_s, "rev-parse", "HEAD"], err: File::NULL, &:read).strip
 abort "SPINEL_ROOT #{spinel} is at #{head.empty? ? "no git revision" : head[0, 9]}, not the pinned #{REV[0, 9]}" if head != REV
