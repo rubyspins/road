@@ -45,8 +45,9 @@ done
 grep -qx "lib/spinoff/sqlite_gem.rb" "$WORK/packages/spin-off.files" || echo "note: spin-off package has no lib/spinoff/sqlite_gem.rb (a release before 0.8.2)"
 grep -qx "bin/road-build" "$WORK/packages/road.files" || fail "road package lacks bin/road-build"
 grep -qx "bin/road" "$WORK/packages/road.files" || fail "road package lacks bin/road"
+grep -qx "bin/road-views" "$WORK/packages/road.files" || fail "road package lacks bin/road-views"
 grep -qx "examples/starter/AGENTS.md" "$WORK/packages/road.files" || fail "road package lacks the starter's AGENTS.md"
-if grep -qEv '^(lib/.*|bin/road|bin/road-build|examples/starter/.*|README.md|CHANGELOG.md|LICENSE)$' "$WORK/packages/road.files"; then
+if grep -qEv '^(lib/.*|bin/road|bin/road-build|bin/road-views|examples/starter/.*|README.md|CHANGELOG.md|LICENSE)$' "$WORK/packages/road.files"; then
   fail "road package carries unexpected files"
 fi
 
