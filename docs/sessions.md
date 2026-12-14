@@ -20,6 +20,8 @@ require "road/server_sessions"
 require "road/sqlite_sessions"
 
 SESSIONS = Road::SQLiteSessions.new(ENV.fetch("SESSIONS_DB", "db/sessions.sqlite3"))
+# or resolve the path when a process first opens it, after tests or config have run:
+SESSIONS = Road::SQLiteSessions.new { App.database_path }
 
 class App < Road
   STORE = server_sessions SESSIONS, max_age: 14 * 24 * 3600, secure: true

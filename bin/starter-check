@@ -56,7 +56,7 @@ if grep -qi refus "$APP"/build/*.build.log; then fail "native build has refusals
 # 2. The replay.
 # request, with the JSON body's keys sorted: key order is the app's choice.
 json() { # port method path [json]
-  request "$@" | ruby -rjson -e 'sort = ->(v) { v.is_a?(Hash) ? v.sort.to_h.transform_values(&sort) : v.is_a?(Array) ? v.map(&sort) : v }
+  request "$@" | ruby -EUTF-8 -rjson -e 'sort = ->(v) { v.is_a?(Hash) ? v.sort.to_h.transform_values(&sort) : v.is_a?(Array) ? v.map(&sort) : v }
     line = $stdin.read.chomp; head = line.split(" ", 4)
     body = begin; JSON.generate(sort.(JSON.parse(head[3].to_s))); rescue JSON::ParserError; head[3]; end
     puts [head[0], head[1], head[2], body].join(" ")'

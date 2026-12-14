@@ -1,0 +1,10 @@
+after the override: build/sessions_path_a.sqlite3, 1 session
+still open on: build/sessions_path_a.sqlite3
+after close: build/sessions_path_b.sqlite3, 0 sessions
+restart: build/sessions_path_a.sqlite3, 1 session
+build/sessions_path_default.sqlite3 exists: false
+build/sessions_path_default.sqlite3-wal exists: false
+build/sessions_path_default.sqlite3-shm exists: false
+no path: Road::SQLiteSessions needs a path, or a block that returns one
+both: Road::SQLiteSessions takes a path or a block, not both
+empty: the Road::SQLiteSessions block returned no path

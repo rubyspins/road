@@ -1,0 +1,2 @@
+child: build/sessions_fork_child.sqlite3, 1 session
+parent: build/sessions_fork_parent.sqlite3, 1 session, child exit 0
