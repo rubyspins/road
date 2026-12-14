@@ -552,7 +552,7 @@ class Road
       return if @stopping
       @stop_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @shutdown_timeout
       @stopping = true
-      @net&.wake
+      @net&.wake(@stop_at)
     end
   end
 end
