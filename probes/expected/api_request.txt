@@ -20,3 +20,18 @@ rack cookies: 200 [] sid=r1 | sid=r1
 rack set cookies: 302 [sid=a%20b%3Bc%3Dd%2F%C3%A9; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax + theme=dark; Path=/app; Secure + old=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax] 
 rack form params: 200 [] id=5 y=2 z=1 path_id=5
 escape: plain-1.2_~ a%20b%3B%C3%A9
+query_component: a%2Bb%20%26%E9%9B%AA
+  "" ->  -> round trip true
+  "plain-1.2_~" -> plain-1.2_~ -> round trip true
+  "\"quotes\" 'single'" -> %22quotes%22%20%27single%27 -> round trip true
+  "a/b" -> a%2Fb -> round trip true
+  "100%" -> 100%25 -> round trip true
+  "x=1&y=2" -> x%3D1%26y%3D2 -> round trip true
+  "#frag?" -> %23frag%3F -> round trip true
+  "Київ" -> %D0%9A%D0%B8%D1%97%D0%B2 -> round trip true
+  "将棋 入門" -> %E5%B0%86%E6%A3%8B%20%E5%85%A5%E9%96%80 -> round trip true
+  :sym -> sym -> round trip true
+  42 -> 42 -> round trip true
+  nil ->  -> round trip true
+  frozen: frozen%20value (input still "frozen value")
+query_component through a request: HTTP/1.1 200 OK [content-type: text/plain | content-length: 46] id=3 key with space=Київ/将棋 q=a+b &雪
