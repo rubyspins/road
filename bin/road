@@ -50,8 +50,11 @@ module RoadCommand
         file missing). Writes both files or neither.
     TEXT
     "build" => <<~TEXT,
-      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS]
-        Runs road-build with these arguments and exits with its status.
+      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]
+        Runs road-build with these arguments and exits with its status. It refuses (exit 1,
+        before compiling) when config.ru beside ENTRY or at the project root adds Rack
+        middleware, or cannot be checked: the native binary never runs config.ru.
+        --allow-rack-middleware builds anyway, for this build.
     TEXT
     "test" => <<~TEXT,
       road test
@@ -305,7 +308,7 @@ module RoadCommand
     sqlite = sqlite_library
     line.call("SQLite", !sqlite.nil?, sqlite || "libsqlite3 not found (native apps with Road::SQLite link it)")
     middleware = Road::RackMiddleware.warning(Dir.pwd)
-    puts format("%-8s %-15s %s", middleware ? "warning" : "ok", "config.ru", middleware || "no Rack middleware (or no config.ru)")
+    puts format("%-8s %-15s %s", middleware ? "warning" : "ok", "config.ru", middleware || "no Rack middleware detected")
     puts missing.zero? ? "doctor: all checks pass" : "doctor: #{missing} missing"
     missing.zero? ? 0 : 1
   end
