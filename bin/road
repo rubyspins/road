@@ -6,6 +6,7 @@
 #
 #   road new NAME [--path DIR] [--dry-run]    a new app from the starter, in DIR/NAME
 #   road generate migration NAME [--dry-run]  the next db/migrations/NNN_NAME.rb, listed in db/migrations.rb
+#   road views [--check] [VIEWS_DIR] [OUT.rb]  views/**/*.erb into views.rb, as road-views does
 #   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
 #   road test                                 the app's bin/check (CRuby, then native with SPINEL_ROOT)
 #   road doctor                               Ruby, gems, the compiler pin and tools: ok, or what is missing
@@ -16,6 +17,7 @@ require "fileutils"
 require "rbconfig"
 require_relative "../lib/road/version"
 require_relative "../lib/road/rack_middleware"
+require_relative "../lib/road/views_command"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -49,6 +51,7 @@ module RoadCommand
         that disagrees with the files (a version used twice, a file not required, a required
         file missing). Writes both files or neither.
     TEXT
+    "views" => Road::ViewsCommand.help("road views"),
     "build" => <<~TEXT,
       road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]
         Runs road-build with these arguments and exits with its status. It refuses (exit 1,
@@ -76,6 +79,7 @@ module RoadCommand
     case command
     when "new" then new_app(argv)
     when "generate", "g" then generate(argv)
+    when "views" then Road::ViewsCommand.run(argv, "road views")
     when "build" then build(argv)
     when "test" then test_app(argv)
     when "doctor" then doctor(argv)

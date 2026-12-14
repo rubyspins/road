@@ -18,7 +18,11 @@
 #      with the files and a stray version all fail without changing a file;
 #   5. a failing test makes road test exit non-zero;
 #   6. road build forwards arguments and exit status, and road-build still works; Rack
-#      middleware in config.ru is refused unless --allow-rack-middleware.
+#      middleware in config.ru is refused unless --allow-rack-middleware;
+#   7. road views and road-views from the installed gem write the same bytes (UTF-8, a
+#      path with spaces, a custom module and output), --check fails on a stale file
+#      without writing and passes after regenerating, invalid ERB and a missing directory
+#      fail without writing, and the generated views render the same on CRuby and natively.
 #
 # Prints a transcript and exits non-zero on the first failure; the scratch directory is kept.
 set -euo pipefail
@@ -183,4 +187,52 @@ rm "$APP/broken.rb"
 cp "$WORK/config.ru.orig" "$APP/config.ru"
 (cd "$WORK" && BUNDLE_GEMFILE="$TOOLS/Gemfile" BUNDLE_APP_CONFIG="$TOOLS/.bundle" bundle exec road test > "$WORK/outside.txt" 2>&1) && fail "road test outside an app passed"
 echo "  road test outside an app: $(cat "$WORK/outside.txt")"
+
+echo "== 7. road views and road-views"
+road_views_in_app() { (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec road-views "$@"); }
+mkdir -p "$APP/views/books"
+printf '%s\n' '<%# locals: (title:) %>' '<h1><%= title %></h1>' '<ul><%= yield %></ul>' > "$APP/views/page.erb"
+printf '%s\n' '<%# locals: (book:) %>' '<li>将棋 <%= book %></li>' > "$APP/views/books/_row.erb"
+expect_status 0 "road help views" road_in_app help views
+expect_status 0 "road-views --help" road_views_in_app --help
+expect_status 0 "road views" road_in_app views
+cp "$APP/views.rb" "$WORK/views-road.rb"
+expect_status 0 "road-views" road_views_in_app
+cmp "$WORK/views-road.rb" "$APP/views.rb" || fail "road views and road-views wrote different bytes"
+grep -q '将棋' "$APP/views.rb" || fail "views.rb lost its UTF-8 text"
+mkdir -p "$APP/out dir"
+expect_status 0 "road views --module BookViews" road_in_app views --module BookViews views "out dir/book views.rb"
+expect_status 0 "road-views --module BookViews" road_views_in_app --module BookViews views "out dir/same.rb"
+cmp "$APP/out dir/book views.rb" "$APP/out dir/same.rb" || fail "custom module and output differ between the two commands"
+grep -q '^module BookViews$' "$APP/out dir/book views.rb" || fail "--module was not applied"
+expect_status 0 "check current" road_in_app views --check
+printf '%s\n' '<%# locals: (title:) %>' '<h1><%= title %>!</h1>' '<ul><%= yield %></ul>' > "$APP/views/page.erb"
+before=$(sha "$APP/views.rb")
+expect_status 1 "check stale" road_in_app views --check
+grep -q 'stale (changed: page.erb): run road views$' "$WORK/out.txt" || fail "the stale message does not name the template and the command"
+[ "$(sha "$APP/views.rb")" = "$before" ] || fail "--check wrote views.rb"
+expect_status 1 "road-views check stale" road_views_in_app --check
+expect_status 0 "regenerate" road_in_app views
+expect_status 0 "check after regenerating" road_in_app views --check
+before=$(sha "$APP/views.rb")
+printf '%s\n' '<% if book %>' '<p>open</p>' > "$APP/views/broken.erb"
+expect_status 1 "invalid ERB" road_in_app views
+grep -q 'broken.erb: the template is not valid Ruby' "$WORK/out.txt" || fail "invalid ERB is not named"
+[ "$(sha "$APP/views.rb")" = "$before" ] || fail "invalid ERB changed views.rb"
+rm "$APP/views/broken.erb"
+expect_status 1 "missing directory" road_in_app views nowhere
+expect_status 2 "unknown option" road_in_app views --force
+# The generated views on both runtimes.
+cat > "$APP/views_smoke.rb" <<'RUBY'
+require "road"
+require_relative "views"
+puts Views.page(title: "Books & more") { Views.books_row(book: "<Dune>") }
+RUBY
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby views_smoke.rb > "$WORK/views-ruby.txt") || fail "the views do not run on CRuby"
+road_in_app build views_smoke.rb -o build/views_smoke > "$WORK/views-build.txt" 2>&1 || { cat "$WORK/views-build.txt"; fail "the views do not compile"; }
+(cd "$APP" && build/views_smoke > "$WORK/views-native.txt") || fail "the native views do not run"
+diff "$WORK/views-ruby.txt" "$WORK/views-native.txt" || fail "the views render differently natively"
+sed 's/^/    /' "$WORK/views-ruby.txt"
+echo "  views render the same on CRuby and natively"
+rm -rf "$APP/views" "$APP/views.rb" "$APP/out dir" "$APP/views_smoke.rb"
 echo "cli-check: all checks pass"

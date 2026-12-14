@@ -163,9 +163,12 @@ PARITY = [
   end
 ].freeze
 
-# CRuby only (threads, Rack): checked against their expected output, never compiled.
-RUBY_PROBES = Dir[(ROOT / "probes/rack/*.rb").to_s].sort.map do |file|
-  ["rack_#{File.basename(file, ".rb")}", Pathname(file).relative_path_from(ROOT).to_s]
+# CRuby only (threads, Rack, and the developer tools in probes/tools): checked against
+# their expected output, never compiled.
+RUBY_PROBES = %w[rack tools].flat_map do |kind|
+  Dir[(ROOT / "probes/#{kind}/*.rb").to_s].sort.map do |file|
+    ["#{kind}_#{File.basename(file, ".rb")}", Pathname(file).relative_path_from(ROOT).to_s]
+  end
 end.freeze
 
 def normalized(text)
