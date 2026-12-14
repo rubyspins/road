@@ -47,9 +47,12 @@ module RoadCommand
       road generate migration NAME [--dry-run]
         In an app made by road new (run it in the app's directory): writes
         db/migrations/NNN_NAME.rb with the next free version and adds its require_relative
-        line to db/migrations.rb. Refuses a NAME that is already a migration, and an index
-        that disagrees with the files (a version used twice, a file not required, a required
-        file missing). Writes both files or neither.
+        line to db/migrations.rb. The first migration of an empty db/migrations.rb also
+        creates db/migrations/. create_NAME and add_COLUMN_to_TABLE get a matching
+        commented-out start. Refuses, saying how to fix it: a NAME that is already a
+        migration, and an index that disagrees with the files (a version used twice, a file
+        not required, a required file missing, a require that is not a migration). Writes
+        every file or none.
     TEXT
     "views" => Road::ViewsCommand.help("road views"),
     "build" => <<~TEXT,
@@ -211,12 +214,46 @@ module RoadCommand
     return refuse("a migration name is lowercase letters, digits and _, starting with a letter (got #{name.inspect})", 2) unless NAME.match?(name)
     dir = File.join("db", "migrations")
     index = File.join("db", "migrations.rb")
-    return refuse("no #{index} here: run this in the directory of an app made by road new") unless File.file?(index) && File.directory?(dir)
+    unless File.file?(index)
+      return refuse("no #{index} here: run this in the directory of an app made by road new, " \
+                    "or start one with: mkdir -p #{dir} && touch #{index}")
+    end
+    return refuse("cannot read #{index}: check its permissions") unless File.readable?(index)
+    File.open(index, "r:UTF-8") do |file|
+      # A concurrent generator may have replaced the index while we waited.
+      file.flock(File::LOCK_EX)
+      return refuse("#{index} changed during generation: retry the command") unless File.identical?(file, index)
+      generate_migration(name, dry, dir, index, file.read)
+    end
+  rescue SystemCallError, IOError => e
+    refuse("cannot inspect migrations (#{e.message}): check db/ permissions")
+  end
 
-    files = Dir.children(dir).reject { |file| file.start_with?(".") }.sort
-    strays = files.reject { |file| MIGRATION.match?(file) }
+  def generate_migration(name, dry, dir, index, text)
+    return refuse("#{index} must be UTF-8: fix its encoding") unless text.valid_encoding?
+    lines = text.lines.map(&:strip)
+    required = lines.filter_map { |line| line[INDEX_LINE, 1] }
+    others = lines.select { |line| !line.empty? && !line.start_with?("#") && !INDEX_LINE.match?(line) }
+    unless others.empty?
+      return refuse("#{index} has entries that are not migrations/NNN_name: #{others.join("; ")}. " \
+                    "List only require_relative \"migrations/NNN_name\" lines there")
+    end
+    make_dir = false
+    if File.exist?(dir) && !File.directory?(dir)
+      return refuse("#{dir} is a file, not a directory: move it away, then run this again")
+    elsif !File.exist?(dir)
+      unless required.empty?
+        return refuse("#{index} requires #{required.join(", ")}, but #{dir} does not exist: " \
+                      "restore those files, or remove their lines from #{index}")
+      end
+      make_dir = true # an empty index and no migrations yet: the first one creates the directory
+    end
+
+    files = make_dir ? [] : Dir.children(dir).reject { |file| file.start_with?(".") }.sort
+    strays = files.reject { |file| MIGRATION.match?(file) && File.file?(File.join(dir, file)) }
     return refuse("#{dir} holds files that are not NNN_name.rb: #{strays.join(", ")}") unless strays.empty?
     found = files.map { |file| m = MIGRATION.match(file); [m[1].to_i, m[2], file.delete_suffix(".rb")] }
+    found.sort_by!(&:first)
     clashes = found.group_by(&:first).select { |_, group| group.length > 1 }
     unless clashes.empty?
       return refuse("version used by more than one migration: #{clashes.values.flatten(1).map(&:last).join(", ")}")
@@ -224,15 +261,14 @@ module RoadCommand
     same = found.find { |_, migration, _| migration == name }
     return refuse("a migration named #{name} exists already: #{dir}/#{same[2]}.rb") if same
 
-    text = File.read(index, encoding: "UTF-8")
-    required = text.lines.map(&:strip).filter_map { |line| line[INDEX_LINE, 1] }
     listed = found.map(&:last)
     if required != listed
       problems = []
       problems << "not required: #{(listed - required).join(", ")}" unless (listed - required).empty?
       problems << "required but missing: #{(required - listed).join(", ")}" unless (required - listed).empty?
       problems << "not in version order" if problems.empty?
-      return refuse("#{index} disagrees with #{dir} (#{problems.join("; ")}): fix that first")
+      return refuse("#{index} disagrees with #{dir} (#{problems.join("; ")}): make each file in #{dir} " \
+                    "one require_relative line, in version order, then run this again")
     end
 
     version = (found.map(&:first).max || 0) + 1
@@ -240,23 +276,41 @@ module RoadCommand
     base = "#{version.to_s.rjust(width, "0")}_#{name}"
     path = File.join(dir, "#{base}.rb")
     line = %(require_relative "migrations/#{base}"\n)
-    puts "#{dry ? "would create" : "create"} #{path}"
-    puts "#{dry ? "would add" : "add"} to #{index}: #{line.strip}"
-    return 0 if dry
+    report = lambda do |verb_create, verb_add|
+      puts "#{verb_create} #{dir}/" if make_dir
+      puts "#{verb_create} #{path}"
+      puts "#{verb_add} to #{index}: #{line.strip}"
+    end
+    if dry
+      report.call("would create", "would add")
+      return 0
+    end
 
     staged = "#{index}.road-#{Process.pid}"
-    created = false
+    created = staged_created = dir_created = false
     begin
-      File.write(staged, text.end_with?("\n") || text.empty? ? text + line : "#{text}\n#{line}")
-      File.open(path, File::WRONLY | File::CREAT | File::EXCL) { |out| out.write(template(version, name)) }
-      created = true
+      if make_dir
+        Dir.mkdir(dir)
+        dir_created = true
+      end
+      File.open(staged, "wx") do |out|
+        staged_created = true
+        out.write(text.end_with?("\n") || text.empty? ? text + line : "#{text}\n#{line}")
+      end
+      File.open(path, "wx") do |out|
+        created = true
+        out.write(template(version, name))
+      end
       File.rename(staged, index) # the index changes last, in one step
     rescue SystemCallError, IOError => e
       File.delete(path) if created && File.exist?(path)
-      return refuse("could not write the migration (#{e.message}); nothing changed")
+      Dir.rmdir(dir) if dir_created && File.directory?(dir) && Dir.empty?(dir)
+      return refuse("could not write the migration (#{e.message}); nothing changed. " \
+                    "Check that db/ and #{dir} are writable, then run this again")
     ensure
-      File.delete(staged) if File.exist?(staged)
+      File.delete(staged) if staged_created && File.exist?(staged)
     end
+    report.call("create", "add") # only once every file is in place
     0
   end
 
@@ -266,9 +320,21 @@ module RoadCommand
       # command runs (bundle exec ruby server.rb migrate, or the binary's migrate). Never edit a
       # migration that has run: add another. The operations: spin-off's docs/migrations.md.
       Spinoff.migration(#{version}) do |schema|
-        # schema.add_column(:items, :stock, :integer, null: false, default: 0)
+      #{skeleton(name).map { |line| "  # #{line}" }.join("\n")}
       end
     RUBY
+  end
+
+  # A commented-out start, from the name alone: create_events suggests a table, and
+  # add_stock_to_items a column of items.
+  def skeleton(name)
+    if (m = name.match(/\Acreate_([a-z][a-z0-9_]*)\z/))
+      ["schema.create_table(:#{m[1]}) do |t|", "  t.primary_key :id", "  t.string :name, null: false", "end"]
+    elsif (m = name.match(/\Aadd_([a-z][a-z0-9_]*)_to_([a-z][a-z0-9_]*)\z/))
+      ["schema.add_column(:#{m[2]}, :#{m[1]}, :string)"]
+    else
+      ["schema.add_column(:table_name, :column_name, :string)"]
+    end
   end
 
   # ---- road build / road test --------------------------------------------------

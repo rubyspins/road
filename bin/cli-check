@@ -13,7 +13,7 @@
 #   2. road doctor names what it checks and prints no environment values;
 #   3. the app boots: road test (CRuby, then native), and the same requests on Rack and
 #      on the native binary;
-#   4. road generate migration add_stock: the generated migration, once filled in,
+#   4. road generate migration add_stock_to_items: the generated migration, once filled in,
 #      applies once on restart on both runtimes; a duplicate name, an index that disagrees
 #      with the files and a stray version all fail without changing a file;
 #   5. a failing test makes road test exit non-zero;
@@ -126,20 +126,20 @@ sed 's/^/    /' "$WORK/replay-rack.txt"
 echo "  Rack and native identical"
 
 echo "== 4. road generate migration"
-expect_status 0 "dry run" road_in_app generate migration add_stock --dry-run
-[ ! -e "$APP/db/migrations/002_add_stock.rb" ] || fail "the dry run wrote the migration"
-expect_status 0 "generate" road_in_app generate migration add_stock
-sed -n '1,$p' "$APP/db/migrations/002_add_stock.rb" | sed 's/^/    /'
-tail -n 1 "$APP/db/migrations.rb" | grep -qx 'require_relative "migrations/002_add_stock"' || fail "db/migrations.rb does not list 002_add_stock"
-sed -i.bak 's/^  # schema.add_column(:items, :stock/  schema.add_column(:items, :stock/' "$APP/db/migrations/002_add_stock.rb" && rm "$APP/db/migrations/002_add_stock.rb.bak"
+expect_status 0 "dry run" road_in_app generate migration add_stock_to_items --dry-run
+[ ! -e "$APP/db/migrations/002_add_stock_to_items.rb" ] || fail "the dry run wrote the migration"
+expect_status 0 "generate" road_in_app generate migration add_stock_to_items
+sed -n '1,$p' "$APP/db/migrations/002_add_stock_to_items.rb" | sed 's/^/    /'
+tail -n 1 "$APP/db/migrations.rb" | grep -qx 'require_relative "migrations/002_add_stock_to_items"' || fail "db/migrations.rb does not list 002_add_stock_to_items"
+sed -i.bak 's/^  # schema.add_column(:items, :stock, :string)/  schema.add_column(:items, :stock, :integer, null: false, default: 0)/' "$APP/db/migrations/002_add_stock_to_items.rb" && rm "$APP/db/migrations/002_add_stock_to_items.rb.bak"
 before=$(tree_sum "$APP")
-expect_status 1 "duplicate name" road_in_app generate migration add_stock
+expect_status 1 "duplicate name" road_in_app generate migration add_stock_to_items
 [ "$(tree_sum "$APP")" = "$before" ] || fail "a refused duplicate changed files"
-cp "$APP/db/migrations/002_add_stock.rb" "$APP/db/migrations/002_add_price.rb"
+cp "$APP/db/migrations/002_add_stock_to_items.rb" "$APP/db/migrations/002_add_price.rb"
 expect_status 1 "two files for version 2" road_in_app generate migration add_author
 rm "$APP/db/migrations/002_add_price.rb"
 cp "$APP/db/migrations.rb" "$WORK/index.rb"
-grep -v 002_add_stock "$WORK/index.rb" > "$APP/db/migrations.rb"
+grep -v 002_add_stock_to_items "$WORK/index.rb" > "$APP/db/migrations.rb"
 expect_status 1 "a file the index does not require" road_in_app generate migration add_author
 cp "$WORK/index.rb" "$APP/db/migrations.rb"
 [ "$(tree_sum "$APP")" = "$before" ] || fail "a refused generate changed files"
