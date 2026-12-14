@@ -236,11 +236,14 @@ class Road
         end
         io = hijack.call
         io = env["rack.hijack_io"] unless io.respond_to?(:write)
-        head = +"HTTP/1.1 101 Switching Protocols\r\n"
-        res.headers.each { |name, value| head << "#{name}: #{value}\r\n" unless name == "content-length" }
-        head << "\r\n"
-        io.write(head)
-        Thread.new { serve(io, res.upgrade) }
+        begin
+          res.headers.delete("content-length")
+          io.write(res.write_to(+""))
+          Thread.new { serve(io, res.upgrade) }
+        rescue StandardError
+          io.close rescue nil
+          raise
+        end
         [-1, {}, []]
       end
 
@@ -278,6 +281,7 @@ class Road
   # the outboxes of every worker's inbox when the server runs forked workers.
   class Broadcast
     def initialize
+      @lock = Mutex.new if RUBY_ENGINE != "spinel"
       @channels = {}
       @outboxes = []
       @own = -1
@@ -291,7 +295,17 @@ class Road
       @own = own
     end
 
+    # Rack callbacks and request threads share this registry. Take snapshots
+    # under the lock, but never hold it across a write to a client.
     def subscribe(channel, connection)
+      if RUBY_ENGINE == "spinel"
+        add_subscriber(channel, connection)
+      else
+        @lock.synchronize { add_subscriber(channel, connection) }
+      end
+    end
+
+    def add_subscriber(channel, connection)
       list = @channels[channel]
       if list.nil?
         list = []
@@ -301,6 +315,14 @@ class Road
     end
 
     def unsubscribe(channel, connection)
+      if RUBY_ENGINE == "spinel"
+        remove_subscriber(channel, connection)
+      else
+        @lock.synchronize { remove_subscriber(channel, connection) }
+      end
+    end
+
+    def remove_subscriber(channel, connection)
       list = @channels[channel]
       return if list.nil?
       list.delete(connection)
@@ -308,15 +330,22 @@ class Road
     end
 
     def forget(connection)
-      @channels.keys.each { |channel| unsubscribe(channel, connection) }
+      if RUBY_ENGINE == "spinel"
+        @channels.keys.each { |channel| remove_subscriber(channel, connection) }
+      else
+        @lock.synchronize { @channels.keys.each { |channel| remove_subscriber(channel, connection) } }
+      end
     end
 
-    # Sends to this process's subscribers. Returns how many got it.
     def deliver(channel, message)
-      list = @channels[channel]
+      list = if RUBY_ENGINE == "spinel"
+               @channels[channel]&.dup
+             else
+               @lock.synchronize { @channels[channel]&.dup }
+             end
       return 0 if list.nil?
       sent = 0
-      list.dup.each do |connection|
+      list.each do |connection|
         next if connection.closed?
         sent += 1 if connection.send_text(message)
       end
