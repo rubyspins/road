@@ -168,13 +168,25 @@ end
 
 # Kills one of the parent's two workers and checks that the parent starts another.
 def replaced_worker(parent)
-  children = -> { child_pids(parent) }
-  victim = children.call.first or return "no workers found"
+  deadline = now + 5
+  until (initial = child_pids(parent)).size == 2
+    return "expected two workers at startup" if now > deadline
+    sleep 0.05
+  end
+  victim = initial.first
   Process.kill("KILL", victim)
   deadline = now + 5
-  sleep 0.1 until (now > deadline) || (children.call.size == 2 && !children.call.include?(victim))
+  # The parent can reap the victim between two /proc reads. Require both
+  # conditions in one snapshot, including a PID absent before the kill.
+  loop do
+    workers = child_pids(parent)
+    break if workers.size == 2 && !workers.include?(victim) && !(workers - initial).empty?
+    return "replacement timed out" if now > deadline
+    sleep 0.1
+  end
   ok = 20.times.count { exchange("GET /hello/A HTTP/1.1\r\nConnection: close\r\n\r\n").first.start_with?("HTTP/1.1 200") }
-  "replaced=#{!children.call.include?(victim)} workers=#{children.call.size} ok=#{ok}/20"
+  workers = child_pids(parent)
+  "replaced=#{!workers.include?(victim)} workers=#{workers.size} ok=#{ok}/20"
 end
 
 # Opens count connections at once (beyond macOS's 128 backlog), then sends one request
