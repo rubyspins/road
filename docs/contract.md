@@ -94,7 +94,7 @@ supported.
 | `socket.subscribe(channel)`, `socket.unsubscribe(channel)`, `Road.broadcast(channel, message)` (`Road::Bus::MAX`, 2000 bytes) | experimental | both. `Road::Server`: every forked worker and the jobs process, through one non-blocking datagram inbox per worker (a full inbox drops the message for that worker). Rack: the current process only; Puma's workers do not share it | [broadcast](../probes/broadcast.rb), [rack/websocket](../probes/rack/websocket.rb) |
 | `socket.every(seconds)` and the handler's `tick(socket)` | experimental | both | [broadcast](../probes/broadcast.rb), [rack/websocket](../probes/rack/websocket.rb) |
 | `around(prefix = "") { \|req, rest\| ... }` | experimental | both. The first wrapper is outermost. Calling `rest.call` twice runs the inner chain once. An early response skips the inner chain. | [around](../probes/api/around.rb), [HTTP](../probes/around_http.rb), [Rack threads](../probes/rack/around_threads.rb) |
-| `road/worker` (`Road::Worker.new(name, interval:).run { }`: again at once while the block returns true; errors logged; TERM/INT finish the pass and exit 0) | experimental | both | [worker](../probes/worker.rb) |
+| `road/worker` (`Road::Worker.new(name, interval:).run { }`: again at once while the block returns true; errors logged; TERM/INT finish the pass and exit 0) | experimental | both | [worker](../probes/worker.rb), [outbox](../examples/outbox/check.rb) (an outbox relay built on it) |
 
 ### Server: `Road::Server`, native
 
