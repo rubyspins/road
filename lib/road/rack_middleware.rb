@@ -88,15 +88,10 @@ class Road
 
     def self.middleware(path, line, arg)
       # A constant path may have a computed receiver or contain comments.
-      # Never print its source, which can include configuration secrets.
-      names = []
-      while arg.is_a?(Prism::ConstantPathNode)
-        names.unshift(arg.name)
-        arg = arg.parent
-      end
-      if arg.is_a?(Prism::ConstantReadNode) || (arg.nil? && !names.empty?)
-        names.unshift(arg.name) if arg
-        Finding.new(path, line, names.join("::"), true, "adds Rack middleware")
+      # Only display a literal constant name, never a computed expression.
+      if (arg.is_a?(Prism::ConstantReadNode) || arg.is_a?(Prism::ConstantPathNode)) &&
+         arg.slice.match?(/\A(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*\z/)
+        Finding.new(path, line, arg.slice, true, "adds Rack middleware")
       else
         Finding.new(path, line, nil, false, "adds Rack middleware whose class is computed")
       end
