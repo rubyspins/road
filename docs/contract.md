@@ -91,9 +91,9 @@ one; [rack/request_order](../probes/rack/request_order.rb) adds the Rack layer o
 | 3 | `default_headers` | written first, so later steps may change them | — |
 | 4 | `around` blocks covering the path, first declared outermost | around 5–8 | an answer without `rest.call` skips 5–8, and its after filters with them; a second `rest.call` does not run 5–8 again |
 | 5 | `before` filters covering the path, in declaration order (`csrf_protection` is one) | | `halt` (or `redirect`) skips the rest of 5 and 6 |
-| 6 | The route, or 405, or `not_found` | | `halt` and `redirect` answer; an exception answers 500 through `error` |
+| 6 | The route, or 405, or `not_found` | | `halt` and `redirect` answer; an exception invokes `error` (default 500) |
 | 7 | `after` filters covering the path, in declaration order | also after a halt, a redirect, a 404, a 405 and a 500 | — |
-| 8 | The rest of each `around` block, innermost first | | an exception answers 500 through `error` |
+| 8 | The rest of each `around` block, innermost first | | an exception invokes `error` (default 500) |
 | 9 | Session save | once per request, when a step used the session, unless the answer is 5xx | a store error answers 500 |
 
 The session loads on first use, in any of steps 4 to 8, never before: a request that does not
@@ -116,8 +116,11 @@ pass CSRF. Both orders are in the probe.
 
 **What a 500 keeps.** An exception in the route, an `after` filter or an `around` block
 resets the response: headers and cookies set before it are dropped, `default_headers`
-are written again, the after filters and the rest of the around blocks still run, and the
-session is not saved. Side effects the route made before raising (a database write) are
+are written again and the error handler runs. A route error still reaches the after
+filters. A raising after filter skips later after filters. If an around block raises
+before calling `rest.call`, the inner steps never run. Outer blocks that called
+`rest.call` resume normally. The final status controls saving the session. A 5xx skips
+the save even when an earlier step changed the session. Side effects the route made before raising (a database write) are
 not undone: use a transaction.
 
 ### Optional features: separate requires
