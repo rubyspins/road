@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # Compiles one Road app into one native executable with the pinned Spinel, the way
-# bin/probe compiles the probes: --strict-require, and a time budget.
+# bin/probe compiles the probes: --strict-require, and a time budget (180 s unless
+# --timeout SECONDS says otherwise; lib/road/build.rb runs and cleans up the compiler).
 #
 #   SPINEL_ROOT=/path/to/spinel bin/road-build examples/board/bin/server.rb -o build/board/server
 #
@@ -15,13 +16,20 @@
 require "optparse"
 require "pathname"
 require_relative "../lib/road/version"
+require_relative "../lib/road/build"
 
 ROOT = Pathname(__dir__).parent.expand_path
 REV = Road::SPINEL
-BUDGET = 30 # seconds, as bin/probe allows a probe
+USAGE = "usage: road-build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]"
+
+def usage_error(message)
+  warn "road-build: #{message}"
+  warn USAGE
+  exit 2
+end
 
 out = nil
-timeout = BUDGET
+timeout = Road::Build::DEFAULT_TIMEOUT
 allow_middleware = false
 includes = [(ROOT / "lib").to_s]
 spinoff = true
@@ -32,8 +40,8 @@ rescue Gem::MissingSpecError
 end
 load_roots = []
 spinel = Pathname(ENV.fetch("SPINEL_ROOT", (ROOT.parent / "spinel").to_s)).expand_path
-OptionParser.new do |o|
-  o.banner = "usage: road-build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]"
+parser = OptionParser.new do |o|
+  o.banner = USAGE
   o.on("-o", "--output PATH", "the executable to write") { |v| out = Pathname(v).expand_path }
   o.on("--gem NAME", "add a gem of the bundle: its lib directories become search roots") do |v|
     includes.concat(Gem::Specification.find_by_name(v).full_require_paths)
@@ -41,11 +49,20 @@ OptionParser.new do |o|
     abort "no gem #{v} in this bundle"
   end
   o.on("-I DIR", "prepend a search root for require \"name\"") { |v| load_roots << File.expand_path(v) }
-  o.on("--timeout SECONDS", Integer, "compile budget (default #{BUDGET}, as bin/probe)") { |v| timeout = v }
+  o.on("--timeout SECONDS", "compile budget in whole seconds (default #{Road::Build::DEFAULT_TIMEOUT})") do |v|
+    timeout = Road::Build.timeout_value(v)
+  rescue ArgumentError => e
+    usage_error(e.message)
+  end
   o.on("--allow-rack-middleware", "build although config.ru adds Rack middleware the binary will not run") { allow_middleware = true }
-end.parse!
+end
+begin
+  parser.parse!
+rescue OptionParser::ParseError => e
+  usage_error(e.message)
+end
 entry = ARGV.shift
-abort "usage: bin/road-build ENTRY.rb -o OUTPUT" unless entry && out && ARGV.empty?
+abort USAGE unless entry && out && ARGV.empty?
 entry = Pathname(entry).expand_path
 abort "no such entry file: #{entry}" unless entry.file?
 # config.ru is read, never run: Rack middleware there is missing from the native binary.
@@ -69,26 +86,17 @@ abort "Rebuild #{spinel}/bin/spinel from the checkout at #{REV[0, 9]} (it report
 
 out.dirname.mkpath
 tmp = Pathname("#{out}.new")
-start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 flags = (load_roots + includes).uniq.flat_map { |dir| ["-I", dir] }
-pid = Process.spawn((spinel / "bin/spinel").to_s, "--strict-require", *flags, entry.to_s, "-o", tmp.to_s,
-                    pgroup: true)
-status = nil
-deadline = start + timeout
-while status.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
-  _, status = Process.wait2(pid, Process::WNOHANG)
-  sleep 0.05 unless status
-end
-unless status
-  Process.kill("KILL", -pid) rescue nil
-  Process.wait(pid)
-  tmp.delete if tmp.exist?
-  abort "spinel exceeded the #{timeout}-second budget on #{entry}"
-end
-unless status.success? && tmp.file?
+command = [(spinel / "bin/spinel").to_s, "--strict-require", *flags, entry.to_s, "-o", tmp.to_s]
+result = Road::Build.compile(command, tmp.to_s, out.to_s, timeout)
+kept = out.exist? ? "#{out} is unchanged" : "nothing was written"
+case result.outcome
+when :timeout
+  abort "road-build: spinel exceeded the #{timeout}-second budget on #{entry}; #{kept}. " \
+        "A first build on a small host can take minutes: retry with a larger budget, " \
+        "for example --timeout #{[timeout * 2, Road::Build::DEFAULT_TIMEOUT].max}"
+when :failed
   hint = spinoff ? "" : "; this bundle has no spin-off gem, which road/sqlite and spinoff need (gem \"spin-off\", \">= 0.8.3\")"
-  abort "spinel failed on #{entry} (exit #{status.exitstatus})#{hint}"
+  abort "road-build: spinel failed on #{entry} (exit #{result.exit_status}); #{kept}#{hint}"
 end
-tmp.rename(out) # an atomic swap, so a running service never sees half a binary
-seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start).round(1)
-warn "#{out} (#{(out.size / 1024.0).round} KiB, #{seconds}s, spinel #{REV[0, 9]})"
+warn "#{out} (#{(out.size / 1024.0).round} KiB, #{result.seconds}s, spinel #{REV[0, 9]})"

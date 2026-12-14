@@ -57,7 +57,9 @@ module RoadCommand
         Runs road-build with these arguments and exits with its status. It refuses (exit 1,
         before compiling) when config.ru beside ENTRY or at the project root adds Rack
         middleware, or cannot be checked: the native binary never runs config.ru.
-        --allow-rack-middleware builds anyway, for this build.
+        --allow-rack-middleware builds anyway, for this build. The compiler gets 180 seconds
+        unless --timeout SECONDS (a whole number, at least 1) says otherwise; past it, the
+        build stops, OUTPUT stays as it was, and the message says how to retry.
     TEXT
     "test" => <<~TEXT,
       road test
