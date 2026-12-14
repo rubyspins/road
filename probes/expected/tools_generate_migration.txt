@@ -1,0 +1,55 @@
+empty index, no directory, dry run: exit 0, nothing changed
+  would create db/migrations/
+  would create db/migrations/001_create_events.rb
+  would add to db/migrations.rb: require_relative "migrations/001_create_events"
+empty index, no directory: exit 0, files changed
+  create db/migrations/
+  create db/migrations/001_create_events.rb
+  add to db/migrations.rb: require_relative "migrations/001_create_events"
+Spinoff.migration(1) do |schema|
+  # schema.create_table(:events) do |t|
+  #   t.primary_key :id
+  #   t.string :name, null: false
+  # end
+end
+second: exit 0, files changed
+  create db/migrations/002_add_venue_to_events.rb
+  add to db/migrations.rb: require_relative "migrations/002_add_venue_to_events"
+Spinoff.migration(2) do |schema|
+  # schema.add_column(:events, :venue, :string)
+end
+a neutral name: exit 0, files changed
+  create db/migrations/003_backfill_slugs.rb
+  add to db/migrations.rb: require_relative "migrations/003_backfill_slugs"
+  # schema.add_column(:table_name, :column_name, :string)
+index:
+  require_relative "migrations/001_create_events"
+  require_relative "migrations/002_add_venue_to_events"
+  require_relative "migrations/003_backfill_slugs"
+an existing name: exit 1, nothing changed
+  road: a migration named create_events exists already: db/migrations/001_create_events.rb
+an invalid name: exit 2, nothing changed
+  road: a migration name is lowercase letters, digits and _, starting with a letter (got "Create-Events")
+no name: exit 2, nothing changed
+  road: usage: road generate migration NAME [--dry-run]
+an index of comments and an empty directory: exit 0, files changed
+  create db/migrations/001_create_tags.rb
+  add to db/migrations.rb: require_relative "migrations/001_create_tags"
+no index: exit 1, nothing changed
+  road: no db/migrations.rb here: run this in the directory of an app made by road new, or start one with: mkdir -p db/migrations && touch db/migrations.rb
+an index requiring files, no directory: exit 1, nothing changed
+  road: db/migrations.rb requires 001_create_events, but db/migrations does not exist: restore those files, or remove their lines from db/migrations.rb
+an index requiring a missing file: exit 1, nothing changed
+  road: db/migrations.rb disagrees with db/migrations (required but missing: 001_create_events): make each file in db/migrations one require_relative line, in version order, then run this again
+an index requiring something else: exit 1, nothing changed
+  road: db/migrations.rb has requires that are not migrations/NNN_name: require_relative "../lib/helpers". List only require_relative "migrations/NNN_name" lines there
+db/migrations is a file: exit 1, nothing changed
+  road: db/migrations is a file, not a directory: move it away, then run this again
+a stray file: exit 1, nothing changed
+  road: db/migrations holds files that are not NNN_name.rb: notes.txt
+a version used twice: exit 1, nothing changed
+  road: version used by more than one migration: 001_a, 001_b
+a file the index does not require: exit 1, nothing changed
+  road: db/migrations.rb disagrees with db/migrations (not required: 001_a): make each file in db/migrations one require_relative line, in version order, then run this again
+db/ not writable: exit 1, nothing changed
+  road: could not write the migration (Permission denied @ dir_s_mkdir - db/migrations); nothing changed. Check that db/ and db/migrations are writable, then run this again
