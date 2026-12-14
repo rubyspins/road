@@ -12,6 +12,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
+- `around(prefix) { |req, rest| ... }` wraps a request on both runtimes, as Rack middleware did on CRuby only (#24 in the Workshop Desk review). `rest.call` runs the inner around blocks, before filters, the route and after filters, and returns the Response; a block that does not call it answers by itself (halt, redirect, its own response), and the route never runs. The first registered is the outermost; a second `rest.call` runs nothing again; halt and errors are answered as in a route. Apps without around blocks run as before. Probes: `probes/api/around.rb`, `probes/around_http.rb` (real HTTP, CRuby and native), `probes/rack/around_threads.rb` (overlapping Rack calls).
+
 - `websocket(handler)` now works under Rack. Road takes the socket through `rack.hijack` (Puma) and runs the connection on its own thread, with frames, ping, `every` and in-process `Road.broadcast`. A Rack server without `rack.hijack` gets a 501 and a logged reason. Before this, Rack sent a 101 and then nothing, so the same route silently behaved differently on the two runtimes. Probe: `probes/rack/websocket.rb`.
 - `road doctor` and `road-build` warn when `config.ru` adds Rack middleware (`use ...`). The native binary never runs it, so rate limiting or CORS done there is silently missing natively. Probe: `probes/rack/middleware_warning.rb`.
 

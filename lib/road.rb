@@ -813,6 +813,46 @@ end
     end
   end
 
+  # An around block, for every path or for those under a prefix (Filter's rules). It
+  # receives the request and a Next, and wraps everything inside it.
+  class AroundFilter
+    attr_reader :prefix
+
+    def initialize(prefix, action)
+      @prefix = prefix
+      @scope = Filter.new(prefix, NOTHING)
+      @action = action
+    end
+
+    def covers?(path) = @scope.covers?(path)
+    def wrap(req, rest) = @action.call(req, rest)
+    def under(base) = AroundFilter.new(Road.join(base, @prefix), @action)
+  end
+
+  NOTHING = -> { nil }
+
+  # The rest of a request, for an around block: call runs the inner around blocks, the
+  # before filters, the route (or 404/405) and the after filters, and returns the
+  # Response. A second call returns the same Response without running anything again.
+  class Next
+    def initialize(router, req, res, node, route, values, index)
+      @router = router
+      @req = req
+      @res = res
+      @node = node
+      @route = route
+      @values = values
+      @index = index
+      @called = false
+    end
+
+    def call
+      return @res if @called
+      @called = true
+      @router.wrapped(@index, @req, @res, @node, @route, @values)
+    end
+  end
+
   # An action and the names of the path parameters it receives, in order. method and
   # pattern are kept so mount can add the route to another app.
   class Route
@@ -861,7 +901,7 @@ end
   end
 
   class Router
-    attr_reader :table, :before, :after, :not_found, :error, :default_headers
+    attr_reader :table, :around, :before, :after, :not_found, :error, :default_headers
     attr_accessor :store, :log_requests, :clock
 
     def initialize
@@ -869,6 +909,7 @@ end
       @table = [] # every Route, in the order added
       @req = Request.new
       @res = Response.new
+      @around = [] # AroundFilter, outermost first
       @before = []
       @after = []
       @not_found = [] # the last one registered is used
@@ -979,8 +1020,7 @@ end
       ctx.session_account = ""
       defaults(res) unless @default_headers.empty?
       node = find(req.path, values)
-      handle(node, route_for(node, req.method), req, res, values)
-      protect(req, res) { @after.each { |filter| filter.call(req.path) } } unless @after.empty?
+      wrapped(0, req, res, node, route_for(node, req.method), values)
       protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
       log(req, res, start) if @log_requests
       res
@@ -1000,6 +1040,35 @@ end
       # flush, lines show up only when the buffer fills or the process exits.
       $stdout.flush
     end
+
+    public
+
+    # The around blocks from index on that cover the path, each wrapping the next; inside
+    # the last, the before filters, the route (or 404/405) and the after filters. A block
+    # that never calls its Next answers by itself (halt, or by writing the response): the
+    # route and the after filters do not run. halt and errors in a block are answered as
+    # in a route. Returns the Response.
+    def wrapped(index, req, res, node, route, values)
+      around = @around
+      i = index
+      i += 1 while i < around.length && !around[i].covers?(req.path)
+      if i >= around.length
+        handle(node, route, req, res, values)
+        protect(req, res) { @after.each { |filter| filter.call(req.path) } } unless @after.empty?
+        return res
+      end
+      begin
+        around[i].wrap(req, Next.new(self, req, res, node, route, values, i + 1))
+      rescue Halt => halt
+        halt.apply(res)
+        protect(req, res) { missing(res) } if halt.not_found?
+      rescue StandardError => e
+        failed(req, res, e)
+      end
+      res
+    end
+
+    private
 
     # Before filters, then the route, 405 or 404. halt stops here; an error answers 500
     # (logged to stderr, the process keeps serving) or whatever the error handler says.
@@ -1236,6 +1305,7 @@ end
       app.router.table.each do |route|
         router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action)
       end
+      app.router.around.each { |filter| router.around << filter.under(base) }
       app.router.before.each { |filter| router.before << filter.under(base) }
       app.router.after.each { |filter| router.after << filter.under(base) }
       nil
@@ -1244,6 +1314,9 @@ end
     # Filters and handlers. before/after run in declaration order for every request
     # under prefix (inside on, under its prefix), 404s included; after runs even when
     # the route halted or failed. not_found and error: the last one registered is used.
+    # around wraps them: around "/api" do |req, rest| res = rest.call; res["x"] = "1"; res end
+    # (see Router#wrapped). The first registered is the outermost.
+    def around(prefix = "", &action) = router.around << AroundFilter.new(scoped(prefix), action)
     def before(prefix = "", &action) = router.before << Filter.new(scoped(prefix), action)
     def after(prefix = "", &action) = router.after << Filter.new(scoped(prefix), action)
     def not_found(&action) = router.not_found << action

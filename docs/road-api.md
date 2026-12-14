@@ -105,6 +105,7 @@ The rules that follow from this:
 | `on "/prefix" do ... end` | Nesting, resolved at boot. Inside, patterns are relative (`get ":id"`, `post do`), filters are scoped to the prefix. Nests to any depth |
 | `mount "/prefix", OtherApp` | Copies another Road class's routes and filters under a prefix at boot |
 | `before(prefix = nil) { }`, `after(prefix = nil) { }` | Filters, in declaration order, for every request under the prefix (all requests without one), including 404s. A prefix segment `:name` matches any one segment |
+| `around(prefix = nil) { \|req, rest\| res = rest.call; ...; res }` | Wraps everything inside it, on both runtimes: `rest.call` runs the inner around blocks, the before filters, the route (or 404/405) and the after filters, and returns the Response. The first registered is the outermost. Order: default headers, outer around, inner around, before, route, after, inner returns, outer returns, session save, log. A block that never calls `rest` answers by itself (`halt 401`, `redirect`, or writing the response): the route and the after filters do not run. `halt` and errors in a block are answered as in a route (the error handler, 500). A second `rest.call` returns the same Response and runs nothing again. Scoped by the same prefix rules as filters; mounted apps' around blocks come along. Probes: `probes/api/around.rb`, `probes/around_http.rb`, `probes/rack/around_threads.rb` |
 | `not_found { }` | Runs for unmatched paths and `not_found!`; the status is already 404 |
 | `error { \|e\| }` | Runs when a route or filter raises a `StandardError`; the response was reset and the status is 500. The error is logged to stderr first |
 | `default_headers "x-frame-options" => "DENY", ...` | Headers every response starts with, set before filters and the route run, so they can overwrite or delete them. 404, 405, halts and 500s carry them too (an error puts them back after resetting the response). A later call adds or replaces names; a mounted app's are not used. Probe: `probes/api/default_headers.rb` |
@@ -260,6 +261,7 @@ on Spinel, and the table says what Road does instead.
 | Feature | Sinatra | Roda | Road | Notes |
 | --- | --- | --- | --- | --- |
 | before / after filters | yes, with patterns | `hooks` plugin | **must** | Prefix-scoped; `:param` segments allowed (`before "/posts/:id"`) |
+| around filters | Rack middleware | Rack middleware, `hooks` | **must** (`around`) | Wraps the request on both runtimes; what Rack middleware did for app behaviour |
 | `not_found` handler | yes | `not_found` plugin | **must** | |
 | `error` handler | per class or status | `error_handler` plugin | **must** | One handler; `case e` inside it for per-class handling. Per-class registration: later |
 | Default response headers | `headers` in a filter | `default_headers` plugin | **must** (done) | `default_headers "x-frame-options" => "DENY"` |
