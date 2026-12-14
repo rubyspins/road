@@ -26,7 +26,18 @@ jobs:
       LANG: C.UTF-8
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - name: Check Ubuntu build dependencies
+        run: |
+          packages=(libsqlite3-dev)
+          for package in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+              # Only the Ubuntu archive is needed. Unrelated vendor feeds can be unavailable.
+              sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+              sudo apt-get "${sources[@]}" update
+              sudo apt-get "${sources[@]}" install -y "${packages[@]}"
+              break
+            fi
+          done
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
@@ -53,7 +64,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev libssl-dev
+        name: Check Ubuntu build dependencies
+        run: |
+          packages=(libsqlite3-dev libssl-dev)
+          for package in "${packages[@]}"; do
+            if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+              # Only the Ubuntu archive is needed. Unrelated vendor feeds can be unavailable.
+              sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+              sudo apt-get "${sources[@]}" update
+              sudo apt-get "${sources[@]}" install -y "${packages[@]}"
+              break
+            fi
+          done
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "4.0"
