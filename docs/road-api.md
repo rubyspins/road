@@ -281,7 +281,7 @@ on Spinel, and the table says what Road does instead.
 | Static files from `public/` | yes | `public` plugin | **should** (done) | `static "/assets", "public"` (`cache_control:` defaults to an hour) serves regular files with a Content-Type from the extension; `..`, `.`, empty segments and dotfiles are 404s. Files are streamed from disk per request; in production a proxy or CDN usually serves them. Probe: `probes/api/static.rb` |
 | Templates | ERB/Haml via Tilt | `render` via Tilt | **should** (done, precompiled) | Tilt evaluates templates at run time with `binding`, which Spinel refuses. `bin/road-views views` compiles `views/**/*.erb` into `views.rb`, one method of `Views` per template, keyword locals declared Rails-style (`<%# locals: (post:) %>`). `<%= %>` escapes, `<%== %>` is raw (partials), `<%= yield %>` takes the layout's block: `html Views.layout(title: t) { Views.show(post: post) }`. `bin/probe` fails when a generated file is stale. Probe: `probes/views`; the board uses it |
 | Layouts | yes | yes | should | With precompiled templates |
-| Escaping | `Rack::Utils.escape_html` | `h` plugin | **must** (done) | `Road.h` |
+| Escaping | `Rack::Utils.escape_html` | `h` plugin | **must** (done) | `Road.h` for HTML. `Road.query_component(value)` percent-encodes one query key or value (`a+b &雪` → `a%2Bb%20%26%E9%9B%AA`, space as `%20`, `+` as `%2B`), so the route's `params` read `value.to_s` back. Encode each key and value on its own, then `Road.h` the whole URL in an attribute: `href = "/workshops?q=#{Road.query_component(q)}&page=#{page + 1}"`, `%(<a href="#{Road.h(href)}">Next</a>)` |
 
 ### Streaming, app structure, configuration
 

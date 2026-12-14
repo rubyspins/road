@@ -81,3 +81,15 @@ show_rack("set cookies", {"REQUEST_METHOD" => "GET", "PATH_INFO" => "/login", "Q
 show_rack("form params", {"REQUEST_METHOD" => "POST", "PATH_INFO" => "/params/5", "QUERY_STRING" => "z=1",
                           "CONTENT_TYPE" => "application/x-www-form-urlencoded", "rack.input" => StringIO.new("y=2")})
 puts "escape: #{Road.escape("plain-1.2_~")} #{Road.escape("a b;é")}"
+
+# Road.query_component: one key or value, and back through the query a route parses.
+puts "query_component: #{Road.query_component("a+b &雪")}"
+["", "plain-1.2_~", "\"quotes\" 'single'", "a/b", "100%", "x=1&y=2", "#frag?", "Київ", "将棋 入門", :sym, 42, nil].each do |value|
+  encoded = Road.query_component(value)
+  back = Road.parse_pairs("v=#{encoded}")["v"]
+  puts "  #{value.inspect} -> #{encoded} -> round trip #{back == value.to_s}"
+end
+frozen = "frozen value".freeze
+puts "  frozen: #{Road.query_component(frozen)} (input still #{frozen.inspect})"
+show ReqApp, "query_component through a request", "GET",
+     "/params/3?q=#{Road.query_component("a+b &雪")}&#{Road.query_component("key with space")}=#{Road.query_component("Київ/将棋")}"
