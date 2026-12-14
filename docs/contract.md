@@ -103,7 +103,7 @@ supported.
 | `server.every(seconds) { }` jobs: one jobs process per scheduler. Runs may repeat. Shutdown waits up to the deadline | stable | [server](../probes/server/check.rb), [lifecycle](../probes/lifecycle/check.rb) |
 | Each worker dispatches one request at a time. Throughput scales with `WORKERS`. | stable | [lifecycle](../probes/lifecycle/check.rb) |
 | Application-generated streaming responses and SSE (file streaming is supported) | **not provided** | — |
-| Rack middleware natively | **never** | — |
+| Rack middleware natively | **never**: use `around` | — |
 
 ### Rack threads
 
@@ -117,7 +117,7 @@ across threads (class instance variables, caches) is not made thread-safe by Roa
 | Tool | Level | Check |
 |---|---|---|
 | `road` (new, generate migration, build, test, doctor) | experimental in 1.0: generators may grow | `bin/cli-check` |
-| `road doctor` and `road-build` warning about `use` lines in `config.ru` (Rack middleware never runs natively) | stable | [rack/middleware_warning](../probes/rack/middleware_warning.rb) |
+| `road build` and `road-build` refuse when `config.ru` (beside the entry or at the project root) adds Rack middleware or cannot be checked; `--allow-rack-middleware` builds anyway. `road doctor` warns. config.ru is parsed, never run | stable | [rack/middleware_warning](../probes/rack/middleware_warning.rb), `bin/cli-check` |
 | `road-build ENTRY -o OUT` | stable | `bin/installed-pair`, `bin/starter-check` |
 | `road-views` | stable | `bin/probe` (generated/...) |
 

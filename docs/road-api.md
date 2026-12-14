@@ -330,10 +330,59 @@ and Roda.
 ## Rack middleware
 
 `config.ru` can wrap a Road app in Rack middleware (`use Rack::Attack`), and on CRuby
-that works. The native binary has no Rack, so that middleware does not run there, and
-nothing fails. Behaviour that must hold on both runtimes belongs inside Road: `before`
-and `after` filters and Road's own parts (`csrf_protection`, `cors`, sessions).
-`road doctor` and `road-build` warn when `config.ru` has `use` lines.
+that works. The native binary serves the Road app without `config.ru`, so that
+middleware does not run there. Behaviour that must hold on both runtimes belongs
+inside Road.
+
+`road build` and `road-build` therefore refuse to build when `config.ru` adds Rack
+middleware, before anything is compiled:
+
+```
+road-build: config.ru:3: adds Rack middleware Rack::Attack
+road-build: The native binary serves the Road app without config.ru, so Rack middleware does not run there: ...
+road-build: Move what both runtimes need into Road (around, before and after filters, csrf_protection, cors) ...
+```
+
+They read the `config.ru` beside the entry file and the one at the project root (the
+nearest directory with a Gemfile), and never run it. They find `use` in any form
+(parentheses, several lines, inside `if`, computed arguments) and `send(:use, ...)`, and
+they also refuse what they cannot check: a `config.ru` that does not parse, a `use` whose
+class is computed, `eval`. Arguments are never printed. They cannot see middleware added
+by another file that `config.ru` loads. `--allow-rack-middleware` builds anyway, for that
+build only, and still prints what was found. `road doctor` warns without failing.
+
+**Existing apps whose native build now fails:** move each middleware as below, or keep it
+for CRuby only and add `--allow-rack-middleware` to the native build command.
+
+Where each kind belongs:
+
+| What the middleware does | Where it goes |
+| --- | --- |
+| Checks or changes something before the route (auth, a header check, a redirect) | `before` |
+| Adds to every response (headers) | `after`, or `default_headers` |
+| Needs both sides: runs code around the route, decides whether the route runs at all, times it, or changes the response the route made | `around` |
+| CORS, CSRF, sessions | Road's own `cors`, `csrf_protection`, `sessions`/`server_sessions` |
+| Development tools (`Rack::Lint`, a profiler, `better_errors`) | Keep them in a CRuby-only `config.ru`, and build natively with `--allow-rack-middleware` |
+| TLS, compression, request rate limits across processes, IP allow lists | The proxy in front (nginx, Caddy, a load balancer): they hold for every process and runtime |
+
+A shared request policy, before and after:
+
+```ruby
+# config.ru, CRuby only
+use ApiKeyCheck      # 401 unless X-Api-Key matches
+use RequestSource    # adds x-request-source to every response
+run App
+
+# app.rb, both runtimes
+class App < Road
+  around "/api" do |req, rest|
+    halt 401, {error: "unauthorized"} unless req.header("x-api-key") == ENV.fetch("API_KEY")
+    res = rest.call
+    res["x-request-source"] = "road"
+    res
+  end
+end
+```
 
 ## Background workers
 
