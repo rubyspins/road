@@ -34,12 +34,12 @@ module Outbox
   # short immediate transaction, and returns it, or nil. The UPDATE's condition repeats the
   # SELECT's, so two workers can never both claim one row.
   def self.claim(db, worker)
-    t = now
     db.transaction(immediate: true) do
+      t = now
       row = due(db, t)
       next nil if row.nil?
       taken = db.write("UPDATE outbox SET lease_owner = ?, lease_until = ?, attempts = attempts + 1 " \
-                       "WHERE id = ? AND status = 'pending' AND (lease_until IS NULL OR lease_until < ?)",
+                       "WHERE id = ? AND status = 'pending' AND (lease_until IS NULL OR lease_until <= ?)",
                        [worker, t + LEASE, row["id"], t])
       next nil unless taken == 1
       row["attempts"] = row["attempts"] + 1
@@ -49,21 +49,24 @@ module Outbox
 
   # Marks the row sent, if worker still holds it (a worker whose lease expired and was
   # taken over must not acknowledge the other's claim).
-  def self.ack(db, id, worker)
+  def self.ack(db, row, worker)
     db.write("UPDATE outbox SET status = 'sent', lease_owner = NULL, lease_until = NULL, last_error = NULL " \
-             "WHERE id = ? AND lease_owner = ?", [id, worker]) == 1
+             "WHERE id = ? AND lease_owner = ? AND attempts = ? AND lease_until > ?",
+             [row["id"], worker, row["attempts"], now]) == 1
   end
 
   # Releases the row for a retry after a backoff, or fails it for good.
   def self.retry_later(db, row, worker, error)
     if row["attempts"] >= MAX_ATTEMPTS
-      db.write("UPDATE outbox SET status = 'failed', lease_owner = NULL, lease_until = NULL, last_error = ? " \
-               "WHERE id = ? AND lease_owner = ?", [error, row["id"], worker])
-      "failed"
+      changed = db.write("UPDATE outbox SET status = 'failed', lease_owner = NULL, lease_until = NULL, last_error = ? " \
+                         "WHERE id = ? AND lease_owner = ? AND attempts = ? AND lease_until > ?",
+                         [error, row["id"], worker, row["attempts"], now])
+      changed == 1 ? "failed" : "lost its lease"
     else
-      db.write("UPDATE outbox SET lease_owner = NULL, lease_until = NULL, last_error = ?, available_at = ? " \
-               "WHERE id = ? AND lease_owner = ?", [error, now + 10 * row["attempts"], row["id"], worker])
-      "retry"
+      changed = db.write("UPDATE outbox SET lease_owner = NULL, lease_until = NULL, last_error = ?, available_at = ? " \
+                         "WHERE id = ? AND lease_owner = ? AND attempts = ? AND lease_until > ?",
+                         [error, now + 10 * row["attempts"], row["id"], worker, row["attempts"], now])
+      changed == 1 ? "retry" : "lost its lease"
     end
   end
 
@@ -79,14 +82,14 @@ module Outbox
       return "#{row["key"]} #{retry_later(db, row, worker, e.message)} (#{e.message})"
     end
     exit!(3) if crash == "after_deliver"
-    ack(db, row["id"], worker) ? "#{row["key"]} sent" : "#{row["key"]} lost its lease"
+    ack(db, row, worker) ? "#{row["key"]} sent" : "#{row["key"]} lost its lease"
   end
 
   # The oldest due row nobody holds, or nil.
   def self.due(db, t)
     found = nil
     db.each_row("SELECT id, key, payload, attempts FROM outbox WHERE status = 'pending' AND available_at <= ? " \
-                "AND (lease_until IS NULL OR lease_until < ?) ORDER BY id LIMIT 1", [t, t]) { |row| found = row }
+                "AND (lease_until IS NULL OR lease_until <= ?) ORDER BY id LIMIT 1", [t, t]) { |row| found = row }
     found
   end
 
@@ -106,15 +109,20 @@ class Sink
   def initialize(dir, fail_rule)
     @dir = dir
     @fail_rule = fail_rule
-    Dir.mkdir(dir) unless Dir.exist?(dir)
+    begin
+      Dir.mkdir(dir) unless Dir.exist?(dir)
+    rescue Errno::EEXIST
+      raise unless Dir.exist?(dir)
+    end
   end
 
   def deliver(key, payload)
     refuse!(key)
     path = File.join(@dir, "#{key}.txt")
     seen = File.exist?(path)
-    File.write("#{path}.tmp", payload)
-    File.rename("#{path}.tmp", path)
+    tmp = "#{path}.#{Process.pid}.tmp"
+    File.write(tmp, payload)
+    File.rename(tmp, path)
     File.write(File.join(@dir, "#{key}.repeats"), "x", mode: "a") if seen
   end
 

@@ -3,7 +3,7 @@
 Work that must follow a database change (a confirmation mail, a webhook, a payment
 capture) is recorded in the same transaction as the change, and a separate worker does
 it after commit. A booking can never exist without its confirmation being owed, and a
-crash at any point loses nothing. Plain Ruby over Spinoff and `Road::Worker`, on CRuby
+worker can resume pending deliveries after a process crash. Plain Ruby over Spinoff and `Road::Worker`, on CRuby
 and as one native binary.
 
 | File | What it is |
@@ -33,9 +33,12 @@ ruby examples/outbox/check.rb build/outbox             # or: ... check.rb bundle
 3. **Deliver outside any transaction.** The network call never holds the write lock, so
    bookings keep committing while a receiver is slow.
 4. **Acknowledge** with `status = 'sent'`, only while still holding the lease.
+   Match the worker name and attempt number and check the expiry for every completion,
+   including retries. A restarted worker can reuse a name. An old delivery can overlap
+   its replacement, so the receiver still needs to deduplicate.
 5. **Retry or give up.** A failed delivery releases the lease and sets `available_at` to
-   `now + 10 s × attempts`. After three attempts the row is `failed`, and stays there for a
-   person to look at ("a permanent failure stops after three attempts").
+   `now + 10 s × attempts`. A reported failure on attempt three or later marks the row `failed`, and stays there for a
+   person to look at. A crash without a reported result leaves the row reclaimable even after three attempts.
 6. **Recover abandoned work.** A worker that dies holding a lease loses it when the lease
    expires, and any worker takes the row then ("a worker dies holding a lease").
 

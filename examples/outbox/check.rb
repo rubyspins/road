@@ -49,7 +49,11 @@ end
 scenario("two workers, twenty bookings") do
   20.times { |i| run({}, "book", "guest#{i}") }
   workers = %w[w1 w2].map do |name|
-    Thread.new { Open3.capture2e(@env, *APP, "drain", name)[0].lines.count { |l| l.include?(" sent") } }
+    Thread.new do
+      output, status = Open3.capture2e(@env, *APP, "drain", name)
+      raise "#{name} failed: #{output}" unless status.success?
+      output.lines.count { |l| l.include?(" sent") }
+    end
   end
   puts "deliveries by both workers: #{workers.sum(&:value)}"
   lines, = run({}, "status")

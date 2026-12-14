@@ -1,0 +1,5 @@
+expired ack: false
+old retry: lost its lease
+old ack: false
+current ack: true
+bookings 1: booking-1=sent/2
