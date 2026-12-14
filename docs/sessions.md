@@ -150,3 +150,25 @@ Before 0.5.3, a `Road::SessionStore` subclass implemented `load(ctx)` and `save(
 The hooks are now `load_session(ctx)` and `save_session(ctx)`. With the old names,
 Spinel bound the store's `load` call to `OpenSSL::X509::Certificate.load` in any native
 app that also used spin-off's SQLite, and refused to compile it.
+
+## Passwords
+
+Road does not store passwords for you, but `road/password` hashes them the same way on
+both runtimes:
+
+```ruby
+require "road/password"
+
+stored = Road::Password.digest(password)          # sign-up: keep this string
+if Road::Password.verify(password, stored)        # login
+  stored = Road::Password.digest(password) if Road::Password.needs_rehash?(stored)
+  login_session(account)
+end
+```
+
+PBKDF2-HMAC-SHA256, 600,000 iterations (OWASP's figure for this algorithm), a random salt
+per password, and a string that names its scheme and cost: `needs_rehash?` is true for
+older costs and other schemes, so an app can raise the cost and upgrade each record at
+its next successful login. An app with its own older format verifies that itself, only
+when `Road::Password.parse(stored)` is nil, and then stores `digest(password)`. Measured
+on an M1 Max, one verify costs about 69 ms on CRuby and 146 ms natively, per login.

@@ -82,6 +82,7 @@ supported.
 | Feature | Level | Runtime | Probe |
 |---|---|---|---|
 | `road/cors` (`cors origins:, ...`) | stable | both | [api/cors](../probes/api/cors.rb) |
+| `road/password` (`Road::Password.digest`, `verify`, `needs_rehash?`: PBKDF2-HMAC-SHA256, 600,000 iterations, `$pbkdf2-sha256$i=N$salt$key`) | experimental | both | [api/password](../probes/api/password.rb) |
 | `road/jwt` (HS256 only; `encode`, `decode` with `exp`/`nbf`, refuses `alg` other than HS256) | stable | both | [api/jwt](../probes/api/jwt.rb) |
 | `road/typed_params` | stable | both | [api/typed_params](../probes/api/typed_params.rb) |
 | `road/nested_params` (`Road::NestedParams.parse`, `Invalid`) | stable | both | [nested_params](../probes/nested_params.rb) |
