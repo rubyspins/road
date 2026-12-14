@@ -1,0 +1,45 @@
+ok   rack parity (200)
+ok   balanced single request (200)
+ok   rack parity (redirect)
+ok   balanced single request (redirect)
+ok   rack parity (401)
+ok   balanced single request (401)
+ok   rack parity (403)
+ok   balanced single request (403)
+ok   rack parity (404)
+ok   balanced single request (404)
+ok   rack parity (405)
+ok   balanced single request (405)
+ok   rack parity (halt)
+ok   balanced single request (halt)
+ok   rack parity (500)
+ok   balanced single request (500)
+ok   rack parity (413 early max_body)
+ok   413 outside dispatch emits 0 events
+ok   rack no leak of SECRET-CANARY
+ok   rack no leak of ada
+ok   rack no leak of ada@example.com
+ok   rack no leak of /missing/
+ok   rack websocket hijack status
+ok   websocket HTTP request ended with 101 ok
+ok   websocket opened phase started at depth 0 (separate trace)
+ok   websocket trace balanced
+ok   overlapped req1 response
+ok   overlapped req2 response
+ok   overlapped requests used 2 distinct lanes
+ok   overlapped requests balanced
+ok   overlapped requests leak no path ids
+ok   nested same observer response
+ok   nested same observer 1 request + nested_request phase
+ok   nested distinct observers response
+ok   nested distinct outer balanced
+ok   nested distinct inner balanced
+ok   nested 3-level response
+ok   nested 3-level balanced with 0 orphans
+ok   rack failing observer matches baseline
+ok   rack failing observer errors counted
+ok   fork child resets observer_errors automatically and via reset_after_fork
+ok   fork parent preserves its own observer_errors
+ok   no road_context left on thread
+ok   no road_observing left on thread
+rack observer: all checks passed

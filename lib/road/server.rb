@@ -532,6 +532,7 @@ class Road
     # and no other starts.
     def work_jobs(server)
       Signal.trap("TERM") { @stopping = true }
+      @handler.reset_after_fork if @handler.is_a?(Road::Router)
       Road::BROADCAST.join(@outboxes, -1)
       server.close # only the workers accept
       until @stopping
@@ -550,6 +551,7 @@ class Road
     def worker(server, index)
       Signal.trap("TERM") { stop_gracefully }
       if index >= 0
+        @handler.reset_after_fork if @handler.is_a?(Road::Router)
         @inbox = @inboxes[index]
         Road::BROADCAST.join(@outboxes, index)
       end

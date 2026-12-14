@@ -1,0 +1,124 @@
+ok   default observer is nil
+ok   default observer_errors is 0
+ok   phase passes through when absent
+GET /login 200 1.000ms
+== baseline (absent observer)
+GET /posts/42 200 1.000ms
+HEAD /posts/42 200 1.000ms
+POST /posts/42/go 303 1.000ms
+POST /api/items 401 1.000ms
+POST /api/items 403 1.000ms
+GET /secret-path-999/SECRET-CANARY 404 1.000ms
+GET /posts/999 404 1.000ms
+DELETE /posts/42 405 1.000ms
+POST /halt 422 1.000ms
+GET /boom: SECRET-CANARY exploded for alice@example.com (RuntimeError)
+GET /boom 500 1.000ms
+GET /ws 101 1.000ms
+GET /mounted/items/77 200 1.000ms
+GET /files/secret-file-123/SECRET-CANARY 200 1.000ms
+BREW /posts/42 403 1.000ms
+== observed
+ok   observer getter
+ok   hello emitted
+GET /posts/42 200 1.000ms
+ok   response matches baseline (200)
+ok   balanced single request (200)
+trace 200: s1:req.start[d=0] GET /posts/:id(int) | s1:phase.start[d=1] around | s1:phase.start[d=2] before | s1:phase.finish[d=2] ok | s1:phase.start[d=2] handler | s1:phase.start[d=3] session.load | s1:phase.finish[d=3] ok | s1:phase.start[d=3] render | s1:phase.finish[d=3] ok | s1:phase.finish[d=2] ok | s1:phase.start[d=2] after | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:phase.start[d=1] session.save | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 200 ok
+HEAD /posts/42 200 1.000ms
+ok   response matches baseline (HEAD)
+ok   balanced single request (HEAD)
+trace HEAD: s1:req.start[d=0] HEAD /posts/:id(int) | s1:phase.start[d=1] around | s1:phase.start[d=2] before | s1:phase.finish[d=2] ok | s1:phase.start[d=2] handler | s1:phase.start[d=3] session.load | s1:phase.finish[d=3] ok | s1:phase.start[d=3] render | s1:phase.finish[d=3] ok | s1:phase.finish[d=2] ok | s1:phase.start[d=2] after | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:phase.start[d=1] session.save | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 200 ok
+POST /posts/42/go 303 1.000ms
+ok   response matches baseline (redirect)
+ok   balanced single request (redirect)
+trace redirect: s1:req.start[d=0] POST /posts/:id(int)/go | s1:phase.start[d=1] around | s1:phase.start[d=2] before | s1:phase.start[d=3] session.load | s1:phase.finish[d=3] ok | s1:phase.finish[d=2] ok | s1:phase.start[d=2] handler | s1:phase.finish[d=2] halted | s1:phase.start[d=2] after | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:phase.start[d=1] session.save | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 303 halted
+POST /api/items 401 1.000ms
+ok   response matches baseline (401)
+ok   balanced single request (401)
+trace 401: s1:req.start[d=0] POST /api/items | s1:phase.start[d=1] before | s1:phase.start[d=2] session.load | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] halted | s1:phase.start[d=1] session.save | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 401 halted
+POST /api/items 403 1.000ms
+ok   response matches baseline (403)
+ok   balanced single request (403)
+trace 403: s1:req.start[d=0] POST /api/items | s1:phase.start[d=1] before | s1:phase.start[d=2] session.load | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] halted | s1:phase.start[d=1] session.save | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 403 halted
+GET /secret-path-999/SECRET-CANARY 404 1.000ms
+ok   response matches baseline (404 unmatched)
+ok   balanced single request (404 unmatched)
+trace 404 unmatched: s1:req.start[d=0] GET (unmatched) | s1:phase.start[d=1] before | s1:phase.finish[d=1] ok | s1:phase.start[d=1] not_found | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 404 ok
+GET /posts/999 404 1.000ms
+ok   response matches baseline (404 not_found!)
+ok   balanced single request (404 not_found!)
+trace 404 not_found!: s1:req.start[d=0] GET /posts/:id(int) | s1:phase.start[d=1] around | s1:phase.start[d=2] before | s1:phase.finish[d=2] ok | s1:phase.start[d=2] handler | s1:phase.finish[d=2] halted | s1:phase.start[d=2] not_found | s1:phase.finish[d=2] ok | s1:phase.start[d=2] after | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 404 halted
+DELETE /posts/42 405 1.000ms
+ok   response matches baseline (405)
+ok   balanced single request (405)
+trace 405: s1:req.start[d=0] DELETE (unmatched) | s1:phase.start[d=1] around | s1:phase.start[d=2] before | s1:phase.start[d=3] session.load | s1:phase.finish[d=3] ok | s1:phase.finish[d=2] ok | s1:phase.start[d=2] after | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:phase.start[d=1] session.save | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 405 ok
+POST /halt 422 1.000ms
+ok   response matches baseline (halt 422)
+ok   balanced single request (halt 422)
+trace halt 422: s1:req.start[d=0] POST /halt | s1:phase.start[d=1] before | s1:phase.start[d=2] session.load | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:phase.start[d=1] handler | s1:phase.finish[d=1] halted | s1:phase.start[d=1] session.save | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 422 halted
+GET /boom: SECRET-CANARY exploded for alice@example.com (RuntimeError)
+GET /boom 500 1.000ms
+ok   response matches baseline (500)
+ok   balanced single request (500)
+trace 500: s1:req.start[d=0] GET /boom | s1:phase.start[d=1] before | s1:phase.finish[d=1] ok | s1:phase.start[d=1] handler | s1:phase.start[d=2] session.load | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] error | s1:phase.start[d=1] error | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 500 error
+GET /ws 101 1.000ms
+ok   response matches baseline (101 upgrade)
+ok   balanced single request (101 upgrade)
+trace 101 upgrade: s1:req.start[d=0] GET /ws | s1:phase.start[d=1] before | s1:phase.finish[d=1] ok | s1:phase.start[d=1] handler | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 101 ok
+GET /mounted/items/77 200 1.000ms
+ok   response matches baseline (mounted)
+ok   balanced single request (mounted)
+trace mounted: s1:req.start[d=0] GET /mounted/items/:id(int) | s1:phase.start[d=1] before | s1:phase.finish[d=1] ok | s1:phase.start[d=1] handler | s1:phase.start[d=2] mounted_work | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 200 ok
+GET /files/secret-file-123/SECRET-CANARY 200 1.000ms
+ok   response matches baseline (splat)
+ok   balanced single request (splat)
+trace splat: s1:req.start[d=0] GET /files/*name | s1:phase.start[d=1] before | s1:phase.finish[d=1] ok | s1:phase.start[d=1] handler | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 200 ok
+BREW /posts/42 403 1.000ms
+ok   response matches baseline (unknown method)
+ok   balanced single request (unknown method)
+trace unknown method: s1:req.start[d=0] OTHER (unmatched) | s1:phase.start[d=1] around | s1:phase.start[d=2] before | s1:phase.start[d=3] session.load | s1:phase.finish[d=3] ok | s1:phase.finish[d=2] halted | s1:phase.start[d=2] after | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:phase.start[d=1] session.save | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 403 halted
+ok   no leak of SECRET-CANARY
+ok   no leak of alice@example.com
+ok   no leak of secret-path-999
+ok   no leak of secret-file-123
+ok   no leak of /posts/42
+ok   no leak of /posts/999
+ok   no leak of /mounted/items/77
+ok   no leak of token=
+ok   no leak of pw=
+ok   no leak of BREW
+ok   background phase return value
+ok   background phase separate root trace
+GET /swap 200 1.000ms
+ok   swap response
+ok   old sink finishes in-flight request
+ok   new sink only saw hello during swap
+GET /ping 200 1.000ms
+ok   old sink sees nothing after swap
+ok   new sink sees next request
+GET /swap 200 1.000ms
+ok   detached sink finishes in-flight request
+ok   observer is nil after detach
+GET /ping 200 1.000ms
+ok   detached sink sees nothing on next request
+GET /call-inner 200 1.000ms
+ok   nested serve response
+ok   nested serve balanced
+trace nested: s1:req.start[d=0] GET /call-inner | s1:phase.start[d=1] before | s1:phase.finish[d=1] ok | s1:phase.start[d=1] handler | s1:phase.start[d=2] nested_request | s1:phase.start[d=3] handler | s1:phase.finish[d=3] ok | s1:phase.finish[d=2] ok | s1:phase.finish[d=1] ok | s1:req.finish[d=0] 200 ok
+ok   nested serve no concrete id
+GET /posts/42 200 1.000ms
+GET /posts/42 200 1.000ms
+ok   failing observer preserves response
+ok   failing observer errors counted
+failing observer_errors delta: 17
+GET /posts/42 200 1.000ms
+GET /ping 200 1.000ms
+GET /ping 200 1.000ms
+GET /ping 200 1.000ms
+GET /posts/42 200 5.000ms
+ok   recursive observer outer response intact
+ok   recursive observer inner calls ran
+ok   recursive observer inner responses intact
+trace recursive: rec:hello road:request,phase | rec:req.start GET /posts/:id(int) | rec:phase.start around | rec:phase.start before | rec:phase.finish ok | rec:phase.start handler | rec:phase.start session.load | rec:phase.finish ok | rec:phase.start render | rec:phase.finish ok | rec:phase.finish ok | rec:phase.start after | rec:phase.finish ok | rec:phase.finish ok | rec:phase.start session.save | rec:phase.finish ok | rec:req.finish 200 ok
+api observer: all checks passed
