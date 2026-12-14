@@ -171,7 +171,16 @@ class Road
     end
   end
 
-  # Percent-encodes every byte except A-Z a-z 0-9 - . _ ~ (cookie values).
+  # One query string key or value, percent-encoded so that Road.unescape (and the params
+  # a route sees) gives value.to_s back: every byte except A-Z a-z 0-9 - . _ ~ becomes
+  # %XX, a space %20 and "+" %2B. Encode each key and each value on its own, never a
+  # whole query, then HTML-escape the URL if it goes into an attribute:
+  #   href = "/workshops?q=#{Road.query_component(q)}&page=#{page + 1}"
+  #   %(<a href="#{Road.h(href)}">Next</a>)
+  def self.query_component(value) = escape(value.to_s)
+
+  # Percent-encodes every byte except A-Z a-z 0-9 - . _ ~ (cookie values, and query
+  # components through query_component).
   def self.escape(str)
     return str if str.match?(/\A[A-Za-z0-9\-._~]*\z/)
     str.b.gsub(/[^A-Za-z0-9\-._~]/) { |c| "%#{c.ord.to_s(16).upcase.rjust(2, "0")}" }.force_encoding(Encoding::UTF_8)
