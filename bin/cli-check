@@ -24,8 +24,8 @@
 set -euo pipefail
 export LANG="${LANG:-en_US.UTF-8}"
 ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SPINOFF_SOURCE=https://github.com/shogi-dojo/spinoff.git
-SPINOFF_REF=v0.8.3
+SPINOFF_SOURCE=${SPINOFF_SOURCE:-https://github.com/shogi-dojo/spinoff.git}
+SPINOFF_REF=${SPINOFF_REF:-v0.8.3}
 : "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/cli-check.XXXXXX")
 WORK=$(cd "$WORK" && pwd -P)
@@ -36,7 +36,7 @@ TOOLS="$WORK/my tools"
 APPS="$WORK/my apps"
 APP="$APPS/bookstore"
 mkdir -p "$APPS"
-bundle_for "$TOOLS" 'gem "road"'
+bundle_for "$TOOLS" "$ROAD_GEM"
 road() { (cd "$TOOLS" && BUNDLE_APP_CONFIG="$TOOLS/.bundle" bundle exec road "$@"); }
 road_in_app() { (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" SPINEL_ROOT="$SPINEL_ROOT" bundle exec road "$@"); }
 expect_status() { # expected, label, command...
@@ -57,7 +57,7 @@ expect_status 0 "dry run" road new bookstore --path "$APPS" --dry-run
 expect_status 2 "bad name" road new Book-Store --path "$APPS"
 expect_status 2 "reserved name" road new spinoff --path "$APPS"
 expect_status 1 "missing parent" road new bookstore --path "$APPS/nowhere"
-expect_status 0 "create" road new bookstore --path "$APPS"
+expect_status 0 "create" road new bookstore --path "$APPS" --source "$REGISTRY"
 expect_status 1 "existing destination" road new bookstore --path "$APPS"
 [ "$(ls -A "$APPS")" = bookstore ] || fail "road new left something else in my apps: $(ls -A "$APPS")"
 
@@ -69,14 +69,23 @@ grep -v '^#' "$ROAD_ROOT/examples/starter/FILES" | grep -v '^$' | while read -r 
   sed -e 's/InventoryApp/BookstoreApp/g' -e 's/INVENTORY_DB/BOOKSTORE_DB/g' -e 's/Inventory/Bookstore/g' \
       -e 's/inventory/bookstore/g' "$ROAD_ROOT/examples/starter/$rel" > "$EXPECTED/$rel"
 done
-version=$(ruby -e 'load ARGV[0]; print Road::VERSION' "$ROAD_ROOT/lib/road/version.rb")
-sed -i.bak -E "s/^(gem \"road\",.*tag: )\"v[0-9.]+\"/\1\"v$version\"/" "$EXPECTED/Gemfile" && rm "$EXPECTED/Gemfile.bak"
+# Its Gemfile asks for exactly the installed road, from the --source gem server.
+ruby -e '
+  path, version, registry = ARGV
+  lines = %(source #{registry.inspect} do\n  gem "road", "#{version}"\n  gem "spin-off", ">= 0.8.3", "< 0.9"\nend\n)
+  text = File.read(path).sub(/^# road new writes.*\n(?:#.*\n)*gem "road",.*\ngem "spin-off",.*\n/) { lines }
+  File.write(path, text)' "$EXPECTED/Gemfile" "$ROAD_VERSION" "$REGISTRY"
 diff -r "$EXPECTED" "$APP" > "$WORK/new.diff" || { cat "$WORK/new.diff"; fail "road new differs from the starter with its names replaced"; }
 [ -x "$APP/bin/check" ] || fail "bin/check is not executable"
-echo "  bookstore equals the starter renamed: $(find "$APP" -type f | wc -l | tr -d ' ') files, Gemfile on road v$version"
+echo "  bookstore equals the starter renamed: $(find "$APP" -type f | wc -l | tr -d ' ') files, Gemfile on road $ROAD_VERSION"
 
 echo "== 2. road doctor"
-bundle_for "$APP" 'gem "road"' 'gem "spin-off", ">= 0.8.3", "< 0.9"' 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
+# The Gemfile exactly as road new wrote it: road and spin-off come from the --source gem
+# server, the rest from the installed gems.
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle install --prefer-local --quiet) || fail "bundle install with the generated Gemfile"
+grep -q "^  remote: $REGISTRY/\$" "$APP/Gemfile.lock" || fail "Gemfile.lock does not name the --source gem server"
+grep -q "^    road ($ROAD_VERSION)\$" "$APP/Gemfile.lock" || fail "Gemfile.lock does not lock road $ROAD_VERSION"
+echo "  generated Gemfile resolves road $ROAD_VERSION from the --source gem server"
 road_in_app doctor | tee "$WORK/doctor.txt" | sed 's/^/    /'
 grep -q '^doctor: all checks pass$' "$WORK/doctor.txt" || fail "road doctor found something missing"
 if grep -qF "$SPINEL_ROOT" "$WORK/doctor.txt"; then fail "road doctor printed SPINEL_ROOT's value"; fi

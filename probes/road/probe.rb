@@ -163,4 +163,4 @@ show_serve("form POST /form empty", "POST", "/form", "", "", "")
 show_serve("json GET /api/item/7", "GET", "/api/item/7")
 show_rack("rack POST /form", {"REQUEST_METHOD" => "POST", "PATH_INFO" => "/form", "QUERY_STRING" => "", "rack.input" => StringIO.new("title=a%3Cb&body=x+y")})
 show_serve("serve GET /boom (action raises)", "GET", "/boom")
-puts "version: #{Road::VERSION} semver=#{Road::VERSION.match?(/\A\d+\.\d+\.\d+\z/)}"
+puts "version: #{Road::VERSION} semver=#{Road::VERSION.match?(/\A\d+\.\d+\.\d+(\.dev(\.\d+\.g\h{12})?)?\z/)}"

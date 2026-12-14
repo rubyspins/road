@@ -22,9 +22,11 @@ def clean! = (abort "Commit or stash your changes first" unless git("status", "-
 
 def cut(version)
   abort "#{version} is not MAJOR.MINOR.PATCH" unless parts(version)
-  abort "#{version} must be above the current #{current}" unless (parts(version) <=> parts(current)) == 1
+  # main carries X.Y.Z.dev between releases, which sorts below X.Y.Z.
+  abort "#{version} must be above the current #{current}" unless Gem::Version.new(version) > Gem::Version.new(current)
   clean!
   log = CHANGELOG.read
+  previous = log[/^## \[(\d+\.\d+\.\d+)\] - /, 1] or abort "missing previous release"
   head = log.index("## [Unreleased]\n") or abort "CHANGELOG.md has no ## [Unreleased] heading"
   body_start = head + "## [Unreleased]\n".length
   next_release = log.index(/^## \[\d/, body_start) || log.index(/^\[Unreleased\]:/, body_start) || log.length
@@ -32,7 +34,7 @@ def cut(version)
   abort "Unreleased is empty: nothing to release" if notes.empty?
   log = "#{log[0...body_start]}\n## [#{version}] - #{Date.today.iso8601}\n\n#{notes}\n\n#{log[next_release..]}"
   log = log.sub(/^\[Unreleased\]: .*$/, "[Unreleased]: #{REPO}/compare/v#{version}...HEAD\n" \
-                                        "[#{version}]: #{REPO}/compare/v#{current}...v#{version}")
+                                        "[#{version}]: #{REPO}/compare/v#{previous}...v#{version}")
   CHANGELOG.write(log)
   VERSION_FILE.write(VERSION_FILE.read.sub(/VERSION = "[^"]+"/, %(VERSION = "#{version}")))
   system("git", "-C", ROOT.to_s, "commit", "--quiet", "-m", "chore: Release #{version}",
@@ -51,7 +53,7 @@ def tag
   abort "#{name} already exists" unless git("tag", "--list", name).empty?
   system("git", "-C", ROOT.to_s, "tag", "--annotate", name, "--message", "Road #{version}") or abort "git tag failed"
   system("git", "-C", ROOT.to_s, "push", "--quiet", "origin", name) or abort "git push failed"
-  puts "Tagged and pushed #{name}"
+  puts "Tagged and pushed #{name}. Next, on main: set Road::VERSION to the next X.Y.Z.dev."
 end
 
 case ARGV

@@ -193,6 +193,13 @@ def self.digits?(str)
   true
 end
 
+  # A route's max_body: option as the router keeps it, -1 for "the server's default".
+  def self.body_limit(max_body)
+    return -1 if max_body.nil?
+    raise ArgumentError, "max_body must be a non-negative Integer (bytes)" unless max_body.is_a?(Integer) && max_body >= 0
+    max_body
+  end
+
   # A relative file path with no way out of its root: no "..", "." or empty segment,
   # no dotfile, no backslash or NUL.
   def self.safe_path?(path)
@@ -363,6 +370,41 @@ end
       end
       io.close
       @body_path = path
+    end
+
+    if RUBY_ENGINE != "spinel"
+      # Rack may supply a decoded stream without a trustworthy length. Count
+      # bytes before running filters, keeping large bodies on disk as usual.
+      def read_limited_body(limit)
+        length = @env["CONTENT_LENGTH"]
+        if length && !length.empty?
+          return 400 unless length.match?(/\A[0-9]+\z/)
+          return 413 if length.to_i > limit
+        end
+        input = @env["rack.input"]
+        return 0 unless input
+        data = +"".b
+        size = 0
+        file = nil
+        while (chunk = input.read([limit + 1 - size, CHUNK].min))
+          break if chunk.empty?
+          size += chunk.bytesize
+          return 413 if size > limit
+          if !file && size > SPOOL_AT
+            path = Road.temp_path("body")
+            file = Road.create_temp(path)
+            @temp_paths << path
+            @body_path = path
+            Road.write_all(file, data)
+          end
+          file ? Road.write_all(file, chunk) : data << chunk.b
+        end
+        @body = data unless file
+        @env["CONTENT_LENGTH"] = size.to_s
+        0
+      ensure
+        file&.close
+      end
     end
 
     # Removes the temporary files this request made (spooled body, uploads not saved).
@@ -856,14 +898,15 @@ end
   # An action and the names of the path parameters it receives, in order. method and
   # pattern are kept so mount can add the route to another app.
   class Route
-    attr_reader :method, :pattern, :param_names, :action
+    attr_reader :method, :pattern, :param_names, :action, :max_body
 
-    def initialize(method, pattern, param_names, action, ints = [])
+    def initialize(method, pattern, param_names, action, ints = [], max_body = -1)
       @method = method
       @pattern = pattern
       @param_names = param_names
       @action = action
       @ints = ints # positions of :name(int) values, passed to the block as Integers
+      @max_body = max_body # bytes; -1: the server's default (MAX_BODY natively)
     end
 
     def call(req, values)
@@ -922,7 +965,7 @@ end
       @clock = nil # a block returning seconds as a Float; nil means the monotonic clock
     end
 
-    def add(method, pattern, action)
+    def add(method, pattern, action, max_body = -1)
       segments = pattern.delete_prefix("/").split("/", -1)
       segments = [] if pattern == "/" || pattern.empty?
       names = []
@@ -943,7 +986,7 @@ end
           parent.child(segment)
         end
       end
-      route = Route.new(method, pattern, names, action, ints)
+      route = Route.new(method, pattern, names, action, ints, max_body)
       @table << route
       node.routes[method] = route
     end
@@ -968,6 +1011,17 @@ end
       serve(method, path, query || "", head, body, out, body_path)
     end
 
+    # The body limit of the route that would serve method and target, in bytes, or -1
+    # when that route sets none (or no route matches): the server's default applies.
+    # Both servers ask before reading the body, so a body over it never reaches a route.
+    def body_limit(method, target)
+      q = target.index("?")
+      path = q ? target[0, q] : target
+      values = []
+      route = route_for(find(path, values), method)
+      route ? route.max_body : -1
+    end
+
     # After respond: the file the server must stream after the head, or nil.
     def file_to_send = @file_to_send
     def upgrade_to = @upgrade_to
@@ -976,8 +1030,18 @@ end
     def call(env)
       req = Request.new.reset(env["REQUEST_METHOD"] || "GET", env["PATH_INFO"] || "/",
                               env["QUERY_STRING"] || "", "", nil, env)
-      res = dispatch(req, Response.new)
-      req.cleanup
+      begin
+        if RUBY_ENGINE != "spinel"
+          limit = body_limit(req.method, req.path)
+          if limit >= 0
+            status = req.read_limited_body(limit)
+            return [status, {"content-length" => "0"}, []] unless status.zero?
+          end
+        end
+        res = dispatch(req, Response.new)
+      ensure
+        req.cleanup
+      end
       # A route that called websocket(handler): Road::WebSocket takes the socket over
       # through rack.hijack, or refuses loudly where the server has none.
       if RUBY_ENGINE != "spinel" && res.status == 101 && res.upgrade
@@ -1276,14 +1340,17 @@ end
     def router = @router ||= Router.new
 
     # Routes: get "/posts/:id" do |id| ... end. Inside on, patterns are relative to
-    # its prefix, and an empty pattern is the prefix itself.
-    def get(pattern = "", &action) = router.add("GET", scoped(pattern), action)
-    def post(pattern = "", &action) = router.add("POST", scoped(pattern), action)
-    def put(pattern = "", &action) = router.add("PUT", scoped(pattern), action)
-    def patch(pattern = "", &action) = router.add("PATCH", scoped(pattern), action)
-    def delete(pattern = "", &action) = router.add("DELETE", scoped(pattern), action)
-    def head(pattern = "", &action) = router.add("HEAD", scoped(pattern), action)
-    def options(pattern = "", &action) = router.add("OPTIONS", scoped(pattern), action)
+    # its prefix, and an empty pattern is the prefix itself. max_body: bytes this route
+    # accepts in a request body, instead of the server's default (MAX_BODY natively,
+    # none under Rack): post "/upload", max_body: 3 * 1024 * 1024 do ... end. A larger
+    # body is answered 413 before any filter or the route runs, on both runtimes.
+    def get(pattern = "", max_body: nil, &action) = router.add("GET", scoped(pattern), action, Road.body_limit(max_body))
+    def post(pattern = "", max_body: nil, &action) = router.add("POST", scoped(pattern), action, Road.body_limit(max_body))
+    def put(pattern = "", max_body: nil, &action) = router.add("PUT", scoped(pattern), action, Road.body_limit(max_body))
+    def patch(pattern = "", max_body: nil, &action) = router.add("PATCH", scoped(pattern), action, Road.body_limit(max_body))
+    def delete(pattern = "", max_body: nil, &action) = router.add("DELETE", scoped(pattern), action, Road.body_limit(max_body))
+    def head(pattern = "", max_body: nil, &action) = router.add("HEAD", scoped(pattern), action, Road.body_limit(max_body))
+    def options(pattern = "", max_body: nil, &action) = router.add("OPTIONS", scoped(pattern), action, Road.body_limit(max_body))
 
     # Nesting, resolved at boot into plain patterns:
     #   on "/posts" do
@@ -1303,7 +1370,7 @@ end
     def mount(prefix, app)
       base = scoped(prefix).delete_suffix("/")
       app.router.table.each do |route|
-        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action)
+        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action, route.max_body)
       end
       app.router.around.each { |filter| router.around << filter.under(base) }
       app.router.before.each { |filter| router.before << filter.under(base) }

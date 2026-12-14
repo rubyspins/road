@@ -3,13 +3,17 @@
 # database or one of its own).
 #
 #   SESSIONS = Road::SQLiteSessions.new("db/sessions.sqlite3")
+#   SESSIONS = Road::SQLiteSessions.new { App.database_path }   # or: resolved on first use
 #   SESSIONS.install                  # CREATE TABLE IF NOT EXISTS; run it at deploy/migrate
 #   class App < Road
 #     server_sessions SESSIONS
 #   end
 #
 # Each process opens its own connection on first use (WAL, synchronous NORMAL,
-# busy_timeout), and again after a fork, so workers never share one. Per request that
+# busy_timeout), and again after a fork, so workers never share one. With a block instead
+# of a path, the block runs when a process opens its connection (install included), not
+# when the class body runs: a test or a config file can still change the path after the
+# app is loaded. The path then stays until close, or until the next process. Per request that
 # touches the session it costs one indexed SELECT; a request that changes it, one UPDATE
 # (or INSERT for a new session); an unchanged session writes nothing. operations counts
 # the statements this process ran.
@@ -34,11 +38,14 @@ class Road
       CREATE INDEX IF NOT EXISTS road_sessions_expires_at ON road_sessions (expires_at);
     SQL
 
-    attr_reader :path, :operations
+    attr_reader :operations
 
-    def initialize(path, busy_timeout: 2000)
+    def initialize(path = nil, busy_timeout: 2000, &resolve)
       raise ArgumentError, "busy_timeout must be a non-negative Integer" unless busy_timeout.is_a?(Integer) && busy_timeout >= 0
-      @path = path
+      raise ArgumentError, "Road::SQLiteSessions needs a path, or a block that returns one" if path.nil? && resolve.nil?
+      raise ArgumentError, "Road::SQLiteSessions takes a path or a block, not both" if !path.nil? && !resolve.nil?
+      @path = path.to_s
+      @resolve = resolve
       @busy_timeout = busy_timeout
       @db = nil
       @pid = 0
@@ -105,11 +112,21 @@ class Road
       @db = nil
     end
 
+    # The database file: the open connection's, or (with a block) what the block returns now.
+    def path
+      resolve = @resolve
+      return @path if resolve.nil? || (@db && @pid == Process.pid)
+      found = resolve.call.to_s
+      raise ArgumentError, "the Road::SQLiteSessions block returned no path" if found.empty?
+      found
+    end
+
     private
 
     def db
       current = @db
       return current if current && @pid == Process.pid
+      @path = path if @resolve
       @pid = Process.pid
       @db = Spinoff.sqlite(@path, journal_mode: "wal", synchronous: "normal", busy_timeout: @busy_timeout)
     end

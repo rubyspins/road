@@ -60,7 +60,7 @@ supported.
 | `params` (path wins, then form, then query), `query`, `form`, `body`, `json_body` (400 on bad JSON), `header`, `path`, `request_method`, `host` | [api/request](../probes/api/request.rb) |
 | `ip`: rightmost public `X-Forwarded-For`, then `X-Real-IP`, then `REMOTE_ADDR`. Natively it needs a proxy | [api/client](../probes/api/client.rb) |
 | `text`, `html`, `json`, `status`, `content_type`, `set_header` | [api/request](../probes/api/request.rb), [road](../probes/road/probe.rb) |
-| `upload`, `uploads`, `Road::Upload`, spooling above 1 MiB, `MAX_BODY` natively | [api/multipart](../probes/api/multipart.rb), [server](../probes/server/check.rb) |
+| `upload`, `uploads`, `Road::Upload`, spooling above 1 MiB, `MAX_BODY` natively, a route's `max_body:` (413 on both runtimes, before the route; the route's limit replaces MAX_BODY for it) | [api/multipart](../probes/api/multipart.rb), [server](../probes/server/check.rb) |
 | `static "/assets", "public"`, `send_file` | [api/static](../probes/api/static.rb) |
 | Conditional GET (`road/conditional_get`): `etag(tag, weak:)`, `if_none_match`, 304 | [api/conditional_get](../probes/api/conditional_get.rb) |
 | `Road::Testing` client (`App.serve` and its test client) | [api/test_client](../probes/api/test_client.rb) |
@@ -73,7 +73,7 @@ supported.
 | `cookie`, `cookies` | Parsed on first use | [api/request](../probes/api/request.rb) |
 | `sessions secret:` (`road/session`) | One cookie holding base64url(JSON) of a `Hash[String, String]`, signed with HMAC-SHA256. The secret is 32 bytes or more. It is written only when the session changed. | [api/session](../probes/api/session.rb) |
 | `csrf_protection`, `csrf_token` | A per-session token, checked on unsafe methods | [api/session](../probes/api/session.rb) |
-| `server_sessions` and its helpers (`road/server_sessions`, `road/sqlite_sessions`) | An opaque cookie identifier. Login rotates the identifier. A save never brings back a revoked session. A backend failure answers 500. A signed-out session that holds only its CSRF token is not stored: the token is kept in a `<cookie>.csrf` cookie, which login and logout delete. Every `sweep_every`-th new session (100) deletes up to that many expired sessions. See [sessions.md](sessions.md). | [api/server_sessions](../probes/api/server_sessions.rb), [rack/server_sessions](../probes/rack/server_sessions.rb) |
+| `server_sessions` and its helpers (`road/server_sessions`, `road/sqlite_sessions`) | An opaque cookie identifier. Login rotates the identifier. A save never brings back a revoked session. A backend failure answers 500. A signed-out session that holds only its CSRF token is not stored: the token is kept in a `<cookie>.csrf` cookie, which login and logout delete. Every `sweep_every`-th new session (100) deletes up to that many expired sessions. `Road::SQLiteSessions.new(path)`, or `.new { path }`, which resolves the path when each process first opens its connection (`install` included) and keeps it until `close`. See [sessions.md](sessions.md). | [api/server_sessions](../probes/api/server_sessions.rb), [rack/server_sessions](../probes/rack/server_sessions.rb) |
 | The `SessionStore` hooks `load_session(ctx)`, `save_session(ctx)` | **Experimental.** The names changed after 0.5.2. | [api/session](../probes/api/session.rb) |
 | OpenSSL without `road/session` | HMAC works independently. Accessing a disabled session raises. | [api/openssl_no_sessions](../probes/api/openssl_no_sessions.rb) |
 
@@ -82,6 +82,7 @@ supported.
 | Feature | Level | Runtime | Probe |
 |---|---|---|---|
 | `road/cors` (`cors origins:, ...`) | stable | both | [api/cors](../probes/api/cors.rb) |
+| `road/password` (`Road::Password.digest`, `verify`, `needs_rehash?`: PBKDF2-HMAC-SHA256, 600,000 iterations, `$pbkdf2-sha256$i=N$salt$key`) | experimental | both | [api/password](../probes/api/password.rb) |
 | `road/jwt` (HS256 only; `encode`, `decode` with `exp`/`nbf`, refuses `alg` other than HS256) | stable | both | [api/jwt](../probes/api/jwt.rb) |
 | `road/typed_params` | stable | both | [api/typed_params](../probes/api/typed_params.rb) |
 | `road/nested_params` (`Road::NestedParams.parse`, `Invalid`) | stable | both | [nested_params](../probes/nested_params.rb) |

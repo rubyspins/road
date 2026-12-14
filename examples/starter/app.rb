@@ -4,6 +4,10 @@
 #   GET  /items/:id   200 {"id":1,"name":"Pen","quantity":3}, 404 {"error":"not_found"}
 #   POST /items       {"name":"Pen","quantity":3} -> 201 the item;
 #                     422 {"error":"invalid","fields":{...}} for bad input
+# Every entry point (server.rb, config.ru, the test) loads this file first: read text
+# files as UTF-8 even under LANG=C or with no locale at all, as in many containers.
+# Natively strings are bytes already. Road itself never changes this setting.
+Encoding.default_external = Encoding::UTF_8 if RUBY_ENGINE != "spinel"
 require "road"
 require "spinoff"
 require_relative "db/migrations"
