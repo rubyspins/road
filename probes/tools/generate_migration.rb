@@ -74,6 +74,13 @@ Dir.mktmpdir do |base|
   File.write(File.join(unlisted, "db/migrations/001_a.rb"), "")
   gen unlisted, "a file the index does not require", "add_x"
 
+  wide = fresh("wide", index: %(require_relative "migrations/999_last"\n))
+  FileUtils.mkdir_p(File.join(wide, "db/migrations"))
+  File.write(File.join(wide, "db/migrations/999_last.rb"), "")
+  gen wide, "cross 999", "next_version"
+  gen wide, "after 1000", "more_changes"
+  gen fresh("invalid", index: "broken index\n"), "invalid index", "add_x"
+
   locked = fresh("read only")
   File.chmod(0o555, File.join(locked, "db"))
   gen locked, "db/ not writable", "create_events"

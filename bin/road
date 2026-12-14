@@ -213,12 +213,23 @@ module RoadCommand
                     "or start one with: mkdir -p #{dir} && touch #{index}")
     end
     return refuse("cannot read #{index}: check its permissions") unless File.readable?(index)
-    text = File.read(index, encoding: "UTF-8")
+    File.open(index, "r:UTF-8") do |file|
+      # A concurrent generator may have replaced the index while we waited.
+      file.flock(File::LOCK_EX)
+      return refuse("#{index} changed during generation: retry the command") unless File.identical?(file, index)
+      generate_migration(name, dry, dir, index, file.read)
+    end
+  rescue SystemCallError, IOError => e
+    refuse("cannot inspect migrations (#{e.message}): check db/ permissions")
+  end
+
+  def generate_migration(name, dry, dir, index, text)
+    return refuse("#{index} must be UTF-8: fix its encoding") unless text.valid_encoding?
     lines = text.lines.map(&:strip)
     required = lines.filter_map { |line| line[INDEX_LINE, 1] }
-    others = lines.select { |line| line.start_with?("require") && !INDEX_LINE.match?(line) }
+    others = lines.select { |line| !line.empty? && !line.start_with?("#") && !INDEX_LINE.match?(line) }
     unless others.empty?
-      return refuse("#{index} has requires that are not migrations/NNN_name: #{others.join("; ")}. " \
+      return refuse("#{index} has entries that are not migrations/NNN_name: #{others.join("; ")}. " \
                     "List only require_relative \"migrations/NNN_name\" lines there")
     end
     make_dir = false
@@ -233,9 +244,10 @@ module RoadCommand
     end
 
     files = make_dir ? [] : Dir.children(dir).reject { |file| file.start_with?(".") }.sort
-    strays = files.reject { |file| MIGRATION.match?(file) }
+    strays = files.reject { |file| MIGRATION.match?(file) && File.file?(File.join(dir, file)) }
     return refuse("#{dir} holds files that are not NNN_name.rb: #{strays.join(", ")}") unless strays.empty?
     found = files.map { |file| m = MIGRATION.match(file); [m[1].to_i, m[2], file.delete_suffix(".rb")] }
+    found.sort_by!(&:first)
     clashes = found.group_by(&:first).select { |_, group| group.length > 1 }
     unless clashes.empty?
       return refuse("version used by more than one migration: #{clashes.values.flatten(1).map(&:last).join(", ")}")
@@ -269,20 +281,28 @@ module RoadCommand
     end
 
     staged = "#{index}.road-#{Process.pid}"
-    created = false
+    created = staged_created = dir_created = false
     begin
-      Dir.mkdir(dir) if make_dir
-      File.write(staged, text.end_with?("\n") || text.empty? ? text + line : "#{text}\n#{line}")
-      File.open(path, File::WRONLY | File::CREAT | File::EXCL) { |out| out.write(template(version, name)) }
-      created = true
+      if make_dir
+        Dir.mkdir(dir)
+        dir_created = true
+      end
+      File.open(staged, "wx") do |out|
+        staged_created = true
+        out.write(text.end_with?("\n") || text.empty? ? text + line : "#{text}\n#{line}")
+      end
+      File.open(path, "wx") do |out|
+        created = true
+        out.write(template(version, name))
+      end
       File.rename(staged, index) # the index changes last, in one step
     rescue SystemCallError, IOError => e
       File.delete(path) if created && File.exist?(path)
-      Dir.rmdir(dir) if make_dir && File.directory?(dir) && Dir.empty?(dir)
+      Dir.rmdir(dir) if dir_created && File.directory?(dir) && Dir.empty?(dir)
       return refuse("could not write the migration (#{e.message}); nothing changed. " \
                     "Check that db/ and #{dir} are writable, then run this again")
     ensure
-      File.delete(staged) if File.exist?(staged)
+      File.delete(staged) if staged_created && File.exist?(staged)
     end
     report.call("create", "add") # only once every file is in place
     0
