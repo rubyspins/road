@@ -3,6 +3,7 @@
 Plain-Markdown documentation for the `road` gem.
 
 - [Getting Started](getting-started.md) — install, a first app, running it on CRuby, building the native binary, and the migrate/serve entry
+- [Guide](guide.md) — one app from `road new` through routes, a migration, views, a booking operation, 401/403/404/409 and a restart
 - [The 1.x contract](contract.md) — what is stable, on which runtime, checked by which probe; supported versions; gates; upgrading
 - [The road command](road-cli.md) — `road new`, `road generate migration`, `road build`, `road test` and `road doctor`
 - [App API](road-api.md) — routes, request and response helpers, filters, handlers, CORS, uploads, and the Sinatra and Roda comparison

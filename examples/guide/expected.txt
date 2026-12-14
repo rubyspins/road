@@ -1,0 +1,21 @@
+desk: DB.sqlite3 at schema version 2
+200 GET /hello/Ada Hello, Ada!
+200 GET /workshops?q=%E9%89%9B <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Workshops</title></head><body><main><h1>Workshops</h1><p>Ruby ünï 鉛筆: 2 seats</p><p><a href="/workshops?q=%E9%89%9B">Again</a></p></main></body></html>
+401 GET /api/workshops/1 {"error":"sign_in"}
+403 GET /api/workshops/1 {"error":"forbidden"}
+200 GET /api/workshops/1 {"id":1,"title":"Ruby ünï 鉛筆","seats":2}
+404 GET /api/workshops/99 {"error":"not_found"}
+404 GET /api/workshops/one {"error":"not_found"}
+201 POST /api/workshops/1/bookings {"id":1,"workshop_id":1,"guest":"Ada"}
+409 POST /api/workshops/1/bookings {"error":"duplicate"}
+422 POST /api/workshops/1/bookings {"error":"invalid","fields":{"guest":"is required"}}
+422 POST /api/workshops/1/bookings {"error":"invalid","fields":{"guest":"is required"}}
+201 POST /api/workshops/2/bookings {"id":2,"workshop_id":2,"guest":"Bo"}
+409 POST /api/workshops/2/bookings {"error":"full"}
+404 POST /api/workshops/99/bookings {"error":"not_found"}
+-- restart
+200 GET /up {"ok":true}
+409 POST /api/workshops/1/bookings {"error":"duplicate"}
+201 POST /api/workshops/1/bookings {"id":3,"workshop_id":1,"guest":"Di"}
+-- migrate again
+desk: DB.sqlite3 at schema version 2
