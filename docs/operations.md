@@ -145,3 +145,8 @@ checks this with three workers. It does not run a job exactly once:
 So write jobs to be idempotent. Each run should do "whatever is still due" (select the
 rows not yet done and mark them inside one transaction), not "the next N", and should
 tolerate finding the work already done.
+
+For work a request owes after it commits (a confirmation mail, a webhook), record it in
+the request's own transaction and deliver it from a separate `Road::Worker` process:
+[examples/outbox](../examples/outbox/README.md) is a complete, tested recipe with leases,
+retries, a terminal failure, crash recovery and an idempotency key for the receiver.
