@@ -14,6 +14,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 - Versions: main's `Road::VERSION` is now `0.6.0.dev`, and `bin/package` builds the committed HEAD as `0.6.0.dev.N.gSHA` (N counts the commits). Every build gets its own ordered version, the same commit gives the same bytes (`SOURCE_DATE_EPOCH`), and a release version is built only from its tag. Before this, main and the v0.5.2 tag were both 0.5.2 with different contents.
 - `road new` writes a Gemfile that asks for exactly the road that ran it (a source checkout gets a `path:` line) and the supported spin-off range; `--source URL` takes both gems from a gem server. Before this, the Gemfile pinned tag v0.5.2, which has no `bin/road`, so the printed next step failed.
+- Text under any locale (#11 in the Workshop Desk review). The starter's `app.rb`, which every entry point loads first, sets `Encoding.default_external` to UTF-8 on CRuby, so `File.read` of a Japanese seed works with `LANG` unset or `LC_ALL=C`; Road's library still never changes it. `bin/starter-check` runs the app's test, migrations and both servers under `LC_ALL=C`.
+- `road-views` writes the same file under every locale. It used `String#inspect`, which escapes every non-ASCII character when the locale is C, so the generated views depended on who ran it. `bin/probe` checks for stale views under `LC_ALL=C`, runs probe scripts with `-EUTF-8`, and passes under `LC_ALL=C` itself.
 - `bin/installed-pair`, `bin/starter-check` and `bin/cli-check` package with `bin/package`, take a spin-off branch or commit, and bundle the exact packages. `bin/cli-check` installs the generated Gemfile unchanged from a `file://` gem server.
 
 ### Added

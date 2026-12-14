@@ -21,6 +21,12 @@ latest = Spinoff.migrations.map { |m| m.version }.max
 check "migrate to the latest version", Inventory.migrate, latest
 check "every migration file is in db/migrations.rb", Spinoff::Migrator.missing("db/migrations").length, 0
 
+# Text files are UTF-8 whatever the locale (app.rb sets it; LC_ALL=C in many containers).
+text_path = "#{path}.txt"
+File.write(text_path, "{\"name\":\"鉛筆 ünïcode\"}")
+check "a UTF-8 file reads as UTF-8 text", JSON.parse(File.read(text_path))["name"], "鉛筆 ünïcode"
+File.delete(text_path)
+
 client = Road::Testing::Client.new(InventoryApp)
 json = {"Content-Type" => "application/json"}
 created = client.request("POST", "/items", headers: json, body: '{"name":"Pen","quantity":3}')

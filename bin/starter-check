@@ -15,6 +15,7 @@
 #      invalid input, fetch, missing, a restart, and migrate again. With --exercise also
 #      duplicate SKUs and an upgrade of a database the starter made. Rack and native
 #      must answer identically, and as exercises/starter/expected/*.txt says.
+#   The app's own processes (test, migrate, servers) run under LC_ALL=C with no LANG.
 #
 # Prints a report and exits non-zero on the first mismatch; the scratch directory is kept.
 set -euo pipefail
@@ -43,8 +44,12 @@ mkdir -p "$APP"
 bundle_for "$APP" "$ROAD_GEM" "$SPINOFF_GEM" 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
 echo "app: $(cd "$APP" && find . -type f ! -path './.bundle/*' ! -name 'Gemfile*' | wc -l | tr -d ' ') files from $(basename "$SOURCE") into \"my apps/inventory\""
 
+# The app's own processes run with no locale (LC_ALL=C, as in many containers): its text
+# must stay UTF-8 anyway (#11 in the Workshop Desk review).
+c_locale() { env -u LANG -u LC_CTYPE LC_ALL=C "$@"; }
+
 # 1. The app's own check, verbatim.
-(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" SPINEL_ROOT="$SPINEL_ROOT" bin/check) | tee "$WORK/check.txt"
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" SPINEL_ROOT="$SPINEL_ROOT" c_locale bin/check) | tee "$WORK/check.txt"
 [ "$(grep -c 'all checks pass' "$WORK/check.txt")" = 2 ] || fail "bin/check did not pass on both runtimes"
 if grep -qi refus "$APP"/build/*.build.log; then fail "native build has refusals"; fi
 
@@ -86,13 +91,13 @@ after_restart() {
 
 run_rack() {
   local port; port=$(free_port)
-  (cd "$APP" && INVENTORY_DB="$1" BUNDLE_APP_CONFIG="$APP/.bundle" exec bundle exec puma -q -t 1:1 -w 0 -b "tcp://127.0.0.1:$port" config.ru > "$WORK/puma.log" 2>&1) &
+  (cd "$APP" && INVENTORY_DB="$1" BUNDLE_APP_CONFIG="$APP/.bundle" exec env -u LANG -u LC_CTYPE LC_ALL=C bundle exec puma -q -t 1:1 -w 0 -b "tcp://127.0.0.1:$port" config.ru > "$WORK/puma.log" 2>&1) &
   SERVER=$!
   wait_port "$port"; PORT=$port
 }
 run_native() {
   local port; port=$(free_port)
-  (cd "$APP" && INVENTORY_DB="$1" PORT=$port WORKERS=1 exec build/inventory > "$WORK/native.log" 2>&1) &
+  (cd "$APP" && INVENTORY_DB="$1" PORT=$port WORKERS=1 exec env -u LANG -u LC_CTYPE LC_ALL=C build/inventory > "$WORK/native.log" 2>&1) &
   SERVER=$!
   wait_port "$port"; PORT=$port
 }
@@ -100,9 +105,9 @@ stop() { kill -TERM "$SERVER"; wait "$SERVER" 2>/dev/null || true; }
 trap 'kill -KILL ${SERVER:-} 2>/dev/null || true' EXIT
 migrate() { # runtime db
   if [ "$1" = rack ]; then
-    (cd "$APP" && INVENTORY_DB="$2" BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby server.rb migrate)
+    (cd "$APP" && INVENTORY_DB="$2" BUNDLE_APP_CONFIG="$APP/.bundle" c_locale bundle exec ruby server.rb migrate)
   else
-    (cd "$APP" && INVENTORY_DB="$2" build/inventory migrate)
+    (cd "$APP" && INVENTORY_DB="$2" c_locale build/inventory migrate)
   fi
 }
 # A database the starter made, with one row, for the exercise's upgrade.

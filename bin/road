@@ -215,7 +215,7 @@ module RoadCommand
     same = found.find { |_, migration, _| migration == name }
     return refuse("a migration named #{name} exists already: #{dir}/#{same[2]}.rb") if same
 
-    text = File.read(index)
+    text = File.read(index, encoding: "UTF-8")
     required = text.lines.map(&:strip).filter_map { |line| line[INDEX_LINE, 1] }
     listed = found.map(&:last)
     if required != listed
