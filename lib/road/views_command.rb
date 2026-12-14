@@ -62,7 +62,7 @@ class Road
 
       begin
         source = Road::Template.compile_dir(dir, module_name)
-      rescue ArgumentError => e
+      rescue ArgumentError, SystemCallError => e
         return refuse(err, program, e.message)
       end
       again = rerun(program, module_name, positional, dir)
@@ -73,12 +73,15 @@ class Road
       unless File.file?(target)
         return refuse(err, program, "#{target} does not exist: run #{again}")
       end
-      current = File.read(target, encoding: "UTF-8")
+      current = File.binread(target).force_encoding("UTF-8")
+      return refuse(err, program, "#{target} is stale (invalid UTF-8): run #{again}") unless current.valid_encoding?
       if current == source
         out.puts "#{target} is current"
         return 0
       end
       refuse(err, program, "#{target} is stale#{changes(current, source)}: run #{again}")
+    rescue SystemCallError => e
+      refuse(err, program, "cannot check #{target}: #{e.message}")
     end
 
     # Writes the whole file or nothing: a new file beside it, then a rename.
@@ -86,13 +89,17 @@ class Road
       parent = File.dirname(target)
       return refuse(err, program, "no directory #{parent} for #{target}") unless File.directory?(parent)
       staged = File.join(parent, ".#{File.basename(target)}.#{Process.pid}.tmp")
+      created = false
       begin
-        File.binwrite(staged, source)
+        File.open(staged, "wbx") do |file|
+          created = true
+          file.write(source)
+        end
         File.rename(staged, target)
       rescue SystemCallError => e
         return refuse(err, program, "cannot write #{target}: #{e.message}")
       ensure
-        File.delete(staged) if File.exist?(staged)
+        File.delete(staged) if created && File.exist?(staged)
       end
       out.puts "#{dir}/**/*.erb -> #{target}"
       0
