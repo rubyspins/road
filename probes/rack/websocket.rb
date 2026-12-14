@@ -35,7 +35,11 @@ class Ticker
 end
 
 class RackSockets < Road
-  get("/echo") { websocket(Echo.new) }
+  get "/echo" do
+    set_cookie "channel", "news"
+    set_cookie "view", "live"
+    websocket(Echo.new)
+  end
   get("/ticks") { websocket(Ticker.new) }
 end
 
@@ -63,6 +67,9 @@ def upgrade(path)
   status, = RackSockets.call(env_for(path, -> { server }))
   head = +""
   head << client.readpartial(1) until head.end_with?("\r\n\r\n")
+  if path == "/echo"
+    raise "upgrade cookies missing" unless head.scan(/^set-cookie: (\w+=\w+);/).flatten == %w[channel=news view=live]
+  end
   [client, status, head.lines.first.strip, head.include?("sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")]
 end
 
