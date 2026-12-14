@@ -1,28 +1,11 @@
 #!/usr/bin/env ruby
 # Compiles a directory of ERB templates into one Ruby file of view methods
-# (lib/road/template.rb explains the template syntax).
+# (lib/road/template.rb explains the template syntax). `road views` is the same command.
 #
-#   bin/road-views examples/board/views                  # writes examples/board/views.rb
-#   bin/road-views --module BoardViews app/views out.rb  # another module name or path
-#   bin/road-views --check examples/board/views          # exit 1 if the file is stale
-require_relative "../lib/road/template"
+#   road-views                                         # views/**/*.erb -> views.rb, module Views
+#   road-views examples/board/views                    # writes examples/board/views.rb
+#   road-views --module BoardViews app/views out.rb    # another module name or path
+#   road-views --check examples/board/views            # exit 1 if the file is stale; writes nothing
+require_relative "../lib/road/views_command"
 
-check = ARGV.delete("--check")
-module_name = "Views"
-if (i = ARGV.index("--module"))
-  module_name = ARGV[i + 1] or abort "--module needs a name"
-  ARGV.slice!(i, 2)
-end
-dir = ARGV[0] or abort "usage: bin/road-views [--check] [--module Name] VIEWS_DIR [OUT.rb]"
-dir = dir.delete_suffix("/")
-out = ARGV[1] || "#{dir}.rb"
-
-source = Road::Template.compile_dir(dir, module_name)
-if check
-  current = File.exist?(out) ? File.read(out, encoding: "UTF-8") : ""
-  abort "#{out} is stale: run bin/road-views #{dir}" if current != source
-  puts "#{out} is current"
-else
-  File.write(out, source)
-  puts "#{dir}/*.erb -> #{out}"
-end
+exit Road::ViewsCommand.run(ARGV, "road-views")
