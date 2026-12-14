@@ -17,7 +17,8 @@
 #      applies once on restart on both runtimes; a duplicate name, an index that disagrees
 #      with the files and a stray version all fail without changing a file;
 #   5. a failing test makes road test exit non-zero;
-#   6. road build forwards arguments and exit status, and road-build still works.
+#   6. road build forwards arguments and exit status, and road-build still works; Rack
+#      middleware in config.ru is refused unless --allow-rack-middleware.
 #
 # Prints a transcript and exits non-zero on the first failure; the scratch directory is kept.
 set -euo pipefail
@@ -158,6 +159,19 @@ expect_status 1 "road build without -o" road_in_app build server.rb
 expect_status 0 "road build" road_in_app build server.rb -o "build/via road"
 expect_status 0 "road-build" bash -c "cd \"$APP\" && BUNDLE_APP_CONFIG=\"$APP/.bundle\" SPINEL_ROOT=\"$SPINEL_ROOT\" bundle exec road-build server.rb -o build/direct"
 [ -x "$APP/build/via road" ] && [ -x "$APP/build/direct" ] || fail "no executables from road build and road-build"
+# Rack middleware in config.ru: refused before compiling, built when acknowledged; a real
+# compiler error after the acknowledgement still fails the build.
+cp "$APP/config.ru" "$WORK/config.ru.orig"
+{ echo 'use Rack::Attack'; cat "$WORK/config.ru.orig"; } > "$APP/config.ru"
+expect_status 1 "road build with Rack middleware" road_in_app build server.rb -o build/middleware
+[ ! -e "$APP/build/middleware" ] || fail "road build wrote a binary although it refused"
+expect_status 0 "road build --allow-rack-middleware" road_in_app build server.rb -o build/middleware --allow-rack-middleware
+(cd "$APP" && build/middleware help > "$WORK/middleware-help.txt" 2>&1) || fail "the acknowledged build does not run"
+printf 'def broken(\n' > "$APP/broken.rb"
+road_in_app build broken.rb -o build/broken --allow-rack-middleware > "$WORK/broken.txt" 2>&1 && fail "a compiler error passed after --allow-rack-middleware"
+echo "  compiler error after --allow-rack-middleware: exit non-zero, $(grep -c . "$WORK/broken.txt") lines"
+rm "$APP/broken.rb"
+cp "$WORK/config.ru.orig" "$APP/config.ru"
 (cd "$WORK" && BUNDLE_GEMFILE="$TOOLS/Gemfile" BUNDLE_APP_CONFIG="$TOOLS/.bundle" bundle exec road test > "$WORK/outside.txt" 2>&1) && fail "road test outside an app passed"
 echo "  road test outside an app: $(cat "$WORK/outside.txt")"
 echo "cli-check: all checks pass"

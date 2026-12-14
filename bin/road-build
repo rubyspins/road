@@ -22,6 +22,7 @@ BUDGET = 30 # seconds, as bin/probe allows a probe
 
 out = nil
 timeout = BUDGET
+allow_middleware = false
 includes = [(ROOT / "lib").to_s]
 spinoff = true
 begin
@@ -32,7 +33,7 @@ end
 load_roots = []
 spinel = Pathname(ENV.fetch("SPINEL_ROOT", (ROOT.parent / "spinel").to_s)).expand_path
 OptionParser.new do |o|
-  o.banner = "usage: road-build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS]"
+  o.banner = "usage: road-build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]"
   o.on("-o", "--output PATH", "the executable to write") { |v| out = Pathname(v).expand_path }
   o.on("--gem NAME", "add a gem of the bundle: its lib directories become search roots") do |v|
     includes.concat(Gem::Specification.find_by_name(v).full_require_paths)
@@ -41,14 +42,25 @@ OptionParser.new do |o|
   end
   o.on("-I DIR", "prepend a search root for require \"name\"") { |v| load_roots << File.expand_path(v) }
   o.on("--timeout SECONDS", Integer, "compile budget (default #{BUDGET}, as bin/probe)") { |v| timeout = v }
+  o.on("--allow-rack-middleware", "build although config.ru adds Rack middleware the binary will not run") { allow_middleware = true }
 end.parse!
 entry = ARGV.shift
 abort "usage: bin/road-build ENTRY.rb -o OUTPUT" unless entry && out && ARGV.empty?
 entry = Pathname(entry).expand_path
 abort "no such entry file: #{entry}" unless entry.file?
+# config.ru is read, never run: Rack middleware there is missing from the native binary.
+# Refuse before anything else is checked or compiled, unless acknowledged for this build.
 require_relative "../lib/road/rack_middleware"
-middleware = Road::RackMiddleware.warning(entry.dirname.to_s)
-warn "road-build: warning: #{middleware}" if middleware
+findings = Road::RackMiddleware.scan(entry.dirname.to_s)
+unless findings.empty?
+  findings.each { |f| warn "road-build: #{Road::RackMiddleware.describe(f)}" }
+  warn "road-build: #{Road::RackMiddleware::CONSEQUENCE}"
+  unless allow_middleware
+    warn "road-build: #{Road::RackMiddleware::REMEDY}"
+    exit 1
+  end
+  warn "road-build: building anyway (--allow-rack-middleware)"
+end
 
 head = IO.popen(["git", "-C", spinel.to_s, "rev-parse", "HEAD"], err: File::NULL, &:read).strip
 abort "SPINEL_ROOT #{spinel} is at #{head.empty? ? "no git revision" : head[0, 9]}, not the pinned #{REV[0, 9]}" if head != REV
