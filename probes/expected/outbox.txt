@@ -1,0 +1,37 @@
+== a failed booking records no work
+book: not booked: booking failed after the inserts (exit 1)
+status: bookings 0: 
+  receiver: 0 delivered, repeats none
+== two workers, twenty bookings
+deliveries by both workers: 20
+all sent once: true
+  receiver: 20 delivered, repeats none
+== a transient failure is retried after a backoff
+first attempt: booking-1 retry (receiver unavailable)
+at once again: nothing due
+after the backoff: booking-1 sent
+status: bookings 1: booking-1=sent/2
+  receiver: 1 delivered, repeats none
+== a worker dies holding a lease
+w1 claims and dies:  (exit 3)
+w2 while the lease holds: nothing due
+w2 after it expires: booking-1 sent
+status: bookings 1: booking-1=sent/2
+  receiver: 1 delivered, repeats none
+== a worker dies after delivering, before acknowledging
+w1 delivers and dies:  (exit 3)
+w2 after the lease expires: booking-1 sent
+status: bookings 1: booking-1=sent/2
+  receiver: 1 delivered, repeats booking-1x1
+== a permanent failure stops after three attempts
+attempt 1: booking-1 retry (receiver unavailable)
+attempt 2: booking-1 retry (receiver unavailable)
+attempt 3: booking-1 failed (receiver unavailable)
+later: nothing due
+status: bookings 1: booking-1=failed/3
+  receiver: 0 delivered, repeats none
+== SIGTERM and a restart
+outbox w1: started | booking-1 sent | booking-2 sent | outbox w1: stopped (exit 0)
+outbox w1: started | booking-3 sent | outbox w1: stopped (exit 0)
+status: bookings 3: booking-1=sent/1 booking-2=sent/1 booking-3=sent/1
+  receiver: 3 delivered, repeats none
