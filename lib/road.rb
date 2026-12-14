@@ -952,8 +952,37 @@ end
     end
   end
 
+  HTTP_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].freeze
+  OBSERVING = [false]
+  DISPATCHING = [false]
+  OBSERVERS = []
+
+  def self.dispatching?
+    if RUBY_ENGINE == "spinel"
+      DISPATCHING[0]
+    else
+      !Thread.current[:road_context].nil?
+    end
+  end
+
+  def self.observing?
+    if RUBY_ENGINE == "spinel"
+      OBSERVING[0]
+    else
+      Thread.current[:road_observing] == true
+    end
+  end
+
+  def self.set_observing(value)
+    if RUBY_ENGINE == "spinel"
+      OBSERVING[0] = value
+    else
+      Thread.current[:road_observing] = value ? true : nil
+    end
+  end
+
   class Router
-    attr_reader :table, :around, :before, :after, :not_found, :error, :default_headers
+    attr_reader :table, :around, :before, :after, :not_found, :error, :default_headers, :observer
     attr_accessor :store, :log_requests, :clock
 
     def initialize
@@ -972,6 +1001,61 @@ end
       @default_headers = {} # lowercase name => value, set on every response first
       @log_requests = false
       @clock = nil # a block returning seconds as a Float; nil means the monotonic clock
+      @observer = nil
+      @observer_errors = 0
+      @observer_pid = 0
+    end
+
+    # Boot-time optional instrumentation sink; nil detaches. Spans already open
+    # finish on the sink that saw them start.
+    def observer=(sink)
+      @observer = sink
+      if sink.nil?
+        @observer_pid = 0
+      else
+        @observer_pid = Process.pid
+        notify_hello(sink)
+      end
+      sink
+    end
+
+    def observer_errors
+      check_observer_fork unless @observer.nil?
+      @observer_errors
+    end
+
+    # Resets per-process observer bookkeeping in a forked child.
+    def reset_after_fork
+      @observer_errors = 0
+      @observer_pid = @observer.nil? ? 0 : Process.pid
+      Road.set_observing(false)
+      OBSERVERS.clear if RUBY_ENGINE == "spinel"
+      nil
+    end
+
+    # Returns the observer for a new span, or nil when detached or re-entering
+    # from inside an observer callback.
+    def active_observer
+      sink = @observer
+      return nil if sink.nil?
+      check_observer_fork
+      Road.observing? ? nil : sink
+    end
+
+    def observe_phase(sink, name)
+      notify_phase_start(sink, name)
+      outcome = "ok"
+      begin
+        yield
+      rescue Halt
+        outcome = "halted"
+        raise
+      rescue Exception
+        outcome = "error"
+        raise
+      ensure
+        notify_phase_finish(sink, outcome)
+      end
     end
 
     def add(method, pattern, action, max_body = -1)
@@ -1003,13 +1087,21 @@ end
     # The native entry: one request in, the HTTP response appended to out. A file
     # response appends only its head; file_to_send then names the file to stream.
     def serve(method, path, query, head, body, out, body_path = nil)
-      req = @req.reset(method, path, query, head, body, nil, body_path)
-      res = dispatch(req, @res.reset)
+      reentered = RUBY_ENGINE == "spinel" ? DISPATCHING[0] : (!@observer.nil? && Road.observing?)
+      if reentered
+        req = Request.new.reset(method, path, query, head, body, nil, body_path)
+        res = dispatch(req, Response.new)
+      else
+        req = @req.reset(method, path, query, head, body, nil, body_path)
+        res = dispatch(req, @res.reset)
+      end
       res.write_to(out, method == "HEAD")
-      @upgrade_to = res.upgrade if res.status == 101
-      @upgrade_to = nil unless res.status == 101
-      file = res.file_path
-      @file_to_send = method == "HEAD" || NO_BODY.include?(res.status) ? nil : file
+      unless reentered
+        @upgrade_to = res.upgrade if res.status == 101
+        @upgrade_to = nil unless res.status == 101
+        file = res.file_path
+        @file_to_send = method == "HEAD" || NO_BODY.include?(res.status) ? nil : file
+      end
       req.cleanup
       out
     end
@@ -1067,11 +1159,46 @@ end
     # request. The branch folds away before Spinel analyses it, so no Thread is linked.
     def dispatch(req, res)
       if RUBY_ENGINE == "spinel"
-        run(req, res)
+        if DISPATCHING[0]
+          ctx = CURRENT
+          s_req = ctx.req
+          s_res = ctx.res
+          s_store = ctx.store
+          s_sess = ctx.session
+          s_json = ctx.session_json
+          s_sid = ctx.session_id
+          s_acc = ctx.session_account
+          s_obs = ctx.observer
+          s_router = ctx.observer_router
+          s_out = ctx.request_outcome
+          begin
+            run(req, res)
+          ensure
+            ctx.req = s_req
+            ctx.res = s_res
+            ctx.store = s_store
+            ctx.session = s_sess
+            ctx.session_json = s_json
+            ctx.session_id = s_sid
+            ctx.session_account = s_acc
+            ctx.observer = s_obs
+            ctx.observer_router = s_router
+            ctx.request_outcome = s_out
+          end
+        else
+          DISPATCHING[0] = true
+          begin
+            run(req, res)
+          ensure
+            DISPATCHING[0] = false
+          end
+        end
       else
         local = Thread.current
         outer = local[:road_context]
-        local[:road_context] = Context.new
+        ctx = Context.new
+        ctx.outer = outer
+        local[:road_context] = ctx
         begin
           run(req, res)
         ensure
@@ -1093,10 +1220,154 @@ end
       ctx.session_account = ""
       defaults(res) unless @default_headers.empty?
       node = find(req.path, values)
-      wrapped(0, req, res, node, route_for(node, req.method), values)
-      protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+      route = route_for(node, req.method)
+      sink = active_observer
+      if sink.nil?
+        if RUBY_ENGINE == "spinel" && !ctx.observer.nil?
+          prev_observer = ctx.observer
+          prev_router = ctx.observer_router
+          ctx.observer = nil
+          ctx.observer_router = nil
+          begin
+            wrapped(0, req, res, node, route, values)
+            protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+          ensure
+            ctx.observer = prev_observer
+            ctx.observer_router = prev_router
+          end
+        else
+          wrapped(0, req, res, node, route, values)
+          protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+        end
+      else
+        run_observed(sink, ctx, req, res, node, route, values, store)
+      end
       log(req, res, start) if @log_requests
       res
+    end
+
+    def run_observed(sink, ctx, req, res, node, route, values, store)
+      prev_observer = ctx.observer
+      prev_router = ctx.observer_router
+      prev_outcome = ctx.request_outcome
+      nested = RUBY_ENGINE == "spinel" ? OBSERVERS.any? { |s| s.equal?(sink) } : enclosing_observer?(ctx, sink)
+      OBSERVERS << sink if RUBY_ENGINE == "spinel"
+      ctx.observer = sink
+      ctx.observer_router = self
+      ctx.request_outcome = "ok"
+      if nested
+        notify_phase_start(sink, "nested_request")
+      else
+        notify_request_start(sink, req.method, route ? route.pattern : "(unmatched)")
+      end
+      begin
+        wrapped(0, req, res, node, route, values)
+        if ctx.session && res.status < 500
+          protect(req, res) do
+            observe_phase(sink, "session.save") { store.save_session(ctx) }
+          end
+        end
+      rescue Exception
+        ctx.request_outcome = "error"
+        raise
+      ensure
+        outcome = res.status >= 500 ? "error" : ctx.request_outcome
+        if nested
+          notify_phase_finish(sink, outcome)
+        else
+          notify_request_finish(sink, res.status, outcome)
+        end
+        OBSERVERS.pop if RUBY_ENGINE == "spinel"
+        ctx.observer = prev_observer
+        ctx.observer_router = prev_router
+        ctx.request_outcome = prev_outcome
+      end
+    end
+
+    def enclosing_observer?(ctx, sink)
+      cur = ctx.outer
+      while cur
+        return true if cur.observer.equal?(sink)
+        cur = cur.outer
+      end
+      false
+    end
+
+    def check_observer_fork
+      pid = Process.pid
+      return if @observer_pid == pid
+      reset_after_fork
+    end
+
+    def notify_hello(sink)
+      return if Road.observing?
+      Road.set_observing(true)
+      begin
+        sink.hello("road", "request,phase")
+      rescue StandardError
+        @observer_errors += 1
+      ensure
+        Road.set_observing(false)
+      end
+    end
+
+    def notify_request_start(sink, method, route)
+      return if Road.observing?
+      m = HTTP_METHODS.include?(method) ? method : "OTHER"
+      Road.set_observing(true)
+      begin
+        sink.request_start(m, route)
+      rescue StandardError
+        @observer_errors += 1
+      ensure
+        Road.set_observing(false)
+      end
+    end
+
+    def notify_request_finish(sink, status, outcome)
+      return if Road.observing?
+      Road.set_observing(true)
+      begin
+        sink.request_finish(status, outcome)
+      rescue StandardError
+        @observer_errors += 1
+      ensure
+        Road.set_observing(false)
+      end
+    end
+
+    def notify_phase_start(sink, name)
+      return if Road.observing?
+      Road.set_observing(true)
+      begin
+        sink.phase_start(name.to_s)
+      rescue StandardError
+        @observer_errors += 1
+      ensure
+        Road.set_observing(false)
+      end
+    end
+
+    def notify_phase_finish(sink, outcome)
+      return if Road.observing?
+      Road.set_observing(true)
+      begin
+        sink.phase_finish(outcome)
+      rescue StandardError
+        @observer_errors += 1
+      ensure
+        Road.set_observing(false)
+      end
+    end
+
+    def any_covers?(filters, path)
+      filters.each { |filter| return true if filter.covers?(path) }
+      false
+    end
+
+    def mark_halted
+      ctx = CURRENT
+      ctx.request_outcome = "halted" if ctx.request_outcome == "ok"
     end
 
     def now
@@ -1127,12 +1398,20 @@ end
       i += 1 while i < around.length && !around[i].covers?(req.path)
       if i >= around.length
         handle(node, route, req, res, values)
-        protect(req, res) { @after.each { |filter| filter.call(req.path) } } unless @after.empty?
+        run_after(req, res) unless @after.empty?
         return res
       end
       begin
-        around[i].wrap(req, Next.new(self, req, res, node, route, values, i + 1))
+        sink = index == 0 ? CURRENT.observer : nil
+        if sink.nil?
+          around[i].wrap(req, Next.new(self, req, res, node, route, values, i + 1))
+        else
+          observe_phase(sink, "around") do
+            around[i].wrap(req, Next.new(self, req, res, node, route, values, i + 1))
+          end
+        end
       rescue Halt => halt
+        mark_halted
         halt.apply(res)
         protect(req, res) { missing(res) } if halt.not_found?
       rescue StandardError => e
@@ -1143,19 +1422,46 @@ end
 
     private
 
+    def run_after(req, res)
+      sink = CURRENT.observer
+      if sink.nil?
+        protect(req, res) { @after.each { |filter| filter.call(req.path) } }
+      elsif any_covers?(@after, req.path)
+        protect(req, res) do
+          observe_phase(sink, "after") { @after.each { |filter| filter.call(req.path) } }
+        end
+      end
+    end
+
     # Before filters, then the route, 405 or 404. halt stops here; an error answers 500
     # (logged to stderr, the process keeps serving) or whatever the error handler says.
     def handle(node, route, req, res, values)
-      @before.each { |filter| filter.call(req.path) } unless @before.empty?
-      if route
-        returned(res, route.call(req, values))
-      elsif node
-        res.status = 405
-        res["allow"] = node.allow
+      sink = CURRENT.observer
+      if sink.nil?
+        @before.each { |filter| filter.call(req.path) } unless @before.empty?
+        if route
+          returned(res, route.call(req, values))
+        elsif node
+          res.status = 405
+          res["allow"] = node.allow
+        else
+          missing(res)
+        end
       else
-        missing(res)
+        if !@before.empty? && any_covers?(@before, req.path)
+          observe_phase(sink, "before") { @before.each { |filter| filter.call(req.path) } }
+        end
+        if route
+          observe_phase(sink, "handler") { returned(res, route.call(req, values)) }
+        elsif node
+          res.status = 405
+          res["allow"] = node.allow
+        else
+          missing(res)
+        end
       end
     rescue Halt => halt
+      mark_halted
       halt.apply(res)
       protect(req, res) { missing(res) } if halt.not_found?
     rescue StandardError => e
@@ -1172,7 +1478,13 @@ end
 
     def missing(res)
       res.status = 404
-      returned(res, @not_found.last.call) unless @not_found.empty?
+      return if @not_found.empty?
+      sink = CURRENT.observer
+      if sink.nil?
+        returned(res, @not_found.last.call)
+      else
+        observe_phase(sink, "not_found") { returned(res, @not_found.last.call) }
+      end
     end
 
     # A route, not_found or error block that returns a Hash or Array and wrote no body
@@ -1186,18 +1498,25 @@ end
     def protect(req, res)
       yield
     rescue Halt => halt
+      mark_halted
       halt.apply(res)
     rescue StandardError => e
       failed(req, res, e)
     end
 
     def failed(req, res, error)
+      CURRENT.request_outcome = "error"
       $stderr.puts "#{req.method} #{req.path}: #{error.message} (#{error.class})"
       res.reset
       defaults(res) unless @default_headers.empty?
       res.status = 500
       return res.text("Internal Server Error") if @error.empty?
-      returned(res, @error.last.call(error))
+      sink = CURRENT.observer
+      if sink.nil?
+        returned(res, @error.last.call(error))
+      else
+        observe_phase(sink, "error") { returned(res, @error.last.call(error)) }
+      end
     rescue Halt => halt
       halt.apply(res)
     rescue StandardError => e
@@ -1278,7 +1597,8 @@ end
   class Context
     # session_id and session_account belong to server-side stores (road/server_sessions):
     # the cookie's identifier and the account the session was logged in to, "" for none.
-    attr_accessor :req, :res, :store, :session, :session_json, :session_id, :session_account
+    attr_accessor :req, :res, :store, :session, :session_json, :session_id, :session_account,
+                  :observer, :observer_router, :request_outcome, :outer
 
     def initialize
       @req = Request.new
@@ -1288,6 +1608,10 @@ end
       @session_json = ""
       @session_id = ""
       @session_account = ""
+      @observer = nil
+      @observer_router = nil
+      @request_outcome = "ok"
+      @outer = nil
     end
   end
 
@@ -1337,6 +1661,26 @@ end
       def session_account = current.session_account
       def session_account=(value)
         current.session_account = value
+      end
+
+      def observer = current.observer
+      def observer=(value)
+        current.observer = value
+      end
+
+      def observer_router = current.observer_router
+      def observer_router=(value)
+        current.observer_router = value
+      end
+
+      def request_outcome = current.request_outcome
+      def request_outcome=(value)
+        current.request_outcome = value
+      end
+
+      def outer = current.outer
+      def outer=(value)
+        current.outer = value
       end
     end
 
@@ -1442,6 +1786,33 @@ end
       nil
     end
 
+    # Optional per-app instrumentation observer (default nil). No dependency on
+    # spin-profiler: any object implementing hello, request_start, request_finish,
+    # phase_start and phase_finish works.
+    def observer = router.observer
+    def observer=(sink)
+      router.observer = sink
+    end
+    def observer_errors = router.observer_errors
+    def reset_after_fork = router.reset_after_fork
+
+    # Explicit optional app phase span for work Road cannot see on its own
+    # (for example precompiled view rendering or app-level auth). Zero cost when
+    # no observer is attached.
+    def phase(name)
+      ctx = CURRENT
+      sink = ctx.observer
+      if sink.nil?
+        return yield if Road.dispatching?
+        r = router
+        sink = r.active_observer
+        return yield if sink.nil?
+        r.observe_phase(sink, name) { yield }
+      else
+        ctx.observer_router.observe_phase(sink, name) { yield }
+      end
+    end
+
     # Entries: serve for tests and the native path, call for Rack, handler for Road::Server.
     def serve(method, path, query, head, body, out) = router.serve(method, path, query, head, body, out)
     def call(env) = router.call(env)
@@ -1470,7 +1841,12 @@ end
       ctx = CURRENT
       current = ctx.session
       return current if current
-      ctx.session = ctx.store.load_session(ctx)
+      sink = ctx.observer
+      if sink.nil?
+        ctx.session = ctx.store.load_session(ctx)
+      else
+        ctx.session = ctx.observer_router.observe_phase(sink, "session.load") { ctx.store.load_session(ctx) }
+      end
     end
 
     def request_method = CURRENT.req.method
