@@ -1,0 +1,74 @@
+road views (no arguments): exit 0
+  views/**/*.erb -> views.rb
+road-views (no arguments): exit 0
+  views/**/*.erb -> views.rb
+same bytes: true
+UTF-8 kept: true
+loads: true
+custom module and output: exit 0
+  views/**/*.erb -> out dir/app views.rb
+custom same bytes: true
+custom module: module AppViews
+check current: exit 0
+  views.rb is current
+check stale: exit 1
+  road views: views.rb is stale (changed: layout.erb; new: footer.erb): run road views
+road-views check stale: exit 1
+  road-views: views.rb is stale (changed: layout.erb; new: footer.erb): run road-views
+check wrote nothing: true
+check stale with a module: exit 1
+  road views: out dir/app views.rb is stale (changed: layout.erb; new: footer.erb): run road views --module AppViews views out\ dir/app\ views.rb
+regenerate: exit 0
+  views/**/*.erb -> views.rb
+check again: exit 0
+  views.rb is current
+renamed template: exit 1
+  road views: views.rb is stale (new: posts/_item.erb; removed: posts/_row.erb): run road views
+check a missing file: exit 1
+  road views: none.rb does not exist: run road views views none.rb
+invalid template: exit 1
+  road views: broken.erb: the template is not valid Ruby (...)
+invalid template wrote nothing: true
+corrupt output: exit 1
+  road views: views.rb is stale (invalid UTF-8): run road views
+no templates: exit 1
+  road views: no .erb files in views
+no views directory: exit 1
+  road views: no views directory views here (pass VIEWS_DIR)
+a missing directory: exit 1
+  road views: no views directory nowhere
+no directory for the output: exit 1
+  road views: no directory missing for missing/views.rb
+bad module name: exit 2
+  road views: --module takes a constant name such as Views (got "views")
+  usage: road views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]
+--module without a name: exit 2
+  road-views: --module needs a module name
+  usage: road-views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]
+unknown option: exit 2
+  road views: unknown option --force
+  usage: road views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]
+three paths: exit 2
+  road views: more than VIEWS_DIR and OUT.rb given
+  usage: road views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]
+help: exit 0
+  road views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]
+    Compiles VIEWS_DIR/**/*.erb (default: views) into OUT.rb (default: VIEWS_DIR.rb, so
+    views.rb), one method of module NAME (default: Views) per template. --check writes
+    nothing: it exits 1 when OUT.rb is missing or differs from what the templates make
+    now, and names the changed templates and the command to run. road views and
+    road-views take the same arguments and write the same file.
+road-views -h: exit 0
+  road-views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]
+    Compiles VIEWS_DIR/**/*.erb (default: views) into OUT.rb (default: VIEWS_DIR.rb, so
+    views.rb), one method of module NAME (default: Views) per template. --check writes
+    nothing: it exits 1 when OUT.rb is missing or differs from what the templates make
+    now, and names the changed templates and the command to run. road views and
+    road-views take the same arguments and write the same file.
+road help views: exit 0
+  road views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]
+    Compiles VIEWS_DIR/**/*.erb (default: views) into OUT.rb (default: VIEWS_DIR.rb, so
+    views.rb), one method of module NAME (default: Views) per template. --check writes
+    nothing: it exits 1 when OUT.rb is missing or differs from what the templates make
+    now, and names the changed templates and the command to run. road views and
+    road-views take the same arguments and write the same file.
