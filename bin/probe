@@ -23,6 +23,8 @@
 # need spin-off then need RUBYLIB and SPINOFF_LIB pointing at its lib.
 #
 #   bin/probe --ruby-only > build/ruby-only.json
+# Text is UTF-8 whatever the locale: CI and containers often run with LANG unset.
+Encoding.default_external = Encoding::UTF_8
 require "json"
 require "pathname"
 require "rbconfig"
@@ -64,6 +66,8 @@ end
 # A run that outlives timeout seconds is killed with its whole group.
 def run(args, log, timeout, env = {})
   start = monotonic
+  # Probe scripts are entry points too: their text is UTF-8 under any locale.
+  env = {"RUBYOPT" => [ENV["RUBYOPT"], "-EUTF-8"].compact.join(" ")}.merge(env)
   pid = Process.spawn(env, *args.map(&:to_s), chdir: ROOT.to_s, out: log.to_s,
                       err: [:child, :out], pgroup: true)
   status = nil
@@ -133,6 +137,9 @@ PARITY = [
   ["websocket", "probes/websocket.rb",
    ->(src) { [RbConfig.ruby, "probes/websocket_check.rb", RbConfig.ruby, src] },
    ->(bin) { [RbConfig.ruby, "probes/websocket_check.rb", bin] }],
+  ["body_limit", "probes/body_limit.rb",
+   ->(src) { [RbConfig.ruby, "probes/body_limit_check.rb", RbConfig.ruby, src] },
+   ->(bin) { [RbConfig.ruby, "probes/body_limit_check.rb", bin] }],
   ["worker", "probes/worker.rb",
    ->(src) { [RbConfig.ruby, "probes/worker_check.rb", RbConfig.ruby, src] },
    ->(bin) { [RbConfig.ruby, "probes/worker_check.rb", bin] }],
@@ -209,7 +216,10 @@ def parity(matrix)
   (ROOT / "build/board").mkpath # the board probe keeps its database there
   VIEWS.each do |dir|
     log = OUT / "views-#{dir.tr("/", "_")}.log"
-    matrix["generated/#{dir}"] = run([RbConfig.ruby, "bin/road-views", "--check", dir], log, 30)
+    # With no locale and no -EUTF-8: the generated file must not depend on who runs
+    # road-views (String#inspect escaped every non-ASCII character under LANG=C).
+    c_locale = {"LC_ALL" => "C", "LANG" => nil, "LC_CTYPE" => nil, "RUBYOPT" => ENV["RUBYOPT"]}
+    matrix["generated/#{dir}"] = run([RbConfig.ruby, "bin/road-views", "--check", dir], log, 30, c_locale)
   end
   PARITY.each do |name, path, ruby_args, native_args|
     source = ROOT / path
@@ -251,9 +261,13 @@ def version_check
   newest = log[/^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d\d-\d\d$/, 1].to_s
   unreleased = log.index("\n## [Unreleased]\n")
   release = log.index(/^## \[\d/)
-  problem = if !version.match?(/\A\d+\.\d+\.\d+\z/) then "Road::VERSION #{version.inspect} is not X.Y.Z"
+  # Between releases main carries the next version with .dev (bin/package stamps it).
+  dev = version.end_with?(".dev")
+  problem = if !version.match?(/\A\d+\.\d+\.\d+(\.dev)?\z/) then "Road::VERSION #{version.inspect} is not X.Y.Z or X.Y.Z.dev"
+            elsif newest.empty? || unreleased.nil? || release.nil? || unreleased > release then "CHANGELOG needs Unreleased above a dated release"
+            elsif dev && Gem::Version.new(version) <= Gem::Version.new(newest) then "Road::VERSION #{version} is not above the newest release #{newest}"
+            elsif dev then nil
             elsif version != newest then "Road::VERSION #{version} but CHANGELOG's newest dated release is #{newest.inspect}"
-            elsif unreleased.nil? || release.nil? || unreleased > release then "CHANGELOG needs ## [Unreleased] above ## [#{version}]"
             end
   {"status" => problem ? "failure" : "pass", "diagnostic" => problem || "Road::VERSION #{version}"}
 end

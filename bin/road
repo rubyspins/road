@@ -21,6 +21,8 @@ module RoadCommand
   ROOT = File.expand_path("..", __dir__)
   STARTER = File.join(ROOT, "examples", "starter")
   NAME = /\A[a-z][a-z0-9_]{0,39}\z/
+  # The spin-off releases this road supports, as a Gemfile writes them.
+  SPINOFF_REQUIREMENT = '">= 0.8.3", "< 0.9"'
   # Names an app cannot take: they clash with a gem, a constant or a directory of the app.
   RESERVED = %w[road spinoff spin_off rack puma sqlite3 json test app bin db build lib config server
                 object kernel class module string].freeze
@@ -29,12 +31,15 @@ module RoadCommand
 
   HELP = {
     "new" => <<~TEXT,
-      road new NAME [--path DIR] [--dry-run]
+      road new NAME [--path DIR] [--source URL] [--dry-run]
         Creates DIR/NAME (DIR defaults to the current directory) from the starter: a JSON
         service on SQLite with one Spinoff migration, a test and bin/check. NAME is lowercase
         letters, digits and _, starting with a letter; the app's module, Road class, binary and
         database variable are named after it. Refuses a destination that exists. --dry-run
         lists the files and writes nothing. Installs nothing: run bundle install yourself.
+        The Gemfile asks for exactly this road's version (a road run from a source checkout
+        writes a path: line instead) and the spin-off versions it supports. --source URL
+        takes both gems from that gem server.
     TEXT
     "generate" => <<~TEXT,
       road generate migration NAME [--dry-run]
@@ -108,6 +113,12 @@ module RoadCommand
       return refuse("--path needs a directory", 2) if parent.nil?
       argv.slice!(at, 2)
     end
+    source = nil
+    if (at = argv.index("--source"))
+      source = argv[at + 1]
+      return refuse("--source needs a gem server URL (http, https or file)", 2) unless source&.match?(%r{\A(https?|file)://\S+\z})
+      argv.slice!(at, 2)
+    end
     return refuse("usage: #{HELP["new"].lines.first.strip}", 2) unless argv.length == 1 && !argv[0].start_with?("-")
     name = argv[0]
     problem = name_problem(name)
@@ -124,11 +135,10 @@ module RoadCommand
     staging = File.join(File.expand_path(parent), ".#{name}.road-new-#{Process.pid}")
     begin
       files.each do |rel|
-        source = File.join(STARTER, rel)
         target = File.join(staging, rel)
         FileUtils.mkdir_p(File.dirname(target))
-        File.write(target, render(rel, File.read(source, encoding: "UTF-8"), name))
-        File.chmod(File.stat(source).mode & 0o777, target)
+        File.write(target, render(rel, File.read(File.join(STARTER, rel), encoding: "UTF-8"), name, source))
+        File.chmod(File.stat(File.join(STARTER, rel)).mode & 0o777, target)
       end
       File.rename(staging, dest) # every file at once, or none
     ensure
@@ -136,6 +146,9 @@ module RoadCommand
     end
     shown = dest.include?(" ") ? %("#{dest}") : dest
     puts "next: cd #{shown} && bundle install && road test"
+    if source.nil? && !Road::VERSION.end_with?(".dev")
+      puts "note: road and spin-off are not on rubygems.org: install both gems first, or pass --source URL"
+    end
     0
   end
 
@@ -154,16 +167,30 @@ module RoadCommand
 
   def camel(name) = name.split("_").map(&:capitalize).join
 
-  # The starter's names (FILES lists them) become the app's; the Gemfile takes this
-  # road's release tag.
-  def render(rel, text, name)
+  # The starter's names (FILES lists them) become the app's; the Gemfile's road and
+  # spin-off lines are this road's (gem_lines).
+  def render(rel, text, name, source = nil)
     module_name = camel(name)
     out = text.gsub("InventoryApp", "#{module_name}App").gsub("INVENTORY_DB", "#{name.upcase}_DB")
               .gsub("Inventory", module_name).gsub("inventory", name)
-    if rel == "Gemfile"
-      out = out.sub(/^(gem "road",.*tag: )"v[0-9.]+"/) { %(#{$1}"v#{Road::VERSION}") }
-    end
+    out = out.sub(/^# road new writes.*\n(?:#.*\n)*gem "road",.*\ngem "spin-off",.*\n/) { gem_lines(source) } if rel == "Gemfile"
     out
+  end
+
+  # A packaged road (bin/package stamps VERSION.N.gSHA, or a release) asks for exactly
+  # itself, so the app resolves the road that generated it; a road run from a source
+  # checkout (VERSION ends in .dev) points at that checkout.
+  def gem_lines(source)
+    road = if Road::VERSION.end_with?(".dev")
+             %(# road new ran from a source checkout.\ngem "road", path: #{ROOT.inspect}\n)
+           else
+             %(gem "road", "#{Road::VERSION}"\n)
+           end
+    spinoff = %(gem "spin-off", #{SPINOFF_REQUIREMENT}\n)
+    return "#{road}#{spinoff}" unless source
+
+    inner = (road + spinoff).lines.map { |line| "  #{line}" }.join
+    %(source #{source.inspect} do\n#{inner}end\n)
   end
 
   # ---- road generate migration -------------------------------------------------
@@ -188,7 +215,7 @@ module RoadCommand
     same = found.find { |_, migration, _| migration == name }
     return refuse("a migration named #{name} exists already: #{dir}/#{same[2]}.rb") if same
 
-    text = File.read(index)
+    text = File.read(index, encoding: "UTF-8")
     required = text.lines.map(&:strip).filter_map { |line| line[INDEX_LINE, 1] }
     listed = found.map(&:last)
     if required != listed

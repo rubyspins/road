@@ -74,7 +74,28 @@ class Road
       ["def self.#{name}#{signature}", "  __out = +\"\"", *body, "  __out", "end"].join("\n")
     end
 
-    def self.literal_line(str) = "  __out << #{str.inspect}"
+    def self.literal_line(str) = "  __out << #{literal(str)}"
+
+    NAMED = {"\n" => "\\n", "\t" => "\\t", "\r" => "\\r", "\f" => "\\f", "\v" => "\\v", "\b" => "\\b",
+             "\a" => "\\a", "\e" => "\\e", "\"" => "\\\"", "\\" => "\\\\"}.freeze
+
+    # A double-quoted Ruby literal for str, the same under every locale: what
+    # String#inspect writes under UTF-8. inspect itself escapes every non-ASCII character
+    # when the process's default encoding is US-ASCII (LANG unset), which made the
+    # generated file depend on who ran road-views.
+    def self.literal(str)
+      chars = str.dup.force_encoding(Encoding::UTF_8).chars
+      out = +'"'
+      chars.each_with_index do |c, i|
+        out << if !c.valid_encoding? then c.bytes.map { |b| format("\\x%02X", b) }.join
+               elsif NAMED.key?(c) then NAMED[c]
+               elsif c == "#" && %w[{ $ @].include?(chars[i + 1]) then "\\#"
+               elsif c.ord < 0x20 || c.ord == 0x7f then format("\\u%04X", c.ord)
+               else c
+               end
+      end
+      out << '"'
+    end
 
     # Views.<name> for a template path relative to the views directory.
     def self.method_name(relative)

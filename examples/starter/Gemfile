@@ -1,7 +1,7 @@
 source "https://rubygems.org"
 
-# Neither gem is on rubygems.org yet: take the release tags.
-gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.5.2"
-gem "spin-off", git: "https://github.com/shogi-dojo/spinoff.git", tag: "v0.8.3"
+# road new writes the road and spin-off lines for the road that ran it.
+gem "road", "0.6.0.dev"
+gem "spin-off", ">= 0.8.3", "< 0.9"
 gem "rack", "~> 3.2"
 gem "puma"
