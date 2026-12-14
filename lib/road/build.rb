@@ -38,16 +38,17 @@ class Road
           _, status = Process.wait2(pid, Process::WNOHANG)
           sleep 0.05 unless status
         end
+        seconds = (now - start).round(1)
+        return Result.new(:timeout, seconds, nil) if status.nil?
+        return Result.new(:failed, seconds, status.exitstatus) unless status.success? && File.file?(tmp)
+        File.rename(tmp, out) # an atomic swap, so a running service never sees half a binary
+        installed = true
+        Result.new(:ok, seconds, 0)
       ensure
-        # A timeout, or an interrupt of road-build while waiting.
-        stop_group(pid) if status.nil?
-        File.delete(tmp) if (status.nil? || !status.success?) && File.exist?(tmp)
+        # A failed compiler can leave a child running even after we reaped its leader.
+        stop_group(pid) unless status&.success?
+        File.delete(tmp) if !installed && File.file?(tmp)
       end
-      seconds = (now - start).round(1)
-      return Result.new(:timeout, seconds, nil) if status.nil?
-      return Result.new(:failed, seconds, status.exitstatus) unless status.success? && File.file?(tmp)
-      File.rename(tmp, out) # an atomic swap, so a running service never sees half a binary
-      Result.new(:ok, seconds, 0)
     end
 
     # Kills the compiler's process group (the C compiler and anything else it started)

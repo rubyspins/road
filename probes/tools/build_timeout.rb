@@ -56,7 +56,8 @@ Dir.mktmpdir do |dir|
   puts "1-second budget: #{r.outcome} after under 2.5 s: #{r.seconds < 2.5}, #{state(out, tmp)}, " \
        "grandchild #{alive?(grandchild) ? "still running" : "gone"}"
 
-  r = Road::Build.compile(fake(dir, tmp, seconds: 0, status: 3), tmp, out, 5)
+  r = Road::Build.compile(fake(dir, tmp, seconds: 0, status: 3, grandchild: true), tmp, out, 5)
+  raise "child of failed compiler survived" if alive?(File.read(File.join(dir, "grandchild.pid")).to_i)
   puts "compiler fails: #{r.outcome} (exit #{r.exit_status}), #{state(out, tmp)}"
 
   r = Road::Build.compile(fake(dir, tmp, seconds: 0, write: false).tap { |c| c[2] = c[2].sub(/File.write\(.*"partial"\)\n/, "") }, tmp, out, 5)
