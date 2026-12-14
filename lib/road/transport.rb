@@ -28,7 +28,8 @@ class Road
     end
 
     # Ends a wait in progress; safe in a signal trap.
-    def wake
+    def wake(deadline)
+      @stop_at = deadline
       @wake_w.write_nonblock(".", exception: false)
     end
 
@@ -71,12 +72,23 @@ class Road
     # as the native transport does.
     def write(fd, str)
       io = @ios[fd]
+      stall_at = nil
       while true
+        return false if @stop_at && Process.clock_gettime(Process::CLOCK_MONOTONIC) >= @stop_at
         n = io.write_nonblock(str, exception: false)
         if n == :wait_writable
-          return false unless IO.select(nil, [io], nil, @write_wait)
+          # TERM can arrive inside a write. Wake the select and cap this
+          # stall at the shutdown deadline, even on repeated readiness.
+          now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          stall_at ||= now + @write_wait
+          until_at = @stop_at && @stop_at < stall_at ? @stop_at : stall_at
+          return false if until_at <= now
+          ready = IO.select([@wake_r], [io], nil, until_at - now)
+          return false unless ready
+          @wake_r.read_nonblock(64, exception: false) if ready[0].include?(@wake_r)
           next
         end
+        stall_at = nil
         return true if n == str.bytesize
         str = str.byteslice(n, str.bytesize - n)
       end
@@ -351,7 +363,7 @@ if RUBY_ENGINE == "spinel"
       end
 
       # A signal already ends kevent and epoll_wait early (EINTR).
-      def wake = nil
+      def wake(_deadline) = nil
 
       # Stops watching the listener (the server is stopping); the caller closes it.
       def unlisten
