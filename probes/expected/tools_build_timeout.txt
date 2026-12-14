@@ -1,0 +1,21 @@
+default budget: 180 s
+normal: ok, output "binary", partial file removed
+slow, within the budget: ok, at least 1.5 s: true, output "binary", partial file removed
+1-second budget: timeout after under 2.5 s: true, output "previous", partial file removed, grandchild gone
+compiler fails: failed (exit 3), output "previous", partial file removed
+exits 0 without output: failed (exit 0), output "previous", partial file removed
+road-build gets SIGTERM: stopped by TERM, output "previous", partial file removed, grandchild gone
+road-build gets SIGINT: stopped by INT, output "previous", partial file removed, grandchild gone
+--timeout 180: 180
+--timeout 1: 1
+--timeout 9999999: 9999999
+--timeout "0": --timeout needs a whole number of seconds, at least 1 (got "0")
+--timeout "-5": --timeout needs a whole number of seconds, at least 1 (got "-5")
+--timeout "abc": --timeout needs a whole number of seconds, at least 1 (got "abc")
+--timeout "1.5": --timeout needs a whole number of seconds, at least 1 (got "1.5")
+--timeout "": --timeout needs a whole number of seconds, at least 1 (got "")
+--timeout "10000000": --timeout needs a whole number of seconds, at least 1 (got "10000000")
+road-build --timeout 0: exit 2, road-build: --timeout needs a whole number of seconds, at least 1 (got "0")
+road-build --timeout: exit 2, road-build: missing argument: --timeout
+road build --timeout 0: exit 2, road-build: --timeout needs a whole number of seconds, at least 1 (got "0")
+road build --timeout: exit 2, road-build: missing argument: --timeout
