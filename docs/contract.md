@@ -118,10 +118,10 @@ across threads (class instance variables, caches) is not made thread-safe by Roa
 
 | Tool | Level | Check |
 |---|---|---|
-| `road` (new, generate migration, build, test, doctor) | experimental in 1.0: generators may grow | `bin/cli-check` |
+| `road` (new, generate migration, views, build, test, doctor) | experimental in 1.0: generators may grow | `bin/cli-check` |
 | `road build` and `road-build` refuse when `config.ru` (beside the entry or at the project root) adds Rack middleware or cannot be checked; `--allow-rack-middleware` builds anyway. `road doctor` warns. config.ru is parsed, never run | stable | [rack/middleware_warning](../probes/rack/middleware_warning.rb), `bin/cli-check` |
 | `road-build ENTRY -o OUT` | stable | `bin/installed-pair`, `bin/starter-check` |
-| `road-views` | stable | `bin/probe` (generated/...) |
+| `road-views` and `road views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]`: one parser, the same bytes; VIEWS_DIR defaults to `views`, OUT.rb to `VIEWS_DIR.rb`; `--check` writes nothing and exits 1 on a missing or stale file. Both ship as gem executables | stable | [tools/views_command](../probes/tools/views_command.rb), `bin/probe` (generated/...), `bin/cli-check` |
 
 ## Gates
 
