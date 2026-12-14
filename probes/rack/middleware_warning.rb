@@ -37,6 +37,15 @@ Dir.mktmpdir do |tmp|
     out.lines.each { |l| puts "  #{l.chomp.gsub(tmp, "$TMP")}" }
   end
 
+  explicit, = app.call("explicit", <<~RU)
+    builder.use Rack::Lint
+    public_send("use", Rack::Deflater)
+    use provider("private-value")::Middleware
+  RU
+  findings = Road::RackMiddleware.scan(explicit)
+  raise "missed middleware" unless findings.map(&:name) == ["Rack::Lint", "Rack::Deflater", nil]
+  raise "disclosed argument" if Road::RackMiddleware.warning(explicit).include?("private-value")
+
   cases = {
     "plain" => "use Rack::Attack\nrun App\n",
     "parentheses" => "use(Rack::Attack)\nrun App\n",

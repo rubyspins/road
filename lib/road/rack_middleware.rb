@@ -73,12 +73,11 @@ class Road
 
     def self.classify(path, node)
       return [] unless node.is_a?(Prism::CallNode)
-      return [] unless node.receiver.nil? || node.receiver.is_a?(Prism::SelfNode)
       line = node.location.start_line
       args = node.arguments ? node.arguments.arguments : []
       if node.name == :use
         [middleware(path, line, args.first)]
-      elsif SENDS.include?(node.name) && args.first.is_a?(Prism::SymbolNode) && args.first.unescaped == "use"
+      elsif SENDS.include?(node.name) && (args.first.is_a?(Prism::SymbolNode) || args.first.is_a?(Prism::StringNode)) && args.first.unescaped == "use"
         [middleware(path, line, args[1])]
       elsif EVALS.include?(node.name)
         [Finding.new(path, line, nil, false, "runs code that cannot be checked (#{node.name})")]
@@ -88,8 +87,16 @@ class Road
     end
 
     def self.middleware(path, line, arg)
-      if arg.is_a?(Prism::ConstantReadNode) || arg.is_a?(Prism::ConstantPathNode)
-        Finding.new(path, line, arg.slice.gsub(/\s+/, ""), true, "adds Rack middleware")
+      # A constant path may have a computed receiver or contain comments.
+      # Never print its source, which can include configuration secrets.
+      names = []
+      while arg.is_a?(Prism::ConstantPathNode)
+        names.unshift(arg.name)
+        arg = arg.parent
+      end
+      if arg.is_a?(Prism::ConstantReadNode) || (arg.nil? && !names.empty?)
+        names.unshift(arg.name) if arg
+        Finding.new(path, line, names.join("::"), true, "adds Rack middleware")
       else
         Finding.new(path, line, nil, false, "adds Rack middleware whose class is computed")
       end
