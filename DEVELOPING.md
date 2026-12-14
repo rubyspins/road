@@ -50,6 +50,10 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
   Rack/native replay, `road generate migration` applied once on restart and its refusals,
   a failing test, and `road build` next to `road-build`. docs/road-cli.md holds a
   transcript.
+- `SPINEL_ROOT=... bin/guide-check` runs docs/guide.md from the installed packages
+  (spin-off `main`, for `db.fetch_all`): road new, a migration, views and `--check`,
+  `road test`, and one replay on Rack and native with a restart, against
+  examples/guide/expected.txt.
 - `Road::SPINEL` in lib/road/version.rb is the Spinel revision a release is verified on;
   moving it is a Changed line in the CHANGELOG.
 

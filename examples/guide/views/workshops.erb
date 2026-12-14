@@ -1,0 +1,6 @@
+<%# locals: (rows:, q: "") %>
+<h1>Workshops</h1>
+<% rows.each do |row| %>
+<p><%= row["title"] %>: <%= row["seats"] %> seats</p>
+<% end %>
+<p><a href="<%= "/workshops?q=" + Road.query_component(q) %>">Again</a></p>
