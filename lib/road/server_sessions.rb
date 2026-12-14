@@ -49,6 +49,14 @@
 #   is no fallback to an empty or a signed-cookie session.
 # - retire: "road.session" deletes a cookie of that name (the old signed session) when a
 #   request carrying it touches the session: the migration path from road/session.
+# - A signed-out session holding nothing but its CSRF token (any page that renders
+#   csrf_tag) is not stored: the token goes in a second cookie, "<cookie>.csrf"
+#   (HttpOnly, same attributes), and is checked against the form or header as before.
+#   The backend gets a row only when the session holds something else or logs in, and
+#   the CSRF cookie is then deleted. So anonymous page views cannot fill the table.
+# - Every sweep_every-th session created (100; 0 turns it off) also deletes up to that
+#   many expired sessions, so the table does not grow without a cron job. expire(limit)
+#   is still there for a job that cleans up on a schedule.
 #
 # A backend implements these, each taking the SHA-256 hex digest of the identifier and
 # times as Integer seconds (the store's clock: clock.now_s, Road::SystemClock by
@@ -143,7 +151,7 @@ class Road
 
     attr_reader :backend, :clock
 
-    def initialize(backend, cookie, max_age, secure, domain, path, retire, clock)
+    def initialize(backend, cookie, max_age, secure, domain, path, retire, clock, sweep_every = 100)
       raise ArgumentError, "max_age must be a positive number of seconds" unless max_age.is_a?(Integer) && max_age > 0
       @backend = backend
       @cookie = cookie
@@ -153,6 +161,9 @@ class Road
       @path = path
       @retire = retire
       @clock = clock
+      @csrf_cookie = "#{cookie}.csrf"
+      @sweep_every = sweep_every
+      @created = 0
     end
 
     def load_session(ctx)
@@ -169,6 +180,10 @@ class Road
           data&.each { |key, value| session[key] = value if value.is_a?(String) }
         end
       end
+      if ctx.session_id.empty?
+        token = ctx.req.cookies[@csrf_cookie]
+        session[CSRF_FIELD] = token if token && ID.match?(token)
+      end
       ctx.session_json = JSON.generate(session)
       session
     end
@@ -179,7 +194,15 @@ class Road
       return if json == ctx.session_json
       id = ctx.session_id
       if id.empty?
-        start(ctx, "", json) unless session.empty?
+        if session.empty?
+          drop_csrf_cookie(ctx)
+        elsif session.length == 1 && session.key?(CSRF_FIELD)
+          ctx.res.set_cookie(@csrf_cookie, session[CSRF_FIELD], path: @path, domain: @domain, max_age: @max_age,
+                                                                 secure: @secure)
+          ctx.session_json = json
+        else
+          start(ctx, "", json)
+        end
       elsif session.empty?
         finish(ctx)
       else
@@ -223,6 +246,9 @@ class Road
       id = Road.base64url(SecureRandom.random_bytes(32))
       now = @clock.now_s
       @backend.session_create(digest(id), account, json, now + @max_age, now)
+      drop_csrf_cookie(ctx)
+      @created += 1
+      @backend.session_expire(now, @sweep_every) if @sweep_every > 0 && @created % @sweep_every == 0
       ctx.session_id = id
       ctx.session_account = account
       ctx.session_json = json
@@ -232,9 +258,15 @@ class Road
     def finish(ctx)
       id = ctx.session_id
       @backend.session_delete(digest(id)) unless id.empty?
+      drop_csrf_cookie(ctx)
       ctx.session_id = ""
       ctx.session_account = ""
       ctx.res.delete_cookie(@cookie, path: @path, domain: @domain, secure: @secure)
+    end
+
+    def drop_csrf_cookie(ctx)
+      return unless ctx.req.cookies[@csrf_cookie]
+      ctx.res.delete_cookie(@csrf_cookie, path: @path, domain: @domain, secure: @secure)
     end
 
     def check_size(json)
@@ -253,8 +285,8 @@ class Road
     # Turns on server-side sessions in backend for this app (and anything mounted in it).
     # retire names an old session cookie to delete (see above).
     def server_sessions(backend, cookie: "road.sid", max_age: 14 * 24 * 3600, secure: false, domain: nil, path: "/",
-                        retire: nil, clock: SystemClock.new)
-      router.store = ServerSessions.new(backend, cookie, max_age, secure, domain, path, retire, clock)
+                        retire: nil, clock: SystemClock.new, sweep_every: 100)
+      router.store = ServerSessions.new(backend, cookie, max_age, secure, domain, path, retire, clock, sweep_every)
     end
 
     # Rotates the session's identifier and records the account it belongs to.

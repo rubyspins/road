@@ -935,9 +935,14 @@ end
     def call(env)
       req = Request.new.reset(env["REQUEST_METHOD"] || "GET", env["PATH_INFO"] || "/",
                               env["QUERY_STRING"] || "", "", nil, env)
-      response = dispatch(req, Response.new).to_rack(req.method == "HEAD")
+      res = dispatch(req, Response.new)
       req.cleanup
-      response
+      # A route that called websocket(handler): Road::WebSocket takes the socket over
+      # through rack.hijack, or refuses loudly where the server has none.
+      if RUBY_ENGINE != "spinel" && res.status == 101 && res.upgrade
+        return Road::WebSocket.rack(env, res)
+      end
+      res.to_rack(req.method == "HEAD")
     end
 
     private

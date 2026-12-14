@@ -88,6 +88,10 @@ class Road
       @stop_at = 0.0    # the deadline, set with @stopping
       @net = nil        # the event loop's transport, woken by SIGTERM
       @parent = 0       # in a forked worker or jobs process, the parent's pid
+      @inboxes = []     # Road.broadcast: one inbox per worker, when forked
+      @outboxes = []
+      @inbox = -1       # this worker's
+      @tick_at = 0.0    # the next WebSocket tick (Connection#every), 0 when none
     end
 
     # Runs the block every seconds, first after that long, in one process of its own beside
@@ -231,6 +235,7 @@ class Road
         @websockets[fd] = socket
         socket.open
         socket.receive(rest) if rest && !rest.empty?
+        note_tick(socket)
         return socket.closed? ? nil : ""
       end
       ok ? rest : nil
@@ -270,6 +275,7 @@ class Road
         net = Road::SelectTransport.new
       end
       net.listen(server)
+      net.watch(@inbox) if @inbox >= 0
       @net = net
       listener = server.fileno
       bufs = {}
@@ -287,7 +293,12 @@ class Road
           end
           break if bufs.empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= @stop_at
         end
-        ready = net.wait(tick)
+        wait = tick
+        if @tick_at > 0
+          left = @tick_at - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          wait = left < 0 ? 0.0 : left if left < wait
+        end
+        ready = net.wait(wait)
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         if now >= next_sweep
           stop_gracefully if orphaned?
@@ -295,6 +306,10 @@ class Road
           next_sweep = now + tick
         end
         ready.each do |fd|
+          if fd == @inbox
+            read_inbox(net)
+            next
+          end
           if fd == listener
             # Drain the accept queue: one accept per wake lets a connection burst
             # overflow the listen backlog, and clients then see connect timeouts.
@@ -329,8 +344,44 @@ class Road
             bufs[fd] = rest.empty? ? "" : rest.dup
           end
         end
+        run_ticks(now) if @tick_at > 0 && now >= @tick_at
       end
       finish_stop(net, bufs, seen)
+    end
+
+    # Delivers the broadcasts other processes sent to this worker (Road.broadcast).
+    def read_inbox(net)
+      while true
+        packet = net.read(@inbox)
+        break if packet.nil? || packet == ""
+        Road::BROADCAST.receive(packet.dup)
+      end
+    rescue StandardError => error
+      warn "broadcast: #{error.class}: #{error.message}"
+    end
+
+    # Calls the handlers whose tick is due (Connection#every), then finds the next one.
+    def run_ticks(now)
+      @tick_at = 0.0
+      @websockets.values.each do |socket|
+        due = socket.tick_due
+        next if due < 0
+        if due <= now
+          begin
+            socket.tick(now)
+          rescue StandardError => error
+            warn "websocket tick: #{error.class}: #{error.message}"
+          end
+          due = socket.tick_due
+        end
+        @tick_at = due if due > 0 && (@tick_at <= 0 || due < @tick_at)
+      end
+    end
+
+    # A connection may start a tick from any callback: keep the earliest due time.
+    def note_tick(socket)
+      due = socket.tick_due
+      @tick_at = due if due > 0 && (@tick_at <= 0 || due < @tick_at)
     end
 
     # Stops accepting and closes what is idle: keep-alive connections with no request
@@ -357,6 +408,7 @@ class Road
 
     def websocket_bytes(socket, chunk)
       socket.receive(chunk)
+      note_tick(socket)
       socket.closed? ? nil : ""
     rescue StandardError => error
       warn "websocket: #{error.class}: #{error.message}"
@@ -402,12 +454,17 @@ class Road
       if @workers > 1 || !@jobs.empty?
         pids = []
         @parent = Process.pid
-        @workers.times { pids << fork { worker(server) } }
+        @workers.times do
+          inbox, outbox = Road::Bus.pair
+          @inboxes << inbox
+          @outboxes << outbox
+        end
+        @workers.times { |i| pids << fork { worker(server, i) } }
         pids << fork { work_jobs(server) } unless @jobs.empty?
         Signal.trap("TERM") { stop_children(server, pids) }
         supervise(server, pids)
       else
-        worker(server)
+        worker(server, -1)
       end
     end
 
@@ -449,7 +506,7 @@ class Road
         how = status.exitstatus.nil? ? "on a signal" : "with status #{status.exitstatus}"
         $stderr.puts "worker #{pid} exited #{how}; starting another"
         sleep 1
-        pids[i] = i < @workers ? fork { worker(server) } : fork { work_jobs(server) }
+        pids[i] = i < @workers ? fork { worker(server, i) } : fork { work_jobs(server) }
       end
     end
 
@@ -458,6 +515,7 @@ class Road
     # and no other starts.
     def work_jobs(server)
       Signal.trap("TERM") { @stopping = true }
+      Road::BROADCAST.join(@outboxes, -1)
       server.close # only the workers accept
       until @stopping
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -470,9 +528,14 @@ class Road
       end
     end
 
-    # A worker: the event loop until it has stopped.
-    def worker(server)
+    # A worker: the event loop until it has stopped. index is its place among the forked
+    # workers (its broadcast inbox), -1 when the server runs in one process.
+    def worker(server, index)
       Signal.trap("TERM") { stop_gracefully }
+      if index >= 0
+        @inbox = @inboxes[index]
+        Road::BROADCAST.join(@outboxes, index)
+      end
       event_loop(server)
     end
 
@@ -489,7 +552,7 @@ class Road
       return if @stopping
       @stop_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @shutdown_timeout
       @stopping = true
-      @net&.wake
+      @net&.wake(@stop_at)
     end
   end
 end

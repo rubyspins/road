@@ -109,7 +109,11 @@ end
 def compile_probe(source, name, flags = ["--strict-require", "-I", ROOT / "lib", "-I", spinoff_lib])
   binary = OUT / name
   args = [SPIN / "bin/spinel", *flags, source, "-o", binary]
-  [binary, run(args, OUT / "#{name}.build.log", COMPILE_SECONDS)]
+  # The server sessions app can take over 30s to compile on hosted Linux.
+  # Keep the runtime deadline and all other compile budgets unchanged.
+  hosted_linux = ENV["GITHUB_ACTIONS"] == "true" && ENV["RUNNER_OS"] == "Linux"
+  seconds = hosted_linux && name == "road-api_server_sessions" ? 60 : COMPILE_SECONDS
+  [binary, run(args, OUT / "#{name}.build.log", seconds)]
 end
 
 # Road parity: each probe runs on CRuby, compiles natively, and the native output must
@@ -129,6 +133,12 @@ PARITY = [
   ["websocket", "probes/websocket.rb",
    ->(src) { [RbConfig.ruby, "probes/websocket_check.rb", RbConfig.ruby, src] },
    ->(bin) { [RbConfig.ruby, "probes/websocket_check.rb", bin] }],
+  ["worker", "probes/worker.rb",
+   ->(src) { [RbConfig.ruby, "probes/worker_check.rb", RbConfig.ruby, src] },
+   ->(bin) { [RbConfig.ruby, "probes/worker_check.rb", bin] }],
+  ["broadcast", "probes/broadcast.rb",
+   ->(src) { [RbConfig.ruby, "probes/broadcast_check.rb", RbConfig.ruby, src] },
+   ->(bin) { [RbConfig.ruby, "probes/broadcast_check.rb", bin] }],
   ["road_sqlite", "probes/road_sqlite.rb",
    ->(src) { [*bundled_ruby, src, "build/road_sqlite-ruby.db"] }, ->(bin) { [bin, "build/road_sqlite-native.db"] }],
   ["board", "examples/board/probe.rb", ->(src) { [*bundled_ruby, src] }, ->(bin) { [bin] }],

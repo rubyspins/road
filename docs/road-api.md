@@ -325,14 +325,60 @@ empty-array check each for before and after filters. [benchmarks.md](benchmarks.
 measures it against `main` (no measurable change) and against Rails, Sinatra, Hanami
 and Roda.
 
+## Rack middleware
+
+`config.ru` can wrap a Road app in Rack middleware (`use Rack::Attack`), and on CRuby
+that works. The native binary has no Rack, so that middleware does not run there, and
+nothing fails. Behaviour that must hold on both runtimes belongs inside Road: `before`
+and `after` filters and Road's own parts (`csrf_protection`, `cors`, sessions).
+`road doctor` and `road-build` warn when `config.ru` has `use` lines.
+
+## Background workers
+
+`Server#every(seconds) { … }` runs a job in a process forked beside the workers. For a
+process of the app's own, under a process manager or in its own container, use
+`Road::Worker` (`require "road/worker"`):
+
+```ruby
+exit Road::Worker.new("mail", interval: 0.5).run { Confirmations.deliver_pending > 0 }
+```
+
+The block runs again at once while it returns `true`, and otherwise after `interval`
+seconds. An error is printed to stderr and the loop goes on. SIGTERM and SIGINT let the
+pass in progress finish, and `run` returns 0. Probe: `probes/worker.rb`.
+
 ## WebSockets and nested form fields
 
 A Road native server can upgrade a GET route by calling `websocket(handler)` after
 authorization. A handler receives `opened(socket)`, `received(socket, data)`, and
 `closed(socket)`. Send text with `socket.send_text(string)` or bytes with
 `socket.send_binary(string)`. Upgraded connections are owned by the server loop,
-which handles masking, fragmentation and ping/pong. In-memory room state belongs to
-one worker. Applications that share rooms across workers need a shared back end.
+which handles masking, fragmentation and ping/pong.
+
+To push without a request, use one of these:
+
+- `socket.subscribe(channel)` and `Road.broadcast(channel, message)`. A broadcast from
+  any route, any worker process or the jobs process (`every`) reaches every subscribed
+  socket in every worker as a text frame. Between processes it travels as one AF_UNIX
+  datagram per worker. The channel and message together take at most
+  `Road::Bus::MAX` (2000) bytes, and anything larger raises `ArgumentError`. When the
+  payload is bigger, send an id and let each socket read the rest. A worker whose inbox
+  is full (256 KiB of unread messages) misses that message, and the sender is not
+  blocked. Unsubscribing happens when the socket closes.
+- `socket.every(seconds)` calls the handler's `tick(socket)` every `seconds` (0.05 at
+  least) from the worker's event loop, until `socket.every(0)` or the socket closes.
+  Use it to poll shared state.
+
+Under Rack, Road takes the socket through `rack.hijack` (Puma has it) and runs the
+connection on a thread of its own. Frames, ping, `every` and `Road.broadcast` all behave
+as on the native server, but only within that process. Puma's workers are separate
+processes, so state they share needs `every(seconds)` polling. A Rack server without
+`rack.hijack` makes the route answer 501 and log why, never a 101 with nothing behind it.
+Probe: `probes/rack/websocket.rb`.
+
+Without a `Road::Server` (tests), a broadcast reaches only the current process.
+State kept in memory, such as a room's member list, still belongs to one worker.
+Probe: `probes/broadcast.rb`.
 
 Require `road/nested_params` and call `Road::NestedParams.parse(encoded)` for
 URL-encoded bracket fields such as `answer[name]=A&choices[]=red&choices[]=blue`.

@@ -13,8 +13,8 @@ ada after login keeps data: HTTP/1.1 200 OK | account="ada" n="3" | set-cookie: 
 pre-login CSRF token refused: HTTP/1.1 403 Forbidden | Invalid CSRF token | set-cookie: -
 ada new form: HTTP/1.1 200 OK | <token> | set-cookie: -
 new CSRF token: true (43 chars)
-ada's tablet form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
-ada logs in on the tablet: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+ada's tablet form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid.csrf=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+ada logs in on the tablet: HTTP/1.1 200 OK | logged in | set-cookie: road.sid.csrf=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax ~ road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
 bob form: HTTP/1.1 200 OK | <token> | set-cookie: -
 bob logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
 ada sessions 2, bob sessions 1
@@ -27,12 +27,12 @@ revoking no account revokes nothing: 0, live 1
 bob's request in flight while revoked: HTTP/1.1 200 OK | count 2 | set-cookie: -
 bob not resurrected: 0 sessions
 bob afterwards: HTTP/1.1 200 OK | account="" n=nil | set-cookie: -
-carol form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
-carol logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+carol form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid.csrf=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+carol logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid.csrf=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax ~ road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
 carol's request in flight while logged out elsewhere: HTTP/1.1 200 OK | count 1 | set-cookie: -
 carol not resurrected: 0 sessions
-dave form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
-dave logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+dave form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid.csrf=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+dave logs in: HTTP/1.1 200 OK | logged in | set-cookie: road.sid.csrf=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax ~ road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
 dave form after login: HTTP/1.1 200 OK | <token> | set-cookie: -
 dave logs out (same Domain and Path): HTTP/1.1 200 OK | logged out | set-cookie: road.sid=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax
 dave sessions: 0
@@ -41,6 +41,14 @@ live before expiry: 4
 erin one second before expiry: HTTP/1.1 200 OK | account="" n="1" | set-cookie: -
 erin at expiry: HTTP/1.1 200 OK | account="" n=nil | set-cookie: -
 expired removed: 2 then 2 then 0
+20 signed-out forms stored 0 sessions
+gina form: HTTP/1.1 200 OK | <token> | set-cookie: road.sid.csrf=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
+gina's form again, same token: HTTP/1.1 200 OK | <token> | set-cookie: -
+same token: true
+gina logout with a wrong token: HTTP/1.1 403 Forbidden | Invalid CSRF token | set-cookie: -
+gina logout with her token: HTTP/1.1 200 OK | logged out | set-cookie: road.sid.csrf=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax ~ road.sid=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax
+a forged csrf cookie is just a token: HTTP/1.1 403 Forbidden | Invalid CSRF token | set-cookie: -
+expired left with sweep_every 3: 0, with sweep_every 0: 2
 old signed cookie retired: HTTP/1.1 200 OK | count 1 | set-cookie: road.session=<0>; Path=/; Domain=example.test; Max-Age=0; HttpOnly; SameSite=Lax ~ road.sid=<43>; Path=/; Domain=example.test; Max-Age=3600; HttpOnly; SameSite=Lax
 untouched session writes nothing: HTTP/1.1 200 OK | no session touched | set-cookie: -
 SQL statements per request (this connection):
