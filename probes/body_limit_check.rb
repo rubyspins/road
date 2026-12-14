@@ -58,6 +58,10 @@ Dir.mktmpdir do |tmp|
       ["spooled route, stated 2 MiB + 1", post("/big", "a" * 10, length: 2 * 1024 * 1024 + 1)],
       ["chunked", "POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"]
     ]
+    ["invalid", "1x", "0\r\nContent-Length: 1"].each do |length|
+      result = request(port, post("/upload", "a", length: length))
+      raise "invalid length accepted: #{result}" unless result.start_with?("HTTP/1.1 400 ")
+    end
     cases.each { |label, raw| puts "#{label}: #{request(port, raw)}" }
     puts "route runs: #{request(port, "GET /runs HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")}"
   ensure

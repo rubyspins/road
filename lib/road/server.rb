@@ -48,12 +48,21 @@ class Road
     MAX_BODY = 65536
     BACKLOG = 1024     # the kernel caps it (somaxconn: 128 on macOS, 4096 on recent Linux)
     ACCEPT_BATCH = 256 # connections accepted per wake before serving ready sockets
-    CONTENT_LENGTH = /^content-length:[ \t]*(-?\d+)/i
+    CONTENT_LENGTH = /^content-length:/i
     TRANSFER_ENCODING = /^transfer-encoding:/i
     CONNECTION_CLOSE = /^connection:[^\r\n]*close/i
 
     def self.content_length(headers)
-      headers[CONTENT_LENGTH, 1]&.to_i || 0
+      return 0 unless headers.match?(CONTENT_LENGTH)
+      length = -1
+      headers.split("\r\n").each do |line|
+        next unless line.match?(CONTENT_LENGTH)
+        return -1 unless length < 0
+        digits = line[/\Acontent-length:[ \t]*(\d+)[ \t]*\z/i, 1]
+        return -1 if digits.nil? || digits.bytesize > 18
+        length = digits.to_i
+      end
+      length
     end
 
     def self.close_requested?(headers)

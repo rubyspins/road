@@ -260,10 +260,10 @@ def version_check
   # Between releases main carries the next version with .dev (bin/package stamps it).
   dev = version.end_with?(".dev")
   problem = if !version.match?(/\A\d+\.\d+\.\d+(\.dev)?\z/) then "Road::VERSION #{version.inspect} is not X.Y.Z or X.Y.Z.dev"
+            elsif newest.empty? || unreleased.nil? || release.nil? || unreleased > release then "CHANGELOG needs Unreleased above a dated release"
             elsif dev && Gem::Version.new(version) <= Gem::Version.new(newest) then "Road::VERSION #{version} is not above the newest release #{newest}"
             elsif dev then nil
             elsif version != newest then "Road::VERSION #{version} but CHANGELOG's newest dated release is #{newest.inspect}"
-            elsif unreleased.nil? || release.nil? || unreleased > release then "CHANGELOG needs ## [Unreleased] above ## [#{version}]"
             end
   {"status" => problem ? "failure" : "pass", "diagnostic" => problem || "Road::VERSION #{version}"}
 end

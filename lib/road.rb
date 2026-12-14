@@ -372,6 +372,41 @@ end
       @body_path = path
     end
 
+    if RUBY_ENGINE != "spinel"
+      # Rack may supply a decoded stream without a trustworthy length. Count
+      # bytes before running filters, keeping large bodies on disk as usual.
+      def read_limited_body(limit)
+        length = @env["CONTENT_LENGTH"]
+        if length && !length.empty?
+          return 400 unless length.match?(/\A[0-9]+\z/)
+          return 413 if length.to_i > limit
+        end
+        input = @env["rack.input"]
+        return 0 unless input
+        data = +"".b
+        size = 0
+        file = nil
+        while (chunk = input.read([limit + 1 - size, CHUNK].min))
+          break if chunk.empty?
+          size += chunk.bytesize
+          return 413 if size > limit
+          if !file && size > SPOOL_AT
+            path = Road.temp_path("body")
+            file = Road.create_temp(path)
+            @temp_paths << path
+            @body_path = path
+            Road.write_all(file, data)
+          end
+          file ? Road.write_all(file, chunk) : data << chunk.b
+        end
+        @body = data unless file
+        @env["CONTENT_LENGTH"] = size.to_s
+        0
+      ensure
+        file&.close
+      end
+    end
+
     # Removes the temporary files this request made (spooled body, uploads not saved).
     def cleanup
       return if @temp_paths.empty?
@@ -952,14 +987,20 @@ end
 
     # The Rack entry, for CRuby servers.
     def call(env)
-      if RUBY_ENGINE != "spinel"
-        refused = refuse_large_body(env)
-        return refused if refused
-      end
       req = Request.new.reset(env["REQUEST_METHOD"] || "GET", env["PATH_INFO"] || "/",
                               env["QUERY_STRING"] || "", "", nil, env)
-      res = dispatch(req, Response.new)
-      req.cleanup
+      begin
+        if RUBY_ENGINE != "spinel"
+          limit = body_limit(req.method, req.path)
+          if limit >= 0
+            status = req.read_limited_body(limit)
+            return [status, {"content-length" => "0"}, []] unless status.zero?
+          end
+        end
+        res = dispatch(req, Response.new)
+      ensure
+        req.cleanup
+      end
       # A route that called websocket(handler): Road::WebSocket takes the socket over
       # through rack.hijack, or refuses loudly where the server has none.
       if RUBY_ENGINE != "spinel" && res.status == 101 && res.upgrade
@@ -969,29 +1010,6 @@ end
     end
 
     private
-
-    # CRuby only (Spinel never sees it): Rack hands over env and rack.input.
-    if RUBY_ENGINE != "spinel"
-      require "stringio"
-      # Rack: a route with max_body answers 413 for a larger body before anything runs. A
-      # stated Content-Length is checked as is; a body without one (chunked) is read up to
-      # the limit plus one byte and handed on as a StringIO when it fits.
-      def refuse_large_body(env)
-        limit = body_limit(env["REQUEST_METHOD"] || "GET", env["PATH_INFO"] || "/")
-        return nil if limit < 0
-        length = env["CONTENT_LENGTH"]
-        if length && !length.empty?
-          return length.to_i > limit ? [413, {"content-type" => "text/plain", "content-length" => "0"}, []] : nil
-        end
-        input = env["rack.input"]
-        return nil unless input
-        data = input.read(limit + 1) || +""
-        return [413, {"content-type" => "text/plain", "content-length" => "0"}, []] if data.bytesize > limit
-        env["rack.input"] = StringIO.new(data)
-        env["CONTENT_LENGTH"] = data.bytesize.to_s
-        nil
-      end
-    end
 
     # Native: one context per process, as the event loop serves one request at a time.
     # CRuby: each call gets its own context for this thread, and the caller's comes back

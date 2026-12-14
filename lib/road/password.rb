@@ -50,17 +50,18 @@ class Road
       Road.secure_compare(format_digest(password, salt, iterations), stored)
     end
 
-    # True when stored is not this scheme at today's cost: digest the password again
+    # True when stored is invalid or below today's cost: digest the password again
     # (right after a successful verify, the only time the plain password is at hand).
     def self.needs_rehash?(stored)
       parsed = parse(stored)
-      parsed.nil? || parsed[1] != ITERATIONS
+      parsed.nil? || parsed[1] < ITERATIONS
     end
 
     # [salt bytes, iterations, key bytes], or nil when stored is not a digest this
     # module wrote (any scheme, cost or length outside the bounds above).
     def self.parse(stored)
       return nil unless stored.is_a?(String) && stored.bytesize <= MAX_STORED
+      stored = stored.b
       parts = stored.split("$", -1)
       return nil unless parts.length == 5 && parts[0].empty? && parts[1] == SCHEME && parts[2].start_with?("i=")
       count = parts[2][2, parts[2].length - 2]

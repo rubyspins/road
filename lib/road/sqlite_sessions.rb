@@ -112,10 +112,6 @@ class Road
       @db = nil
     end
 
-    private
-
-    public
-
     # The database file: the open connection's, or (with a block) what the block returns now.
     def path
       resolve = @resolve

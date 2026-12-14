@@ -22,6 +22,7 @@ other = Road::Password.digest(SECRET)
 puts "two digests of one password differ: #{fresh != other}"
 puts "needs_rehash? today's cost #{Road::Password.needs_rehash?(fresh)}, 1000 #{Road::Password.needs_rehash?(MADE_ON_CRUBY_FAST)}"
 
+raise "would downgrade a stronger cost" if Road::Password.needs_rehash?(MADE_ON_CRUBY.sub("600000", "700000"))
 legacy = "pbkdf2-sha256$120000$00112233445566778899aabbccddeeff$" + "ab" * 32
 malformed = {
   "legacy Desk format" => legacy,
