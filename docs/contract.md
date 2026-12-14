@@ -142,6 +142,17 @@ not undone: use a transaction.
 | `around(prefix = "") { \|req, rest\| ... }` | experimental | both. The first wrapper is outermost. Calling `rest.call` twice runs the inner chain once. An early response skips the inner chain. | [around](../probes/api/around.rb), [HTTP](../probes/around_http.rb), [Rack threads](../probes/rack/around_threads.rb) |
 | `road/worker` (`Road::Worker.new(name, interval:).run { }`: again at once while the block returns true; errors logged; TERM/INT finish the pass and exit 0) | experimental | both | [worker](../probes/worker.rb), [outbox](../examples/outbox/check.rb) (an outbox relay built on it) |
 
+### Instrumentation hooks: experimental, both runtimes
+
+Each app holds one optional observer (default `nil`), with no dependency on `spin-profiler`.
+Checked by [api/observer](../probes/api/observer.rb) and [rack/observer](../probes/rack/observer.rb).
+
+- **Registration and opt-out.** Set `App.observer = sink` at boot (`App.observer` reads it; `App.observer = nil` detaches). Attaching calls `sink.hello("road", "request,phase")`. An in-flight request finishes on the observer captured at its start; a replacement or detach takes effect on the next request. When `App.observer` is `nil`, dispatch skips observer callbacks, timestamps, formatting and allocations.
+- **Callbacks.** Plain methods only (no `respond_to?`, `send` or shared superclass), passed strings and integers only: `hello(host, capabilities)`, `request_start(method, route)`, `request_finish(status, outcome)`, `phase_start(name)` and `phase_finish(outcome)`. `method` is an allowlisted HTTP verb else `"OTHER"`; `route` is the canonical declared template (`"/posts/:id(int)"`, `"/files/*name"`) or `"(unmatched)"` (404/405), never concrete path segments, query strings, headers, cookies, bodies or exception text. `outcome` is `"ok"`, `"halted"` or `"error"`.
+- **Supported phases and nesting.** Automatic phases: `around` (inclusive of inner phases), `before`, `handler`, `not_found`, `error`, `after`, `session.load` and `session.save`. Road never infers auth or template rendering from filters or helpers; wrap unobservable work explicitly with `phase("render") { ... }` (zero-cost pass-through when detached). Nested `App.call`/`App.serve` sharing one observer emits a `nested_request` phase so the outer request stays balanced; distinct observers each get a request.
+- **Boundary and exclusions.** The request span starts after route lookup (needed for the canonical template) and finishes in `ensure` after session save. Early transport rejections (`config.ru` middleware, `max_body:`/`MAX_BODY` 413, `MAX_HEAD` 431, 411, malformed 400), response body transmission (`send_file`/socket writes), `log_requests` formatting and post-upgrade WebSocket callbacks (`101` ends HTTP request tracing) are outside this boundary. Background callbacks (`Server#every`, `Road::Worker`, WebSocket handlers) start separate traces.
+- **Isolation and fork.** Road rescues `StandardError` from every observer callback (counted in `App.observer_errors`) and blocks observer re-entry so observer failures or recursion never alter responses. `App.reset_after_fork` (called automatically in `Road::Server` workers/jobs and on PID change) resets Road's per-process observer bookkeeping; callers still reset their sink (`sink.reset_after_fork`) in forked children.
+
 ### Server: `Road::Server`, native
 
 | API | Level | Probe |
