@@ -77,6 +77,48 @@ supported.
 | The `SessionStore` hooks `load_session(ctx)`, `save_session(ctx)` | **Experimental.** The names changed after 0.5.2. | [api/session](../probes/api/session.rb) |
 | OpenSSL without `road/session` | HMAC works independently. Accessing a disabled session raises. | [api/openssl_no_sessions](../probes/api/openssl_no_sessions.rb) |
 
+### Request order: stable, both runtimes
+
+One request runs these steps in this order. [api/request_order](../probes/api/request_order.rb)
+traces them through the app on both runtimes, and the native trace must equal the CRuby
+one; [rack/request_order](../probes/rack/request_order.rb) adds the Rack layer on CRuby.
+
+| # | Step | Runs | When it stops the request |
+|---|---|---|---|
+| 1 | Rack middleware (`config.ru`, CRuby only) | outermost: before Road reads anything, and after the session is saved | its own answer; Road never runs |
+| 2 | Body limit (`max_body:` or `MAX_BODY` natively) | before Road's dispatch, from the request head | 413 (411 for a chunked body natively); nothing below runs, no session loads |
+| 3 | `default_headers` | written first, so later steps may change them | — |
+| 4 | `around` blocks covering the path, first declared outermost | around 5–8 | an answer without `rest.call` skips 5–8, and its after filters with them; a second `rest.call` does not run 5–8 again |
+| 5 | `before` filters covering the path, in declaration order (`csrf_protection` is one) | | `halt` (or `redirect`) skips the rest of 5 and 6 |
+| 6 | The route, or 405, or `not_found` | | `halt` and `redirect` answer; an exception answers 500 through `error` |
+| 7 | `after` filters covering the path, in declaration order | also after a halt, a redirect, a 404, a 405 and a 500 | — |
+| 8 | The rest of each `around` block, innermost first | | an exception answers 500 through `error` |
+| 9 | Session save | once per request, when a step used the session, unless the answer is 5xx | a store error answers 500 |
+
+The session loads on first use, in any of steps 4 to 8, never before: a request that does not
+touch it loads nothing. A save writes a cookie only when the session changed.
+
+**Authentication and CSRF.** The filters run in the order they are declared, so the order
+is the app's choice. Declaring the sign-in check first (Workshop Desk):
+
+```ruby
+before "/api" do
+  halt 401, {error: "unauthorized"} if UNSAFE.include?(request_method) && session["user"].nil?
+end
+csrf_protection
+```
+
+answers a signed-out write 401, and a signed-in one with a missing or wrong token 403. A
+valid token runs the route once. Declaring `csrf_protection` first answers both 403,
+and the sign-in check never runs for a request without a token. GET, HEAD and OPTIONS
+pass CSRF. Both orders are in the probe.
+
+**What a 500 keeps.** An exception in the route, an `after` filter or an `around` block
+resets the response: headers and cookies set before it are dropped, `default_headers`
+are written again, the after filters and the rest of the around blocks still run, and the
+session is not saved. Side effects the route made before raising (a database write) are
+not undone: use a transaction.
+
 ### Optional features: separate requires
 
 | Feature | Level | Runtime | Probe |
