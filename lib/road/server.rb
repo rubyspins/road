@@ -41,6 +41,7 @@ require_relative "websocket"
 class Road
   class Server
     BAD_REQUEST = "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+    LENGTH_REQUIRED = "HTTP/1.1 411 Length Required\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     HEAD_TOO_LARGE = "HTTP/1.1 431 Request Header Fields Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     BODY_TOO_LARGE = "HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     MAX_HEAD = 8192
@@ -48,6 +49,7 @@ class Road
     BACKLOG = 1024     # the kernel caps it (somaxconn: 128 on macOS, 4096 on recent Linux)
     ACCEPT_BATCH = 256 # connections accepted per wake before serving ready sockets
     CONTENT_LENGTH = /^content-length:[ \t]*(-?\d+)/i
+    TRANSFER_ENCODING = /^transfer-encoding:/i
     CONNECTION_CLOSE = /^connection:[^\r\n]*close/i
 
     def self.content_length(headers)
@@ -186,12 +188,18 @@ class Road
         line_end = buf.index("\r\n")
         request_line = buf.byteslice(0, line_end)
         headers = buf.byteslice(line_end + 2, head_end - line_end - 2) || ""
+        # The body's size must be known before it is read: a chunked body (no
+        # Content-Length) is refused rather than misread as the next request.
+        return reject(out, LENGTH_REQUIRED) if headers.match?(TRANSFER_ENCODING)
         length = Server.content_length(headers)
         return reject(out, BAD_REQUEST) if length.negative?
-        return reject(out, BODY_TOO_LARGE) if length > @max_body
+        method, target, version = request_line.split(" ", 3)
+        # The matched route's max_body, else MAX_BODY: decided before buffering or spooling.
+        limit = target ? @handler.body_limit(method, target) : -1
+        limit = @max_body if limit < 0
+        return reject(out, BODY_TOO_LARGE) if length > limit
 
         body_start = head_end + 4
-        method, target, version = request_line.split(" ", 3)
         if length > @spool_at
           return reject(out, BAD_REQUEST) if version.nil?
           @spools[fd] = Spool.new(method, target, headers, length)

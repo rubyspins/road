@@ -1,0 +1,14 @@
+route limit, exactly: HTTP/1.1 200 OK {"route":"upload","bytes":3000,"file":0}
+route limit, one byte over: HTTP/1.1 413 Content Too Large 
+multipart within the limit (2923 bytes): HTTP/1.1 200 OK {"route":"upload","bytes":2923,"file":2800}
+multipart over it: HTTP/1.1 413 Content Too Large 
+stated length over the limit, short body: HTTP/1.1 413 Content Too Large 
+default, exactly MAX_BODY: HTTP/1.1 200 OK {"route":"other","bytes":1000}
+default, one byte over: HTTP/1.1 413 Content Too Large 
+no such route, over MAX_BODY: HTTP/1.1 413 Content Too Large 
+GET on the limited path, body over MAX_BODY: HTTP/1.1 413 Content Too Large 
+spooled, 1.5 MiB: HTTP/1.1 200 OK {"route":"big","bytes":1572864,"spooled":true}
+spooled route, stated 2 MiB + 1: HTTP/1.1 413 Content Too Large 
+chunked: HTTP/1.1 411 Length Required 
+route runs: HTTP/1.1 200 OK {"runs":4}
+temporary files left: 0
