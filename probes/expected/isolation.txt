@@ -22,6 +22,7 @@ ok   sqlite sessions read overlap
 ok   sqlite pool concurrent queries
 ok   sqlite pool per-thread connections
 ok   sqlite pool closed
+ok   semaphore bounds concurrent threads
 ok   later request: body
 ok   later request: headers
 ok   not dispatching on main thread

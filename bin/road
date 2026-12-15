@@ -16,6 +16,7 @@
 require "fileutils"
 require "rbconfig"
 require_relative "../lib/road/version"
+require_relative "../lib/road/argon2"
 require_relative "../lib/road/rack_middleware"
 require_relative "../lib/road/views_command"
 require_relative "../lib/road/paths_command"
@@ -77,8 +78,9 @@ module RoadCommand
     "doctor" => <<~TEXT,
       road doctor
         Checks Ruby, the road, spin-off, rack and puma gems, a Spinel checkout at
-        Road::SPINEL, a C compiler, git and the SQLite library. Prints ok or what is missing,
-        and never the values of environment variables. Exits 1 when something is missing.
+        Road::SPINEL, a C compiler, git, SQLite, and Argon2id availability. Prints ok or
+        what is missing, and never the values of environment variables. Exits 1 when a
+        required check is missing.
     TEXT
     "help" => "road help [COMMAND]\n"
   }.freeze
@@ -385,10 +387,21 @@ module RoadCommand
     line.call("git", !on_path("git").nil?, on_path("git") ? "on PATH" : "not on PATH (road-build reads the Spinel revision with it)")
     sqlite = sqlite_library
     line.call("SQLite", !sqlite.nil?, sqlite || "libsqlite3 not found (native apps with Road::SQLite link it)")
+    argon2_ok, argon2_detail = argon2_status
+    puts format("%-8s %-15s %s", argon2_ok ? "ok" : "optional", "Argon2id", argon2_detail)
     middleware = Road::RackMiddleware.warning(Dir.pwd)
     puts format("%-8s %-15s %s", middleware ? "warning" : "ok", "config.ru", middleware || "no Rack middleware detected")
     puts missing.zero? ? "doctor: all checks pass" : "doctor: #{missing} missing"
     missing.zero? ? 0 : 1
+  end
+
+  def argon2_status
+    if Road::Argon2.available?
+      backend = Road::Argon2.backend == :argon2_gem ? "argon2 gem" : "OpenSSL EVP_KDF"
+      [true, "available (#{backend})"]
+    else
+      [false, "unavailable (optional; needs OpenSSL 3.2+ natively, or on CRuby OpenSSL 3.2+ with gem \"fiddle\" in the Gemfile, or gem \"argon2\"; PBKDF2 works)"]
+    end
   end
 
   def spinel_status
