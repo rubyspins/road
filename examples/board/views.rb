@@ -4,8 +4,8 @@ module Views
   # _post_summary.erb
   def self.post_summary(post:)
     __out = +""
-    __out << "<article><h2><a href=\"/posts/"
-    __out << Road.h(post.id)
+    __out << "<article><h2><a href=\""
+    __out << Road.h(BoardPaths.post_path(post.id))
     __out << "\">"
     __out << Road.h(post.title)
     __out << "</a></h2><small>"
@@ -15,19 +15,26 @@ module Views
   end
 
   # index.erb
-  def self.index(posts:, error: "", title: "", body: "")
+  def self.index(posts:, form:)
     __out = +""
-    __out << "<h1>Board</h1>\n<form method=\"post\" action=\"/posts\">\n"
-    unless error.empty?
-    __out << "  <p class=\"error\">"
-    __out << Road.h(error)
-    __out << "</p>\n"
+    __out << "<h1>Board</h1>\n"
+    __out << (form.open(BoardPaths.posts_path)).to_s
+    __out << "\n"
+    summary = form.errors_summary
+    unless summary.empty?
+    __out << "  "
+    __out << (summary).to_s
+    __out << "\n"
     end
-    __out << "  <p><input name=\"title\" placeholder=\"Title\" value=\""
-    __out << Road.h(title)
-    __out << "\"></p>\n  <p><textarea name=\"body\" rows=\"3\" placeholder=\"Say something\">"
-    __out << Road.h(body)
-    __out << "</textarea></p>\n  <p><button>Post</button></p>\n</form>\n"
+    __out << "  <p>"
+    __out << (form.input("title", placeholder: "Title")).to_s
+    __out << "</p>\n  <p>"
+    __out << (form.textarea("body", rows: 3, placeholder: "Say something")).to_s
+    __out << "</p>\n  <p>"
+    __out << (form.submit("Post")).to_s
+    __out << "</p>\n"
+    __out << (form.close).to_s
+    __out << "\n"
     posts.each do |post|
     __out << (Views.post_summary(post: post)).to_s
     __out << "\n"
@@ -42,7 +49,9 @@ module Views
     __out << Road.h(title)
     __out << "</title>\n<style>"
     __out << (STYLE).to_s
-    __out << "</style>\n</head>\n<body>\n<header><a href=\"/\">Board</a></header>\n<main>"
+    __out << "</style>\n</head>\n<body>\n<header><a href=\""
+    __out << Road.h(BoardPaths.home_path)
+    __out << "\">Board</a></header>\n<main>"
     __out << yield.to_s
     __out << "</main>\n</body>\n</html>"
     __out
