@@ -47,9 +47,10 @@ class Road
       @path = path.to_s
       @resolve = resolve
       @busy_timeout = busy_timeout
-      @db = nil
+      @dbs = {}
       @pid = 0
       @operations = 0
+      @lock = Road::Lock.new
     end
 
     def install
@@ -107,15 +108,16 @@ class Road
     end
 
     def close
-      current = @db
-      current&.close
-      @db = nil
+      @lock.synchronize do
+        @dbs.each_value { |conn| conn.close }
+        @dbs.clear
+      end
     end
 
     # The database file: the open connection's, or (with a block) what the block returns now.
     def path
       resolve = @resolve
-      return @path if resolve.nil? || (@db && @pid == Process.pid)
+      return @path if resolve.nil? || (!@dbs.empty? && @pid == Process.pid)
       found = resolve.call.to_s
       raise ArgumentError, "the Road::SQLiteSessions block returned no path" if found.empty?
       found
@@ -124,11 +126,19 @@ class Road
     private
 
     def db
-      current = @db
-      return current if current && @pid == Process.pid
-      @path = path if @resolve
-      @pid = Process.pid
-      @db = Spinoff.sqlite(@path, journal_mode: "wal", synchronous: "normal", busy_timeout: @busy_timeout)
+      tid = Road.thread_id
+      @lock.synchronize do
+        if @pid != Process.pid
+          @dbs.clear
+          @path = path if @resolve
+          @pid = Process.pid
+        end
+        current = @dbs[tid]
+        return current if current
+        Road.finished_threads(@dbs.keys).each { |id| @dbs.delete(id)&.close }
+        @path = path if @resolve && @dbs.empty?
+        @dbs[tid] = Spinoff.sqlite(@path, journal_mode: "wal", synchronous: "normal", busy_timeout: @busy_timeout)
+      end
     end
   end
 end

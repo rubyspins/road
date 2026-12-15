@@ -16,8 +16,9 @@
 # env SPOOL_AT) goes to an owner-only temporary file as it arrives, and the handler gets
 # its path (body ""); the file is removed after the response. A file response
 # (send_file) is streamed from disk a chunk at a time after its head. Both collect
-# garbage every Road::COLLECT_EVERY bytes (8 MiB). Streaming writes block this worker while the
-# client reads, as every write here does, so keep a buffering proxy (nginx) in front.
+# garbage every Road::COLLECT_EVERY bytes (8 MiB). Writes are non-blocking: unsent bytes
+# stay per connection until the socket is writable, so a slow reader never stalls others
+# (a connection that makes no write progress for WRITE_STALL seconds is closed).
 #
 # Limits for a public box: a head over MAX_HEAD bytes gets 431, a body over
 # MAX_BODY bytes (64 KiB; the MAX_BODY env var raises it, e.g. for uploads) gets 413, and a connection idle for IDLE_TIMEOUT seconds is
@@ -44,8 +45,10 @@ class Road
     LENGTH_REQUIRED = "HTTP/1.1 411 Length Required\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     HEAD_TOO_LARGE = "HTTP/1.1 431 Request Header Fields Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     BODY_TOO_LARGE = "HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+    SERVICE_UNAVAILABLE = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     MAX_HEAD = 8192
     MAX_BODY = 65536
+    MAX_PIPELINE_BUF = 1024 * 1024 # cap unread pipelined bytes while a response or request is in flight
     BACKLOG = 1024     # the kernel caps it (somaxconn: 128 on macOS, 4096 on recent Linux)
     ACCEPT_BATCH = 256 # connections accepted per wake before serving ready sockets
     CONTENT_LENGTH = /^content-length:/i
@@ -70,18 +73,28 @@ class Road
     end
 
     SHUTDOWN_TIMEOUT = 5.0
+    WRITE_STALL = 5.0 # seconds a pending write may make no progress before closing the socket
 
-    # Builds a server from BIND, PORT, WORKERS, IDLE_TIMEOUT, MAX_BODY, SPOOL_AT and
-    # SHUTDOWN_TIMEOUT in ENV.
+    def self.threaded_supported? = false
+
+    # Builds a server from BIND, PORT, WORKERS, IDLE_TIMEOUT, MAX_BODY, SPOOL_AT,
+    # SHUTDOWN_TIMEOUT, THREADS and QUEUE_LIMIT in ENV.
     def self.from_env(handler)
       new(handler, ENV.fetch("BIND", "127.0.0.1"), ENV.fetch("PORT", "4592").to_i,
           ENV.fetch("WORKERS", "1").to_i, ENV.fetch("IDLE_TIMEOUT", "10").to_f,
           ENV.fetch("MAX_BODY", MAX_BODY.to_s).to_i, Road::SPOOL_AT,
-          ENV.fetch("SHUTDOWN_TIMEOUT", SHUTDOWN_TIMEOUT.to_s).to_f)
+          ENV.fetch("SHUTDOWN_TIMEOUT", SHUTDOWN_TIMEOUT.to_s).to_f,
+          ENV.fetch("THREADS", "0").to_i, ENV.fetch("QUEUE_LIMIT", "0").to_i)
     end
 
     def initialize(handler, host, port, workers, idle_timeout = 10.0, max_body = MAX_BODY, spool_at = Road::SPOOL_AT,
-                   shutdown_timeout = SHUTDOWN_TIMEOUT)
+                   shutdown_timeout = SHUTDOWN_TIMEOUT, threads = 0, queue_limit = 0)
+      raise ArgumentError, "THREADS must be a non-negative Integer" unless threads.is_a?(Integer) && threads >= 0
+      if threads > 0 && !Server.threaded_supported?
+        raise ArgumentError, "THREADS=#{threads} requires `require \"road/threads\"`"
+      end
+      # Another handler may keep a response's file on itself, where threads would mix them up.
+      raise ArgumentError, "THREADS=#{threads} needs an app's handler (App.handler)" if threads > 0 && !handler.is_a?(Road::Router)
       @handler = handler
       @host = host
       @port = port
@@ -89,15 +102,25 @@ class Road
       @idle_timeout = idle_timeout
       @max_body = max_body
       @spool_at = spool_at
+      plimit = MAX_HEAD + max_body
+      plimit = MAX_HEAD * 2 if plimit < MAX_HEAD * 2
+      plimit = MAX_PIPELINE_BUF if plimit > MAX_PIPELINE_BUF
+      @pipeline_limit = plimit
+      @threads = threads
+      @queue_limit = queue_limit > 0 ? queue_limit : (threads > 0 ? (threads * 32 > 256 ? threads * 32 : 256) : 0)
       @jobs = []
       @websockets = {}
+      @writers = {} # fd => Outbox, for responses and file streams waiting for socket space
+      @half_closed = {} # fd => true once the client has sent its last byte
       @upgrade = nil
+      @parsed = nil
       @spools = {} # fd => Spool, for bodies still arriving
       @file = nil  # set by drain when a response's file must be streamed next
       @shutdown_timeout = shutdown_timeout
       @stopping = false # set by SIGTERM
       @stop_at = 0.0    # the deadline, set with @stopping
       @net = nil        # the event loop's transport, woken by SIGTERM
+      @wake_w = -1      # wake-up pipe write fd when road/threads is active
       @parent = 0       # in a forked worker or jobs process, the parent's pid
       @inboxes = []     # Road.broadcast: one inbox per worker, when forked
       @outboxes = []
@@ -171,11 +194,114 @@ class Road
       end
     end
 
-    # Serves every complete request (head plus Content-Length body) in buf, appending
-    # the responses to out. Returns the bytes of an unfinished request, or nil when
-    # the connection must close. It stops after a response whose file must be streamed
-    # (@file), returning the bytes after it.
-    def drain(fd, buf, out)
+    # Unsent bytes and an optional streaming file for one connection.
+    # Allocated only when a non-blocking send cannot finish at once or a file streams.
+    class Outbox
+      MAX_BUFFER = 4 * 1024 * 1024 # unsent WebSocket frames; a response is never refused
+      SLICE = 256 * 1024
+
+      attr_reader :since
+      attr_accessor :close_after, :file
+
+      def initialize(now)
+        @chunks = []
+        @offset = 0 # bytes of the first chunk already sent
+        @buffered = 0
+        @file = nil
+        @close_after = false
+        @since = now
+      end
+
+      # Queues a response, which is in memory already, whatever its size. sent: the bytes
+      # of it that went out before this outbox existed.
+      def push(bytes, sent = 0)
+        return if bytes.bytesize == sent
+        @offset = sent if @chunks.empty?
+        @chunks << bytes
+        @buffered += bytes.bytesize - sent
+      end
+
+      # Queues a WebSocket frame; false when the reader is too far behind.
+      def append(bytes, sent = 0)
+        return false if @buffered + bytes.bytesize - sent > MAX_BUFFER
+        push(bytes, sent)
+        true
+      end
+
+      # Flushes as many bytes as the socket accepts without blocking.
+      # Returns :done, :more (try again when writable), or :closed (peer gone).
+      def flush(net, fd, now)
+        loop do
+          if @chunks.empty?
+            file = @file
+            return :done unless file
+            chunk = file.read
+            if chunk.nil?
+              @file = nil
+              return :done
+            end
+            push(chunk)
+          end
+          head = @chunks[0]
+          left = head.bytesize - @offset
+          # A slice at a time: copying all that is left on every write would cost
+          # gigabytes for a large response.
+          part = @offset == 0 && left <= SLICE ? head : head.byteslice(@offset, left < SLICE ? left : SLICE)
+          n = net.try_write(fd, part)
+          return :closed if n < 0
+          return :more if n == 0
+          @since = now
+          @buffered -= n
+          @offset += n
+          if n == left
+            @chunks.shift
+            @offset = 0
+          elsif n < part.bytesize
+            return :more
+          end
+        end
+      end
+
+      def discard
+        @chunks.clear
+        @offset = 0
+        @buffered = 0
+        file = @file
+        file&.close
+        @file = nil
+      end
+    end
+
+    # Routes WebSocket::Connection#send_frame writes through the server's non-blocking outbox.
+    class ServerWriter
+      def initialize(server, net)
+        @server = server
+        @net = net
+      end
+
+      def write(fd, str) = @server.write_nonblock(@net, fd, str)
+    end
+
+    # A complete parsed HTTP request ready to dispatch (inline or on a pool thread).
+    class ParsedRequest
+      attr_reader :method, :target, :headers, :body, :body_path, :close_conn
+
+      def initialize(method, target, headers, body, body_path, close_conn)
+        @method = method
+        @target = target
+        @headers = headers
+        @body = body
+        @body_path = body_path
+        @close_conn = close_conn
+      end
+    end
+
+    # Parses the next complete request (head plus Content-Length body or finished spool)
+    # from buf. Sets @parsed and returns remaining bytes; returns remaining bytes with
+    # @parsed = nil when more data is needed; appends an error response to out and returns
+    # nil when the request is rejected and the connection must close.
+    def parse_one(fd, buf, out)
+      @parsed = nil
       loop do
         spool = @spools[fd]
         if spool
@@ -183,12 +309,9 @@ class Road
           return buf if spool.remaining > 0
           @spools.delete(fd)
           spool.close
-          @handler.respond(spool.method, spool.target, spool.headers, "", out, spool.path)
-          File.delete(spool.path) if File.exist?(spool.path)
-          @file = @handler.file_to_send
-          return nil if Server.close_requested?(spool.headers)
-          return buf if @file
-          next
+          @parsed = ParsedRequest.new(spool.method, spool.target, spool.headers, "", spool.path,
+                                      Server.close_requested?(spool.headers))
+          return buf
         end
         head_end = buf.index("\r\n\r\n")
         return buf.bytesize > MAX_HEAD ? reject(out, HEAD_TOO_LARGE) : buf if head_end.nil?
@@ -219,36 +342,56 @@ class Road
         return reject(out, BAD_REQUEST) if version.nil?
 
         body = buf.byteslice(body_start, length)
-        buf = buf.byteslice(body_start + length, buf.bytesize)
-        @handler.respond(method, target, headers, body, out, nil)
+        rest = buf.byteslice(body_start + length, buf.bytesize)
+        @parsed = ParsedRequest.new(method, target, headers, body, nil, Server.close_requested?(headers))
+        return rest
+      end
+    end
+
+    # Serves every complete request (head plus Content-Length body) in buf, appending
+    # the responses to out. Returns the bytes of an unfinished request, or nil when
+    # the connection must close. It stops after a response whose file must be streamed
+    # (@file), returning the bytes after it.
+    def drain(fd, buf, out)
+      loop do
+        buf = parse_one(fd, buf, out)
+        req = @parsed
+        return buf if req.nil?
+        @parsed = nil
+        @handler.respond(req.method, req.target, req.headers, req.body, out, req.body_path)
+        File.delete(req.body_path) if req.body_path && File.exist?(req.body_path)
         @file = @handler.file_to_send
         @upgrade = @handler.upgrade_to if @handler.respond_to?(:upgrade_to)
         return buf if @upgrade
-        return nil if Server.close_requested?(headers)
+        return nil if req.close_conn
         return buf if @file
       end
     end
 
-    # Serves what arrived on fd: drains it, writes the responses, streams any file
-    # response, and drains again after it. Returns the bytes kept for later, or nil when
-    # the connection must close.
-    def serve_bytes(net, fd, data)
+    # Serves what arrived on fd: drains it, writes responses non-blockingly, streams any
+    # file response, and drains again after it. Returns the bytes kept for later, or nil
+    # when the connection must close.
+    def serve_bytes(net, fd, data, now)
       out = +""
       rest = drain(fd, data, out)
       ok = true
       while true
-        ok = net.write(fd, out) if ok && !out.empty?
         file = @file
         @file = nil
-        ok = stream_file(net, fd, file) if ok && file
-        break unless ok && file && rest && !rest.empty?
+        close_after = rest.nil?
+        ok = write_response(net, fd, out, file, close_after, now) if ok && (!out.empty? || file)
+        break unless ok
+        break if @upgrade # its 101 may still be draining; frames queue behind it
+        # If bytes or a file are still draining, keep remaining pipelined bytes until writable.
+        return rest || "" if @writers.key?(fd)
+        break unless file && rest && !rest.empty?
         out = +""
         rest = drain(fd, rest, out)
       end
       upgrade = @upgrade
       @upgrade = nil
       if ok && upgrade
-        socket = WebSocket::Connection.new(net, fd, upgrade)
+        socket = WebSocket::Connection.new(ServerWriter.new(self, net), fd, upgrade)
         @websockets[fd] = socket
         socket.open
         socket.receive(rest) if rest && !rest.empty?
@@ -263,18 +406,108 @@ class Road
       nil
     end
 
-    # Sends the file at path a chunk at a time. False when the client went away.
-    def stream_file(net, fd, path)
-      source = Road::Chunks.new("", path, true) # each chunk is written before the next read
-      while (chunk = source.read)
-        if @stopping
-          left = @stop_at - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          return false if left <= 0
-          net.write_wait = left
-        end
-        return false unless net.write(fd, chunk)
+    # Writes a response (and optional file) non-blockingly. Returns false when the peer
+    # went away or the connection should close immediately.
+    def write_response(net, fd, bytes, file, close_after, now)
+      writer = @writers[fd]
+      if writer.nil? && file.nil? && !bytes.empty?
+        n = net.try_write(fd, bytes)
+        return false if n < 0
+        return true if n == bytes.bytesize
+        writer = Outbox.new(now)
+        writer.push(bytes, n)
+        writer.close_after = close_after
+        @writers[fd] = writer
+        net.watch_write(fd)
+        return true
       end
+      if writer.nil?
+        writer = Outbox.new(now)
+        writer.push(bytes)
+        writer.file = Road::Chunks.new("", file, true) if file
+        writer.close_after = close_after
+        state = writer.flush(net, fd, now)
+        if state == :closed
+          writer.discard
+          return false
+        end
+        if state == :more
+          @writers[fd] = writer
+          net.watch_write(fd)
+        end
+        return true
+      end
+      writer.push(bytes)
+      writer.file = Road::Chunks.new("", file, true) if file
+      writer.close_after = true if close_after
       true
+    end
+
+    # Non-blocking write for WebSocket frames: fast path sends immediately; partial or
+    # EAGAIN writes queue in @writers[fd] up to Outbox::MAX_BUFFER.
+    def write_nonblock(net, fd, str)
+      return true if str.empty?
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      writer = @writers[fd]
+      if writer.nil?
+        n = net.try_write(fd, str)
+        return false if n < 0
+        return true if n == str.bytesize
+        writer = Outbox.new(now)
+        return false unless writer.append(str, n)
+        @writers[fd] = writer
+        net.watch_write(fd)
+        return true
+      end
+      writer.append(str)
+    end
+
+    # Advances the pending outbox for fd. Returns :more (still draining), :close (must
+    # close connection), :ws_open (WebSocket drained and stays open), or :drained (HTTP
+    # response/file finished and connection is ready for pipelined input or shutdown).
+    def flush_outbox(net, seen, fd, now)
+      writer = @writers[fd]
+      return :more unless writer
+      state = writer.flush(net, fd, now)
+      return :close if state == :closed
+      seen[fd] = writer.since if seen.key?(fd) && writer.since > seen[fd]
+      return :more if state == :more
+      @writers.delete(fd)
+      net.unwatch_write(fd)
+      return :close if writer.close_after
+      socket = @websockets[fd]
+      return socket.closed? ? :close : :ws_open if socket
+      :drained
+    end
+
+    # Continues flushing a connection that became writable.
+    def flush_writer(net, bufs, seen, fd, now)
+      outcome = flush_outbox(net, seen, fd, now)
+      if outcome == :close
+        close_conn(net, bufs, seen, fd)
+        return
+      end
+      return unless outcome == :drained
+      pending = bufs[fd]
+      if pending && !pending.empty?
+        rest = serve_bytes(net, fd, pending, now)
+        if rest.nil? || (@half_closed.key?(fd) && !@writers.key?(fd)) ||
+           (@stopping && rest.empty? && !@spools.key?(fd) && !@writers.key?(fd) && !@websockets.key?(fd))
+          close_conn(net, bufs, seen, fd)
+        else
+          bufs[fd] = rest.empty? ? "" : rest.dup
+        end
+      elsif @half_closed.key?(fd) || (@stopping && !@spools.key?(fd))
+        close_conn(net, bufs, seen, fd)
+      end
+    end
+
+    # The client will send nothing more but may still read: answer what it asked for
+    # before closing, as after shutdown(SHUT_WR).
+    def half_close(net, fd)
+      return if @half_closed.key?(fd)
+      @half_closed[fd] = true
+      net.unwatch_read(fd)
     end
 
     def reject(out, response)
@@ -322,6 +555,10 @@ class Road
           sweep_idle(net, bufs, seen, now)
           next_sweep = now + tick
         end
+        writable = net.writable
+        unless writable.empty?
+          writable.each { |fd| flush_writer(net, bufs, seen, fd, now) }
+        end
         ready.each do |fd|
           if fd == @inbox
             read_inbox(net)
@@ -344,16 +581,29 @@ class Road
           seen[fd] = now
           chunk = net.read(fd)
           next if chunk == ""
+          if chunk.nil? && @writers.key?(fd) && !@websockets.key?(fd)
+            half_close(net, fd)
+            next
+          end
           rest = nil
           if chunk
             pending = bufs[fd]
             if @websockets.key?(fd)
               rest = websocket_bytes(@websockets[fd], chunk)
+            elsif @writers.key?(fd)
+              # Hold pipelined input until the current response/file finishes draining,
+              # closing connections that flood past @pipeline_limit.
+              if @writers[fd].close_after
+                rest = ""
+              else
+                next_buf = pending.empty? ? chunk : pending + chunk
+                rest = next_buf.bytesize > @pipeline_limit ? nil : next_buf
+              end
             else
-              rest = serve_bytes(net, fd, pending.empty? ? chunk : pending + chunk)
+              rest = serve_bytes(net, fd, pending.empty? ? chunk : pending + chunk, now)
             end
           end
-          if rest.nil? || (@stopping && rest.empty? && !@spools.key?(fd) && !@websockets.key?(fd))
+          if rest.nil? || (@stopping && rest.empty? && !@spools.key?(fd) && !@writers.key?(fd) && !@websockets.key?(fd))
             close_conn(net, bufs, seen, fd) # while stopping, a connection closes after its last response
           else
             # A transport may reuse its read buffer, and rest can be that buffer or a
@@ -401,6 +651,14 @@ class Road
       @tick_at = due if due > 0 && (@tick_at <= 0 || due < @tick_at)
     end
 
+    # Sends a 1001 close to any WebSocket on fd and returns true when fd is idle enough
+    # to close immediately at SIGTERM.
+    def stop_connection_idle?(fd, buf)
+      socket = @websockets[fd]
+      socket.close(1001) if socket && !socket.closed?
+      !socket.nil? || (buf.empty? && !@spools.key?(fd) && !@writers.key?(fd))
+    end
+
     # Stops accepting and closes what is idle: keep-alive connections with no request
     # under way, and WebSockets (after a 1001 close). Connections in the middle of a
     # request stay until it is answered or the deadline passes.
@@ -409,11 +667,7 @@ class Road
       server.close rescue nil
       net.write_wait = @shutdown_timeout
       idle = []
-      bufs.each do |fd, buf|
-        socket = @websockets[fd]
-        socket.close(1001) if socket && !socket.closed?
-        idle << fd if socket || (buf.empty? && !@spools.key?(fd))
-      end
+      bufs.each { |fd, buf| idle << fd if stop_connection_idle?(fd, buf) }
       idle.each { |fd| close_conn(net, bufs, seen, fd) }
     end
 
@@ -436,6 +690,9 @@ class Road
       socket = @websockets.delete(fd)
       spool = @spools.delete(fd)
       spool&.discard
+      writer = @writers.delete(fd)
+      writer&.discard
+      @half_closed.delete(fd)
       bufs.delete(fd)
       seen.delete(fd)
       net.close(fd)
@@ -444,17 +701,20 @@ class Road
       warn "websocket close: #{error.class}: #{error.message}"
     end
 
-    # Closes every client connection idle for at least @idle_timeout seconds.
+    # True when fd has stalled on a write for WRITE_STALL seconds, expired as a WebSocket,
+    # or sat idle for @idle_timeout seconds.
+    def connection_expired?(fd, last, now)
+      writer = @writers[fd]
+      return true if writer && now - writer.since >= WRITE_STALL
+      socket = @websockets[fd]
+      socket ? socket.expired?(now, last) : now - last >= @idle_timeout
+    end
+
+    # Closes every client connection idle for at least @idle_timeout seconds, or stalled
+    # on a write for at least WRITE_STALL seconds.
     def sweep_idle(net, bufs, seen, now)
       idle = []
-      seen.each do |fd, last|
-        socket = @websockets[fd]
-        if socket
-          idle << fd if socket.expired?(now, last)
-        else
-          idle << fd if now - last >= @idle_timeout
-        end
-      end
+      seen.each { |fd, last| idle << fd if connection_expired?(fd, last, now) }
       idle.each { |fd| close_conn(net, bufs, seen, fd) }
     end
 
@@ -466,7 +726,7 @@ class Road
     def run
       server = TCPServer.new(@host, @port)
       server.listen(BACKLOG)
-      $stdout.puts "listening on #{@host}:#{@port} workers=#{@workers} engine=#{RUBY_ENGINE}"
+      $stdout.puts "listening on #{@host}:#{@port} workers=#{@workers}#{@threads > 0 ? " threads=#{@threads}" : ""} engine=#{RUBY_ENGINE}"
       $stdout.flush
       if @workers > 1 || !@jobs.empty?
         pids = []
@@ -555,7 +815,15 @@ class Road
         @inbox = @inboxes[index]
         Road::BROADCAST.join(@outboxes, index)
       end
-      event_loop(server)
+      if @threads > 0
+        threaded_event_loop(server)
+      else
+        event_loop(server)
+      end
+    end
+
+    def threaded_event_loop(_server)
+      raise ArgumentError, "THREADS=#{@threads} requires `require \"road/threads\"`"
     end
 
     # True in a forked process whose parent has died (SIGKILL, an OOM kill): it would
@@ -572,6 +840,9 @@ class Road
       @stop_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @shutdown_timeout
       @stopping = true
       @net&.wake(@stop_at)
+      wake_loop
     end
+
+    def wake_loop = nil
   end
 end

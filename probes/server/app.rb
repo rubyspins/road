@@ -10,6 +10,10 @@ class LimitsApp < Road
     text "Hello, #{name}!"
   end
 
+  get "/big/:mb" do |mb|
+    text "x" * (mb.to_i * 1024 * 1024)
+  end
+
   post "/echo" do
     text "#{body.bytesize} bytes"
   end

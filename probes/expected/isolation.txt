@@ -1,0 +1,28 @@
+ok   other app during park: status
+ok   other app during park: body
+ok   other app during park: headers
+ok   other app during park: no cookies
+ok   parked request: body
+ok   parked request: headers
+ok   parked request: own cookies
+ok   same route during park: body
+ok   same route during park: header
+ok   same route after park: body
+ok   same route after park: header
+ok   sessions stay apart
+ok   session cookie survives overlap
+ok   catalog ignores accounts session
+ok   nested call: outer keeps its context
+ok   nested call during park
+ok   parked request after nested call
+ok   eight overlapping requests
+ok   observer balanced under overlap
+ok   sqlite sessions login overlap
+ok   sqlite sessions read overlap
+ok   sqlite pool concurrent queries
+ok   sqlite pool per-thread connections
+ok   sqlite pool closed
+ok   later request: body
+ok   later request: headers
+ok   not dispatching on main thread
+native isolation: all checks passed
