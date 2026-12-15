@@ -9,6 +9,7 @@
 #   road views [--check] [VIEWS_DIR] [OUT.rb]  views/**/*.erb into views.rb, as road-views does
 #   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
 #   road test                                 the app's bin/check (CRuby, then native with SPINEL_ROOT)
+#   road setup [--dry-run]                    install the pinned Spinel compiler into the user cache
 #   road doctor                               Ruby, gems, the compiler pin and tools: ok, or what is missing
 #   road help [COMMAND]
 #
@@ -23,6 +24,7 @@ require_relative "../lib/road/paths_command"
 require_relative "../lib/road/i18n_command"
 require_relative "../lib/road/dev_server"
 require_relative "../lib/road/toolchain"
+require_relative "../lib/road/setup_command"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -76,6 +78,7 @@ module RoadCommand
       road test
         Runs the app's bin/check in the app's directory and exits with its status.
     TEXT
+    "setup" => Road::SetupCommand.help("road setup"),
     "doctor" => <<~TEXT,
       road doctor
         Checks Ruby, the road, spin-off, rack and puma gems, a Spinel checkout at
@@ -99,6 +102,7 @@ module RoadCommand
     when "server" then Road::DevServer.run_cli(argv, "road server")
     when "build" then build(argv)
     when "test" then test_app(argv)
+    when "setup" then Road::SetupCommand.run(argv, "road setup")
     when "doctor" then doctor(argv)
     when nil, "help", "-h", "--help" then help(argv.first)
     when "-v", "--version"
@@ -430,4 +434,10 @@ module RoadCommand
   end
 end
 
-exit RoadCommand.main(ARGV.dup)
+begin
+  exit RoadCommand.main(ARGV.dup)
+rescue Interrupt
+  exit 130
+rescue SignalException => e
+  exit 128 + e.signo
+end
