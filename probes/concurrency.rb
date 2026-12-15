@@ -79,6 +79,28 @@ class ConcurrencyApp < Road
     n = Road.broadcast("room", query["msg"].to_s)
     text "broadcast=#{n}"
   end
+
+  get "/sse" do
+    events(keep_alive: 0) do |socket|
+      socket.subscribe("sse_room")
+      socket.send_event("ready", id: "0")
+    end
+  end
+
+  post "/say_sse" do
+    n = Road.broadcast("sse_room", query["msg"].to_s, event: "note", id: "7")
+    text "broadcast=#{n}"
+  end
+
+  get "/stream_slow" do
+    stream("text/plain") do |out|
+      out << "part1\n"
+      sleep 0.25
+      out << "part2\n"
+      sleep 0.25
+      out << "part3\n"
+    end
+  end
 end
 
 Road::Server.from_env(ConcurrencyApp.handler).run

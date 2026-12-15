@@ -101,6 +101,20 @@ def ws_text(sock)
   opcode == 129 ? payload : ws_text(sock)
 end
 
+def read_chunk(sock)
+  line = sock.gets("\r\n")
+  return [:eof, nil] if line.nil?
+  size = line.strip.to_i(16)
+  if size == 0
+    crlf = sock.read(2)
+    return [crlf == "\r\n" ? :end : :eof, ""]
+  end
+  data = sock.read(size)
+  crlf = sock.read(2)
+  return [:eof, nil] if data.nil? || data.bytesize < size || crlf != "\r\n"
+  [:data, data]
+end
+
 [TMP_DIR, SAVE_DIR, MARK_DIR].each { |dir| FileUtils.rm_rf(dir) && FileUtils.mkdir_p(dir) }
 File.binwrite(File.join(SAVE_DIR, "big.bin"), Random.new(42).bytes(3 * 1024 * 1024))
 
@@ -203,6 +217,39 @@ Timeout.timeout(5) do
   check "websocket broadcast from pool", "ready=#{ready_msg} pub=#{body_of(pub)} heard=#{heard}"
 end
 ws.close
+
+# 7b. SSE receives Road.broadcast (with event/id) from a pool thread and cleans up on close.
+sse = TCPSocket.new("127.0.0.1", PORT)
+sse.write("GET /sse HTTP/1.1\r\nHost: x\r\n\r\n")
+Timeout.timeout(5) do
+  nil while (line = sse.gets) && line != "\r\n"
+  _, init_ev = read_chunk(sse)
+  pub = exchange("POST /say_sse?msg=from-pool HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+  _, pushed = read_chunk(sse)
+  sse.close
+  wait_until(3) { body_of(exchange("POST /say_sse?msg=after HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")) == "broadcast=0" }
+  after_pub = body_of(exchange("POST /say_sse?msg=after HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+  check "sse broadcast from pool", "init=#{init_ev == "id: 0\ndata: ready\n\n"} pub=#{body_of(pub)} heard=#{pushed == "id: 7\nevent: note\ndata: from-pool\n\n"} after=#{after_pub}"
+end
+
+# 7c. Slow stream runs on a pool thread without blocking fast requests; keep-alive works after.
+st_sock = TCPSocket.new("127.0.0.1", PORT)
+st_sock.write("GET /stream_slow HTTP/1.1\r\nHost: x\r\n\r\n")
+Timeout.timeout(5) do
+  nil while (line = st_sock.gets) && line != "\r\n"
+  _, p1 = read_chunk(st_sock)
+  t0 = now
+  fast_s = 10.times.count { body_of(get("/fast/stream")) == "fast stream" }
+  elapsed_s = now - t0
+  _, p2 = read_chunk(st_sock)
+  _, p3 = read_chunk(st_sock)
+  end_k, = read_chunk(st_sock)
+  st_sock.write("GET /fast/after_stream HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+  ka_out = st_sock.read
+  st_sock.close
+  check "slow stream with pool: fast route unaffected",
+        "ok=#{fast_s}/10 fast=#{elapsed_s < 0.4} parts=#{[p1, p2, p3].join.tr("\n", ",")} end=#{end_k == :end} ka=#{body_of(ka_out) == "fast after_stream"}"
+end
 
 # 8. Spooled upload alongside a slow request leaves zero temp files.
 data = Random.new(99).bytes(50_000)

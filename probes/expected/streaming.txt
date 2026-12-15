@@ -1,0 +1,12 @@
+http11 chunked ok: bytes=5017 after=ran cookie_saved=true
+keep-alive after stream ok: exported=yes
+params in stream ok: n=5 a=1
+HEAD ok: block_ran=false keep_alive=true
+http10 raw stream ok: bytes=5017 connection=close
+incremental delivery ok: first=first second=second
+etag ok: miss=200 hit=304 runs=1
+mid-stream error ok: complete=false ensure=1 logged=true
+vanished client ok: ensure=1
+slow client ok: ensure=1
+shutdown short stream ok: complete=true exit=0
+shutdown long stream ok: complete=false ensure=true exit=0
