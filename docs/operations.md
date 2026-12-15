@@ -188,7 +188,7 @@ Argon2id (`Road::Password.use(:argon2id)`, OWASP `m=19456` KiB / 19 MiB, `t=2`, 
 
 - **Availability:** Argon2id delegates to OpenSSL 3.2+ (`EVP_KDF_fetch("ARGON2ID")`) with
   no compiler pin change. Debian 13 (OpenSSL 3.5) and macOS Homebrew `openssl@3` (3.6+)
-  support it natively and on CRuby (via `fiddle`); Ubuntu 24.04 (OpenSSL 3.0) and LibreSSL
+  support it natively and on CRuby (via `fiddle`: add `gem "fiddle"` to the Gemfile on Ruby 4.0, which no longer ships it by default); Ubuntu 24.04 (OpenSSL 3.0) and LibreSSL
   do not (CRuby can still add `gem "argon2"`). Apps build on older OpenSSL and PBKDF2
   keeps working; calling `Road::Password.use(:argon2id)` on an unsupported host fails at
   boot with `Road::Password::UnsupportedError` instead of downgrading.

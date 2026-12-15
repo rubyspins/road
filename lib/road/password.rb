@@ -112,7 +112,8 @@ class Road
       return true if available
       raise UnsupportedError,
             "Argon2id is unavailable: requires OpenSSL 3.2+ (EVP_KDF ARGON2ID, e.g. Debian 13 or Homebrew openssl@3) " \
-            "natively, and OpenSSL 3.2+ (with fiddle) or gem \"argon2\" on CRuby"
+            "natively; on CRuby, OpenSSL 3.2+ with gem \"fiddle\" in the Gemfile (Ruby 4.0 no longer ships it by default) " \
+            "or gem \"argon2\""
     end
 
     def self.digest(password, algorithm: nil, iterations: nil, memory: nil, parallelism: nil)
