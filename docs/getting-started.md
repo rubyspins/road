@@ -23,7 +23,7 @@ Each package names its commit: `bin/package` in each repository builds the commi
 as `VERSION.N.gSHA` (main's VERSION ends in `.dev`), with the same bytes every time, and
 prints its sha256. A release version is built only from its tag. A bare `gem "road"`
 prefers a release to a `.dev` package, so name the version. The release tags still work
-as git sources: `gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.5.2"`.
+as git sources: `gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.6.0"`.
 
 Once published, the same pair is `gem "road", "~> 0.5"` and
 `gem "spin-off", ">= 0.8.3", "< 0.9"`. Older releases fall short natively: before 0.8.3

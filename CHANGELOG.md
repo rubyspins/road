@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
 ### Changed
 
 - `road build` and `road-build` give the compiler 180 seconds by default instead of 30 (Desk review task 05): a first build of Workshop Desk on two vCPUs exceeded 30 s and passed with `--timeout 180`. `--timeout SECONDS` must be a whole number of at least 1; a missing, zero, negative or fractional value exits 2 with the usage instead of a Ruby backtrace or an instant timeout. A timeout, a compiler error and an interrupted build (Ctrl-C, SIGTERM) now all kill the compiler's whole process group and remove the partial `OUTPUT.new`, and leave an existing `OUTPUT` untouched; before, a failed compile left `OUTPUT.new` behind and an interrupt could leave the C compiler running. The timeout message names what was kept and the retry (`--timeout 360`). `bin/probe` keeps its own 30 s per probe (60 s for every probe on hosted GitHub Linux runners, whose speed varies too much for 30 s). Probe: `probes/tools/build_timeout.rb` (fake compilers: slow success, a 1 s timeout with a grandchild, failure, no output, SIGTERM and SIGINT, bad values on both spellings).
@@ -279,7 +281,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/shogi-dojo/road/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/shogi-dojo/road/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/shogi-dojo/road/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/shogi-dojo/road/compare/v0.4.3...v0.5.0
