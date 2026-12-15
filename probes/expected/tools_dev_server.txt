@@ -1,0 +1,10 @@
+missing entry: code=1 err=true
+bad port: code=2 err=true
+bad flag: code=2 err=true
+boot ready: true
+v1: 200 v1
+syntax error kept previous: true
+during syntax error: 200 v1
+reloaded: true
+v2: 200 v2
+shutdown: exit=0 port_closed=true
