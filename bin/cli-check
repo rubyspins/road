@@ -22,7 +22,9 @@
 #   7. road views and road-views from the installed gem write the same bytes (UTF-8, a
 #      path with spaces, a custom module and output), --check fails on a stale file
 #      without writing and passes after regenerating, invalid ERB and a missing directory
-#      fail without writing, and the generated views render the same on CRuby and natively.
+#      fail without writing, and the generated views render the same on CRuby and natively;
+#   8. road paths, road i18n (with --check and CRuby/native parity) and road server
+#      (readiness, HTTP response and clean SIGTERM shutdown) from the installed gem.
 #
 # Prints a transcript and exits non-zero on the first failure; the scratch directory is kept.
 set -euo pipefail
@@ -235,4 +237,60 @@ diff "$WORK/views-ruby.txt" "$WORK/views-native.txt" || fail "the views render d
 sed 's/^/    /' "$WORK/views-ruby.txt"
 echo "  views render the same on CRuby and natively"
 rm -rf "$APP/views" "$APP/views.rb" "$APP/out dir" "$APP/views_smoke.rb"
+
+echo "== 8. road paths, road i18n and road server"
+mkdir -p "$APP/out dir" "$APP/locales"
+cat > "$APP/named_routes.rb" <<'RUBY'
+require "road"
+class NamedDemoApp < Road
+  get "/books", as: :books do text "books" end
+  get "/books/:id(int)", as: :book do |id| text id.to_s end
+end
+RUBY
+expect_status 0 "road paths" road_in_app paths --app NamedDemoApp --module DemoPaths named_routes.rb "out dir/demo paths.rb"
+expect_status 0 "road paths --check" road_in_app paths --check --app NamedDemoApp --module DemoPaths named_routes.rb "out dir/demo paths.rb"
+printf '# stale\n' > "$APP/out dir/demo paths.rb"
+expect_status 1 "road paths --check stale" road_in_app paths --check --app NamedDemoApp --module DemoPaths named_routes.rb "out dir/demo paths.rb"
+expect_status 0 "road paths regenerate" road_in_app paths --app NamedDemoApp --module DemoPaths named_routes.rb "out dir/demo paths.rb"
+cat > "$APP/paths_smoke.rb" <<'RUBY'
+require_relative "out dir/demo paths"
+puts DemoPaths.book_path(7, "q" => "a+b &雪")
+RUBY
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby paths_smoke.rb > "$WORK/paths-ruby.txt") || fail "paths do not run on CRuby"
+road_in_app build paths_smoke.rb -o build/paths_smoke > "$WORK/paths-build.txt" 2>&1 || { cat "$WORK/paths-build.txt"; fail "paths do not compile"; }
+(cd "$APP" && build/paths_smoke > "$WORK/paths-native.txt") || fail "native paths do not run"
+diff "$WORK/paths-ruby.txt" "$WORK/paths-native.txt" || fail "paths differ natively"
+echo "  road paths identical on CRuby and native: $(cat "$WORK/paths-ruby.txt")"
+
+printf '%s\n' '{"cart":{"items":{"one":"%{count} item","other":"%{count} items"}}}' > "$APP/locales/en.json"
+printf '%s\n' '{"cart":{"items":{"other":"%{count}点"}}}' > "$APP/locales/ja.json"
+printf '%s\n' '{"cart":{"items":{"one":"%{count} товар","few":"%{count} товари","many":"%{count} товарів","other":"%{count} товару"}}}' > "$APP/locales/uk.json"
+expect_status 0 "road i18n" road_in_app i18n
+expect_status 0 "road i18n --check" road_in_app i18n --check
+printf '%s\n' '{"cart":{"items":{"one":"1 item","other":"%{count} items"}}}' > "$APP/locales/en.json"
+expect_status 1 "road i18n --check stale" road_in_app i18n --check
+grep -q 'stale (changed: en.json)' "$WORK/out.txt" || fail "road i18n --check did not report en.json"
+expect_status 0 "road i18n regenerate" road_in_app i18n
+cat > "$APP/i18n_smoke.rb" <<'RUBY'
+require "road/i18n"
+require_relative "locales"
+i18n = Road::I18n.new(Locales, default_locale: "en")
+puts "#{i18n.t("cart.items", locale: "en", count: 2)} | #{i18n.t("cart.items", locale: "ja", count: 2)} | #{i18n.t("cart.items", locale: "uk", count: 3)}"
+RUBY
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby i18n_smoke.rb > "$WORK/i18n-ruby.txt") || fail "i18n does not run on CRuby"
+road_in_app build i18n_smoke.rb -o build/i18n_smoke > "$WORK/i18n-build.txt" 2>&1 || { cat "$WORK/i18n-build.txt"; fail "i18n does not compile"; }
+(cd "$APP" && build/i18n_smoke > "$WORK/i18n-native.txt") || fail "native i18n does not run"
+diff "$WORK/i18n-ruby.txt" "$WORK/i18n-native.txt" || fail "i18n differs natively"
+echo "  road i18n identical on CRuby and native: $(cat "$WORK/i18n-ruby.txt")"
+
+dev_port=$(free_port)
+(cd "$APP" && BOOKSTORE_DB="$WORK/rack.sqlite3" BUNDLE_APP_CONFIG="$APP/.bundle" exec bundle exec road server --port "$dev_port" --poll 0.05 > "$WORK/dev-server.log" 2>&1) &
+DEV_PID=$!
+wait_port "$dev_port"
+grep -q "listening on http://127.0.0.1:$dev_port" "$WORK/dev-server.log" || fail "road server did not print readiness URL"
+dev_res=$(request "$dev_port" GET /items/1)
+echo "  road server response: $dev_res"
+kill -TERM "$DEV_PID" 2> /dev/null || true
+wait "$DEV_PID" || fail "road server did not exit 0 on SIGTERM"
+rm -rf "$APP/named_routes.rb" "$APP/out dir" "$APP/paths_smoke.rb" "$APP/locales" "$APP/locales.rb" "$APP/i18n_smoke.rb"
 echo "cli-check: all checks pass"

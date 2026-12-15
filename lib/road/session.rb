@@ -110,6 +110,8 @@ class Road
 
     def csrf_tag = %(<input type="hidden" name="#{CSRF_FIELD}" value="#{csrf_token}">)
 
+    def current_csrf_token = CURRENT.store == NO_SESSIONS ? nil : csrf_token
+
     def verify_csrf!
       return if SAFE_METHODS.include?(request_method)
       expected = session[CSRF_FIELD]

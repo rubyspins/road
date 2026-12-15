@@ -1,0 +1,38 @@
+en 0: no items
+en 1: 1 item
+en 2: 2 items
+en 5: 5 items
+en 21: 21 items
+ja 0: 0点
+ja 1: 1点
+ja 2: 2点
+ja 5: 5点
+uk 0: 0 товарів
+uk 1: 1 товар
+uk 2: 2 товари
+uk 3: 3 товари
+uk 4: 4 товари
+uk 5: 5 товарів
+uk 11: 11 товарів
+uk 12: 12 товарів
+uk 14: 14 товарів
+uk 21: 21 товар
+uk 22: 22 товари
+uk 25: 25 товарів
+uk 101: 101 товар
+uk 111: 111 товарів
+uk 1.5: 1.5 товару
+uk-UA 2: 2 товари
+hostile interp: %{b} and SECRET
+html escaped: Hello, &lt;script&gt;!
+default option: Fallback ok
+http default: 200 en: 2 items
+http uk-UA: 200 uk: 3 товари
+http ja preferred: 200 ja: 4点
+http uk q=0 falls to ja: 200 こんにちは、Adaさん！
+http malformed falls to en: 200 en: 1 item
+http missing key in ja falls back to en: 200 English fallback
+http request without header stays default: 200 Hello, Grace!
+missing key: Road::I18n::MissingTranslation: missing translation "nope" for locale "en"
+missing count: ArgumentError: translation "cart.items" requires count:
+missing var: Road::I18n::MissingInterpolation: missing interpolation argument %{name} for "greeting"

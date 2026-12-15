@@ -1,0 +1,15 @@
+missing accept: 200 ct=text/html; charset=utf-8 vary=Accept body=<p>item 7</p>
+browser accept: 200 ct=text/html; charset=utf-8 vary=Accept body=<p>item 7</p>
+json preferred: 200 ct=application/json vary=Accept body={"id":7}
+tie keeps server order: 200 ct=text/html; charset=utf-8 vary=Accept body=<p>item 7</p>
+wildcard: 200 ct=text/html; charset=utf-8 vary=Accept body=<p>item 7</p>
+type wildcard: 200 ct=application/json vary=Accept body={"id":7}
+q=0 excludes html despite wildcard: 200 ct=application/json vary=Accept body={"id":7}
+q=0 excludes all: 406 ct=text/plain vary=Accept body=Not Acceptable
+only unsupported type: 406 ct=text/plain vary=Accept body=Not Acceptable
+malformed header: 406 ct=text/plain vary=Accept body=Not Acceptable
+valid beside malformed: 200 ct=application/json vary=Accept body={"id":7}
+extra param specificity: 200 ct=text/html; charset=utf-8 vary=Accept body=<p>item 7</p>
+hostile huge header: 406 ct=text/plain vary=Accept body=Not Acceptable
+vary merge: 200 vary=Origin, Accept body=ok
+plain route: 200 vary=nil body=no negotiation

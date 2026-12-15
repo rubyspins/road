@@ -1,0 +1,7 @@
+missing check: code=1 err=true
+generate: code=0 out=true has_uk=true
+current check: code=0 out=true
+stale check: code=1 names_en=true
+missing other plural: code=1 err=true
+invalid json: code=1 err=true
+bad locale name: code=1 err=true

@@ -14,9 +14,9 @@ ok
 <header><a href="/">Board</a></header>
 <main><h1>Board</h1>
 <form method="post" action="/posts">
-  <p><input name="title" placeholder="Title" value=""></p>
-  <p><textarea name="body" rows="3" placeholder="Say something"></textarea></p>
-  <p><button>Post</button></p>
+  <p><input type="text" id="title" name="title" value="" placeholder="Title"></p>
+  <p><textarea id="body" name="body" rows="3" placeholder="Say something"></textarea></p>
+  <p><button type="submit">Post</button></p>
 </form>
 <article><h2><a href="/posts/25">Post 25</a></h2><small>2023-11-14 22:13 UTC</small></article>
 <article><h2><a href="/posts/24">Post 24</a></h2><small>2023-11-14 22:13 UTC</small></article>
@@ -126,10 +126,10 @@ ok
 <header><a href="/">Board</a></header>
 <main><h1>Board</h1>
 <form method="post" action="/posts">
-  <p class="error">Title and body are required.</p>
-  <p><input name="title" placeholder="Title" value=""></p>
-  <p><textarea name="body" rows="3" placeholder="Say something">x</textarea></p>
-  <p><button>Post</button></p>
+  <ul class="error" role="alert"><li>Title and body are required.</li></ul>
+  <p><input type="text" id="title" name="title" value="" placeholder="Title"></p>
+  <p><textarea id="body" name="body" rows="3" placeholder="Say something">x</textarea></p>
+  <p><button type="submit">Post</button></p>
 </form>
 <article><h2><a href="/posts/26">&lt;script&gt;alert(1)&lt;/script&gt;</a></h2><small>2027-01-15 08:00 UTC</small></article>
 <article><h2><a href="/posts/25">Post 25</a></h2><small>2023-11-14 22:13 UTC</small></article>
@@ -167,10 +167,10 @@ ok
 <header><a href="/">Board</a></header>
 <main><h1>Board</h1>
 <form method="post" action="/posts">
-  <p class="error">Title and body are required.</p>
-  <p><input name="title" placeholder="Title" value=""></p>
-  <p><textarea name="body" rows="3" placeholder="Say something"></textarea></p>
-  <p><button>Post</button></p>
+  <ul class="error" role="alert"><li>Title and body are required.</li></ul>
+  <p><input type="text" id="title" name="title" value="" placeholder="Title"></p>
+  <p><textarea id="body" name="body" rows="3" placeholder="Say something"></textarea></p>
+  <p><button type="submit">Post</button></p>
 </form>
 <article><h2><a href="/posts/26">&lt;script&gt;alert(1)&lt;/script&gt;</a></h2><small>2027-01-15 08:00 UTC</small></article>
 <article><h2><a href="/posts/25">Post 25</a></h2><small>2023-11-14 22:13 UTC</small></article>

@@ -1082,19 +1082,31 @@ end
   # An action and the names of the path parameters it receives, in order. method and
   # pattern are kept so mount can add the route to another app.
   class Route
-    attr_reader :method, :pattern, :param_names, :action, :max_body
+    attr_reader :method, :pattern, :param_names, :action, :max_body, :name, :slots, :ints, :source_pattern
 
-    def initialize(method, pattern, param_names, action, ints = [], max_body = -1)
+    def initialize(method, pattern, param_names, action, ints = [], max_body = -1, name = nil, slots = nil,
+                   source_pattern = nil)
       @method = method
       @pattern = pattern
       @param_names = param_names
       @action = action
       @ints = ints # positions of :name(int) values, passed to the block as Integers
       @max_body = max_body # bytes; -1: the server's default (MAX_BODY natively)
+      @name = name
+      @slots = slots # nil for plain routes; else maps block arg index -> values index (-1 => nil)
+      @source_pattern = source_pattern
     end
+
+    def declared_pattern = @source_pattern || @pattern
 
     def call(req, values)
       req.route_params(@param_names, values)
+      slots = @slots
+      if slots
+        args = slots.map { |i| i < 0 ? nil : values[i] }
+        @ints.each { |i| args[i] = args[i].to_i unless args[i].nil? }
+        return @action.call(*args)
+      end
       return @action.call(*values) if @ints.empty?
       args = values.dup # params keeps the matched Strings
       @ints.each { |i| args[i] = args[i].to_i }
@@ -1104,7 +1116,7 @@ end
 
   class Node
     attr_reader :children, :routes
-    attr_accessor :param_child, :int_child, :splat_child
+    attr_accessor :param_child, :int_child, :splat_child, :ext_node
 
     def initialize
       @children = {}
@@ -1112,6 +1124,7 @@ end
       @param_child = nil
       @int_child = nil
       @splat_child = nil
+      @ext_node = nil
     end
 
     def child(segment)
@@ -1259,13 +1272,48 @@ end
       end
     end
 
-    def add(method, pattern, action, max_body = -1)
+    def add(method, pattern, action, max_body = -1, name = nil, slots = nil, slot_ints = nil, source_pattern = nil)
+      route_name = nil
+      unless name.nil?
+        route_name = name.to_s
+        unless route_name.match?(/\A[a-z][a-z0-9_]*\z/)
+          raise ArgumentError, "invalid route name #{name.inspect}: use lowercase letters, digits and _"
+        end
+      end
+      if slots.nil? && (expanded = Road.expand_route_patterns(pattern))
+        last = nil
+        expanded.each do |item|
+          last = add_plain(method, item.pattern, action, max_body, route_name, item.slots, item.ints, pattern)
+        end
+        return last
+      end
+      add_plain(method, pattern, action, max_body, route_name, slots, slot_ints, source_pattern)
+    end
+
+    def add_plain(method, pattern, action, max_body, route_name, slots, slot_ints, source_pattern = nil)
       segments = pattern.delete_prefix("/").split("/", -1)
       segments = [] if pattern == "/" || pattern.empty?
       names = []
       ints = []
       node = segments.each_with_index.reduce(@root) do |parent, (segment, i)|
-        if segment.start_with?(":") && segment.end_with?("(int)") && segment.length > 6
+        ext_at = segment.rindex(".:")
+        if ext_at && ext_at > 0 && ext_at < segment.length - 2
+          stem = segment[0, ext_at]
+          ext_name = segment[ext_at + 2, segment.length - ext_at - 2]
+          ext = parent.ext_node ||= Node.new
+          child = if stem.start_with?(":") && stem.end_with?("(int)") && stem.length > 6
+                    ints << names.length
+                    names << stem[1...-5]
+                    ext.int_child ||= Node.new
+                  elsif stem.start_with?(":") && stem.length > 1
+                    names << stem[1..]
+                    ext.param_child ||= Node.new
+                  else
+                    ext.child(stem)
+                  end
+          names << ext_name
+          child
+        elsif segment.start_with?(":") && segment.end_with?("(int)") && segment.length > 6
           ints << names.length
           names << segment[1...-5]
           parent.int_child ||= Node.new
@@ -1280,7 +1328,7 @@ end
           parent.child(segment)
         end
       end
-      route = Route.new(method, pattern, names, action, ints, max_body)
+      route = Route.new(method, pattern, names, action, slot_ints || ints, max_body, route_name, slots, source_pattern)
       @table << route
       node.routes[method] = route
     end
@@ -1419,6 +1467,8 @@ end
           s_obs = ctx.observer
           s_router = ctx.observer_router
           s_out = ctx.request_outcome
+          s_flash = ctx.flash
+          s_locale = ctx.locale
           begin
             run(req, res)
           ensure
@@ -1432,6 +1482,8 @@ end
             ctx.observer = s_obs
             ctx.observer_router = s_router
             ctx.request_outcome = s_out
+            ctx.flash = s_flash
+            ctx.locale = s_locale
           end
         else
           DISPATCHING[0] = true
@@ -1466,6 +1518,8 @@ end
       ctx.session = nil
       ctx.session_id = ""
       ctx.session_account = ""
+      ctx.flash = nil
+      ctx.locale = nil
       defaults(res) unless @default_headers.empty?
       node = find(req.path, values)
       route = route_for(node, req.method)
@@ -1478,14 +1532,20 @@ end
           ctx.observer_router = nil
           begin
             wrapped(0, req, res, node, route, values)
-            protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+            if ctx.session && res.status < 500
+              Road.commit_flash(ctx) if ctx.flash
+              protect(req, res) { store.save_session(ctx) }
+            end
           ensure
             ctx.observer = prev_observer
             ctx.observer_router = prev_router
           end
         else
           wrapped(0, req, res, node, route, values)
-          protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+          if ctx.session && res.status < 500
+            Road.commit_flash(ctx) if ctx.flash
+            protect(req, res) { store.save_session(ctx) }
+          end
         end
       else
         run_observed(sink, ctx, req, res, node, route, values, store)
@@ -1510,6 +1570,7 @@ end
       begin
         wrapped(0, req, res, node, route, values)
         if ctx.session && res.status < 500
+          Road.commit_flash(ctx) if ctx.flash
           protect(req, res) do
             observe_phase(sink, "session.save") { store.save_session(ctx) }
           end
@@ -1826,6 +1887,10 @@ end
         return found if found
         values.pop
       end
+      if (ext = node.ext_node) && segment.include?(".")
+        found = match_ext(ext, segment, segments, i, values)
+        return found if found
+      end
       if node.param_child && !segment.empty?
         values << Road.unescape_path(segment)
         found = match(node.param_child, segments, i + 1, values)
@@ -1833,6 +1898,37 @@ end
         values.pop
       end
       splat(node, segments, i, values)
+    end
+
+    def match_ext(ext, segment, segments, i, values)
+      dot = segment.rindex(".")
+      return nil if dot.nil? || dot == 0 || dot == segment.length - 1
+      stem = segment[0, dot]
+      suffix = Road.unescape_path(segment[dot + 1, segment.length - dot - 1])
+      return nil if suffix.empty?
+      if (static = ext.children[stem])
+        values << suffix
+        found = match(static, segments, i + 1, values)
+        return found if found
+        values.pop
+      end
+      if ext.int_child && Road.digits?(stem)
+        values << stem
+        values << suffix
+        found = match(ext.int_child, segments, i + 1, values)
+        return found if found
+        values.pop
+        values.pop
+      end
+      if ext.param_child && !stem.empty?
+        values << Road.unescape_path(stem)
+        values << suffix
+        found = match(ext.param_child, segments, i + 1, values)
+        return found if found
+        values.pop
+        values.pop
+      end
+      nil
     end
 
     def splat(node, segments, i, values)
@@ -1861,6 +1957,10 @@ end
 
   NO_SESSIONS = SessionStore.new
 
+  def self.commit_flash(_ctx) = nil
+  def self.current_csrf_token = nil
+  def self.expand_route_patterns(_pattern) = nil
+
   # The request in flight and its response; the helpers below reach it through
   # CURRENT without a receiver. A native worker is a single-threaded event loop that
   # serves one request at a time, so there CURRENT is one context per process.
@@ -1868,7 +1968,7 @@ end
     # session_id and session_account belong to server-side stores (road/server_sessions):
     # the cookie's identifier and the account the session was logged in to, "" for none.
     attr_accessor :req, :res, :store, :session, :session_json, :session_id, :session_account,
-                  :observer, :observer_router, :request_outcome, :outer
+                  :observer, :observer_router, :request_outcome, :outer, :flash, :locale
 
     def initialize
       @req = Request.new
@@ -1882,6 +1982,8 @@ end
       @observer_router = nil
       @request_outcome = "ok"
       @outer = nil
+      @flash = nil
+      @locale = nil
     end
   end
 
@@ -1953,6 +2055,16 @@ end
     def outer=(value)
       current.outer = value
     end
+
+    def flash = current.flash
+    def flash=(value)
+      current.flash = value
+    end
+
+    def locale = current.locale
+    def locale=(value)
+      current.locale = value
+    end
   end
 
   CURRENT = ThreadContext.new
@@ -1967,13 +2079,13 @@ end
     # accepts in a request body, instead of the server's default (MAX_BODY natively,
     # none under Rack): post "/upload", max_body: 3 * 1024 * 1024 do ... end. A larger
     # body is answered 413 before any filter or the route runs, on both runtimes.
-    def get(pattern = "", max_body: nil, &action) = router.add("GET", scoped(pattern), action, Road.body_limit(max_body))
-    def post(pattern = "", max_body: nil, &action) = router.add("POST", scoped(pattern), action, Road.body_limit(max_body))
-    def put(pattern = "", max_body: nil, &action) = router.add("PUT", scoped(pattern), action, Road.body_limit(max_body))
-    def patch(pattern = "", max_body: nil, &action) = router.add("PATCH", scoped(pattern), action, Road.body_limit(max_body))
-    def delete(pattern = "", max_body: nil, &action) = router.add("DELETE", scoped(pattern), action, Road.body_limit(max_body))
-    def head(pattern = "", max_body: nil, &action) = router.add("HEAD", scoped(pattern), action, Road.body_limit(max_body))
-    def options(pattern = "", max_body: nil, &action) = router.add("OPTIONS", scoped(pattern), action, Road.body_limit(max_body))
+    def get(pattern = "", max_body: nil, as: nil, &action) = router.add("GET", scoped(pattern), action, Road.body_limit(max_body), as)
+    def post(pattern = "", max_body: nil, as: nil, &action) = router.add("POST", scoped(pattern), action, Road.body_limit(max_body), as)
+    def put(pattern = "", max_body: nil, as: nil, &action) = router.add("PUT", scoped(pattern), action, Road.body_limit(max_body), as)
+    def patch(pattern = "", max_body: nil, as: nil, &action) = router.add("PATCH", scoped(pattern), action, Road.body_limit(max_body), as)
+    def delete(pattern = "", max_body: nil, as: nil, &action) = router.add("DELETE", scoped(pattern), action, Road.body_limit(max_body), as)
+    def head(pattern = "", max_body: nil, as: nil, &action) = router.add("HEAD", scoped(pattern), action, Road.body_limit(max_body), as)
+    def options(pattern = "", max_body: nil, as: nil, &action) = router.add("OPTIONS", scoped(pattern), action, Road.body_limit(max_body), as)
 
     # Nesting, resolved at boot into plain patterns:
     #   on "/posts" do
@@ -1993,7 +2105,9 @@ end
     def mount(prefix, app)
       base = scoped(prefix).delete_suffix("/")
       app.router.table.each do |route|
-        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action, route.max_body)
+        src = route.source_pattern ? Road.join(base, route.source_pattern == "/" ? "" : route.source_pattern) : nil
+        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action,
+                   route.max_body, route.name, route.slots, route.slots ? route.ints : nil, src)
       end
       app.router.around.each { |filter| router.around << filter.under(base) }
       app.router.before.each { |filter| router.before << filter.under(base) }

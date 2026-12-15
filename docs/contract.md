@@ -144,6 +144,12 @@ not undone: use a transaction.
 | `around(prefix = "") { \|req, rest\| ... }` | experimental | both. The first wrapper is outermost. Calling `rest.call` twice runs the inner chain once. An early response skips the inner chain. | [around](../probes/api/around.rb), [HTTP](../probes/around_http.rb), [Rack threads](../probes/rack/around_threads.rb) |
 | `road/worker` (`Road::Worker.new(name, interval:).run { }`: again at once while the block returns true; errors logged; TERM/INT finish the pass and exit 0) | experimental | both | [worker](../probes/worker.rb), [outbox](../examples/outbox/check.rb) (an outbox relay built on it) |
 | `road/threads` (`THREADS=N`, `QUEUE_LIMIT`, bounded pool + 503, per-thread `Road::Context`/observers/`Road::SQLiteSessions`, `Road.thread_id`, `Road::Lock`) | experimental | both | [isolation](../probes/isolation.rb), [concurrency](../probes/concurrency.rb) |
+| `road/flash` (`flash["notice"] = ...`, `flash.now`, `flash.keep`, `flash.discard`: works with cookie and server sessions, preserved on 5xx) | experimental | both | [api/flash](../probes/api/flash.rb) |
+| `road/paths` (`as: :name` on routes, `Road::Paths.generate`/`segment`/`splat`/`with_query`, `road paths [--check]`) | experimental | both (CLI CRuby only) | [api/paths](../probes/api/paths.rb), [tools/paths_command](../probes/tools/paths_command.rb) |
+| `road/forms` (`Road::Form`, `form_for`: escaped labels/fields/errors, automatic CSRF on non-GET when sessions are active, 422 value preservation) | experimental | both | [api/forms](../probes/api/forms.rb) |
+| `road/formats` (`accepts(:html, :json)`: RFC 9110 `Accept` quality negotiation, `Vary: Accept`, 406) | experimental | both | [api/formats](../probes/api/formats.rb) |
+| `road/optional_routes` (optional `(...)` groups and `.:format` suffixes expanded into plain segment-tree routes at boot) | experimental | both | [api/optional_routes](../probes/api/optional_routes.rb) |
+| `road/i18n` (`translations Locales, default:`, `t(key, count:, ...)`, CLDR plurals for `en`/`ja`/`uk`, `road i18n [--check]`) | experimental | both (CLI CRuby only) | [api/i18n](../probes/api/i18n.rb), [tools/i18n_command](../probes/tools/i18n_command.rb) |
 
 ### Instrumentation hooks: experimental, both runtimes
 
@@ -180,7 +186,7 @@ across threads (class instance variables, caches) is not made thread-safe by Roa
 
 | Tool | Level | Check |
 |---|---|---|
-| `road` (new, generate migration, views, build, test, doctor) | experimental in 1.0: generators may grow | `bin/cli-check` |
+| `road` (new, generate migration, views, paths, i18n, server, build, test, doctor) | experimental in 1.0: generators may grow | `bin/cli-check`, [tools/paths_command](../probes/tools/paths_command.rb), [tools/i18n_command](../probes/tools/i18n_command.rb), [tools/dev_server](../probes/tools/dev_server.rb) |
 | `road build` and `road-build` refuse when `config.ru` (beside the entry or at the project root) adds Rack middleware or cannot be checked; `--allow-rack-middleware` builds anyway. `road doctor` warns. config.ru is parsed, never run | stable | [rack/middleware_warning](../probes/rack/middleware_warning.rb), `bin/cli-check` |
 | `road-build ENTRY -o OUT` | stable | `bin/installed-pair`, `bin/starter-check` |
 | `road-views` and `road views [--check] [--module NAME] [VIEWS_DIR] [OUT.rb]`: one parser, the same bytes; VIEWS_DIR defaults to `views`, OUT.rb to `VIEWS_DIR.rb`; `--check` writes nothing and exits 1 on a missing or stale file. Both ship as gem executables | stable | [tools/views_command](../probes/tools/views_command.rb), `bin/probe` (generated/...), `bin/cli-check` |
