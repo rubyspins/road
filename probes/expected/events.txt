@@ -1,0 +1,14 @@
+6 sse streams open
+session saved before first byte: seen=1
+worker responsive with open sse streams: ok
+worker broadcast: every stream heard it
+jobs broadcast: every stream heard it
+last-event-id replay ok
+http10 sse ok
+keep-alive survived idle timeout: comments>=2
+ticks and clean close ok
+validation: {"refused":["bad_event","bad_id","bad_retry"]}
+shutdown sse ok: clean_ends=6 on_close_ran=true exit=0
+head and etag ok: head=200 hit=304 miss=200 opens=1
+events error ok: clean_end=false on_close=1 logged=true
+client disconnect cleanup ok: before=1 after=0

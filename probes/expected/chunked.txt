@@ -1,0 +1,53 @@
+empty chunked: HTTP/1.1 200 OK {"bytes":0,"body":""}
+single chunk: HTTP/1.1 200 OK {"bytes":5,"body":"hello"}
+multi chunk + ext + hex: HTTP/1.1 200 OK {"bytes":23,"body":"Wikipedia in\r\n\r\nchunks."}
+json_body chunked: HTTP/1.1 200 OK {"name":"ada","count":7}
+multipart upload chunked: HTTP/1.1 200 OK {"filename":"small.txt","size":18,"note":"hi","spooled":false,"sum":1795}
+trailers dropped: HTTP/1.1 200 OK {"real":"ok","trailer":null,"bytes":5}
+route limit exact (3000): HTTP/1.1 200 OK {"bytes":3000}
+default MAX_BODY exact (1000): HTTP/1.1 200 OK {"bytes":1000,"body":"zzzzzzzz"}
+pipelined keep-alive after chunked: HTTP/1.1 200 OK {"bytes":5,"body":"hello"} | HTTP/1.1 200 OK pong
+expect 100-continue chunked: HTTP/1.1 100 Continue | HTTP/1.1 200 OK {"bytes":5,"body":"hello"}
+expect 100-continue content-length: HTTP/1.1 100 Continue | HTTP/1.1 200 OK {"bytes":5,"body":"hello"}
+expect 100-continue on HTTP/1.0 ignored: HTTP/1.1 200 OK {"bytes":5,"body":"hello"}
+interactive 100-continue chunked: HTTP/1.1 100 Continue | HTTP/1.1 200 OK {"bytes":5,"body":"hello"}
+interactive 100-continue content-length: HTTP/1.1 100 Continue | HTTP/1.1 200 OK {"bytes":5,"body":"hello"}
+refuse expect 100 over route limit: HTTP/1.1 413 Content Too Large
+refuse expect 100 unknown route: HTTP/1.1 404 Not Found
+refuse expect 100 wrong method: HTTP/1.1 405 Method Not Allowed [allow: POST]
+refuse expect unknown value: HTTP/1.1 417 Expectation Failed
+refuse te + cl: HTTP/1.1 400 Bad Request
+refuse cl + te: HTTP/1.1 400 Bad Request
+refuse repeated te: HTTP/1.1 400 Bad Request
+refuse repeated cl: HTTP/1.1 400 Bad Request
+refuse te gzip: HTTP/1.1 400 Bad Request
+refuse te gzip, chunked: HTTP/1.1 400 Bad Request
+refuse te chunked, chunked: HTTP/1.1 400 Bad Request
+refuse te identity: HTTP/1.1 400 Bad Request
+refuse te empty: HTTP/1.1 400 Bad Request
+refuse chunked on HTTP/1.0: HTTP/1.1 400 Bad Request
+refuse space before colon: HTTP/1.1 400 Bad Request
+refuse empty size: HTTP/1.1 400 Bad Request
+refuse plus size: HTTP/1.1 400 Bad Request
+refuse minus size: HTTP/1.1 400 Bad Request
+refuse too long hex size: HTTP/1.1 400 Bad Request
+refuse 0x hex size: HTTP/1.1 400 Bad Request
+refuse non-hex size: HTTP/1.1 400 Bad Request
+refuse leading space size: HTTP/1.1 400 Bad Request
+refuse trailing space size: HTTP/1.1 400 Bad Request
+refuse missing crlf after data: HTTP/1.1 400 Bad Request
+refuse bare lf in headers: HTTP/1.1 400 Bad Request
+refuse bare lf on size: HTTP/1.1 400 Bad Request
+refuse bare lf after data: HTTP/1.1 400 Bad Request
+refuse bare lf after last chunk: HTTP/1.1 400 Bad Request
+refuse bare lf in trailer: HTTP/1.1 400 Bad Request
+refuse bare cr on size: HTTP/1.1 400 Bad Request
+refuse missing final crlf (smuggled trailer): HTTP/1.1 400 Bad Request
+refuse trailers over MAX_HEAD: HTTP/1.1 400 Bad Request
+refuse chunked over default MAX_BODY: HTTP/1.1 413 Content Too Large
+refuse chunked over route max_body: HTTP/1.1 413 Content Too Large
+refuse chunked over limit before data: HTTP/1.1 413 Content Too Large
+spooled multipart upload: HTTP/1.1 200 OK {"filename":"big.bin","size":20000,"note":"spooled-note","spooled":true,"sum":2543387} expected_sum=2543387
+refuse spooled then over max_body: HTTP/1.1 413 Content Too Large
+smuggled count: HTTP/1.1 200 OK {"smuggled":0}
+temporary files left: 0
