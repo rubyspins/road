@@ -203,7 +203,7 @@ class Road
         else
           start(ctx, "", json)
         end
-      elsif session.empty?
+      elsif session.empty? && ctx.session_account.empty?
         finish(ctx)
       else
         check_size(json)

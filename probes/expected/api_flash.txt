@@ -1,0 +1,20 @@
+cookie post: 303 loc=/show
+cookie untouched: 200 ok
+GET /boom: deliberate failure (RuntimeError)
+cookie 500: 500 oops
+cookie hop: 303 loc=/show
+cookie show 1: 200 notice=Saved <b>ok</b> alert=-
+cookie show 2: 200 notice=- alert=-
+cookie now: 200 alert=Immediate notice=-
+cookie after now: 200 notice=- alert=-
+cookie corrupt 0: 200 notice=- alert=-
+cookie corrupt 1: 200 notice=- alert=-
+cookie corrupt 2: 200 notice=- alert=ok
+server login: 303 loc=/home
+GET /boom: boom (RuntimeError)
+server 500: 500 oops
+server home 1: 200 account=42 notice=Welcome
+server home 2: 200 account=42 notice=-
+server logout: 303 loc=/home
+server after logout 1: 200 account= notice=Goodbye
+server after logout 2: 200 account= notice=-

@@ -1237,6 +1237,7 @@ end
           s_obs = ctx.observer
           s_router = ctx.observer_router
           s_out = ctx.request_outcome
+          s_flash = ctx.flash
           begin
             run(req, res)
           ensure
@@ -1250,6 +1251,7 @@ end
             ctx.observer = s_obs
             ctx.observer_router = s_router
             ctx.request_outcome = s_out
+            ctx.flash = s_flash
           end
         else
           DISPATCHING[0] = true
@@ -1284,6 +1286,7 @@ end
       ctx.session = nil
       ctx.session_id = ""
       ctx.session_account = ""
+      ctx.flash = nil
       defaults(res) unless @default_headers.empty?
       node = find(req.path, values)
       route = route_for(node, req.method)
@@ -1296,14 +1299,20 @@ end
           ctx.observer_router = nil
           begin
             wrapped(0, req, res, node, route, values)
-            protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+            if ctx.session && res.status < 500
+              Road.commit_flash(ctx) if ctx.flash
+              protect(req, res) { store.save_session(ctx) }
+            end
           ensure
             ctx.observer = prev_observer
             ctx.observer_router = prev_router
           end
         else
           wrapped(0, req, res, node, route, values)
-          protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+          if ctx.session && res.status < 500
+            Road.commit_flash(ctx) if ctx.flash
+            protect(req, res) { store.save_session(ctx) }
+          end
         end
       else
         run_observed(sink, ctx, req, res, node, route, values, store)
@@ -1328,6 +1337,7 @@ end
       begin
         wrapped(0, req, res, node, route, values)
         if ctx.session && res.status < 500
+          Road.commit_flash(ctx) if ctx.flash
           protect(req, res) do
             observe_phase(sink, "session.save") { store.save_session(ctx) }
           end
@@ -1670,6 +1680,8 @@ end
 
   NO_SESSIONS = SessionStore.new
 
+  def self.commit_flash(_ctx) = nil
+
   # The request in flight and its response; the helpers below reach it through
   # CURRENT without a receiver. A native worker is a single-threaded event loop that
   # serves one request at a time, so there CURRENT is one context per process.
@@ -1677,7 +1689,7 @@ end
     # session_id and session_account belong to server-side stores (road/server_sessions):
     # the cookie's identifier and the account the session was logged in to, "" for none.
     attr_accessor :req, :res, :store, :session, :session_json, :session_id, :session_account,
-                  :observer, :observer_router, :request_outcome, :outer
+                  :observer, :observer_router, :request_outcome, :outer, :flash
 
     def initialize
       @req = Request.new
@@ -1691,6 +1703,7 @@ end
       @observer_router = nil
       @request_outcome = "ok"
       @outer = nil
+      @flash = nil
     end
   end
 
@@ -1761,6 +1774,11 @@ end
     def outer = current.outer
     def outer=(value)
       current.outer = value
+    end
+
+    def flash = current.flash
+    def flash=(value)
+      current.flash = value
     end
   end
 
