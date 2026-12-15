@@ -141,6 +141,7 @@ not undone: use a transaction.
 | `socket.every(seconds)` and the handler's `tick(socket)` | experimental | both | [broadcast](../probes/broadcast.rb), [rack/websocket](../probes/rack/websocket.rb) |
 | `around(prefix = "") { \|req, rest\| ... }` | experimental | both. The first wrapper is outermost. Calling `rest.call` twice runs the inner chain once. An early response skips the inner chain. | [around](../probes/api/around.rb), [HTTP](../probes/around_http.rb), [Rack threads](../probes/rack/around_threads.rb) |
 | `road/worker` (`Road::Worker.new(name, interval:).run { }`: again at once while the block returns true; errors logged; TERM/INT finish the pass and exit 0) | experimental | both | [worker](../probes/worker.rb), [outbox](../examples/outbox/check.rb) (an outbox relay built on it) |
+| `road/threads` (`THREADS=N`, `QUEUE_LIMIT`, bounded pool + 503, per-thread `Road::Context`/observers/`Road::SQLiteSessions`, `Road.thread_id`, `Road::Lock`) | experimental | both | [isolation](../probes/isolation.rb), [concurrency](../probes/concurrency.rb) |
 
 ### Instrumentation hooks: experimental, both runtimes
 
@@ -158,9 +159,10 @@ Checked by [api/observer](../probes/api/observer.rb) and [rack/observer](../prob
 | API | Level | Probe |
 |---|---|---|
 | `Road::Server.from_env(handler).run`; `BIND`, `PORT`, `WORKERS`, `IDLE_TIMEOUT`, `MAX_BODY`, `SHUTDOWN_TIMEOUT` | stable | [server](../probes/server/check.rb) |
+| Non-blocking per-connection writes and file streaming (5 s write-stall limit; a slow reader never stalls other clients) | stable | [server](../probes/server/check.rb), [lifecycle](../probes/lifecycle/check.rb) |
 | Readiness line, graceful SIGTERM with its deadline, crashed-worker restart, orphan exit ([operations.md](operations.md)) | stable | [lifecycle](../probes/lifecycle/check.rb) |
 | `server.every(seconds) { }` jobs: one jobs process per scheduler. Runs may repeat. Shutdown waits up to the deadline | stable | [server](../probes/server/check.rb), [lifecycle](../probes/lifecycle/check.rb) |
-| Each worker dispatches one request at a time. Throughput scales with `WORKERS`. | stable | [lifecycle](../probes/lifecycle/check.rb) |
+| Each worker dispatches one request at a time by default (scales with `WORKERS`); opt in to `require "road/threads"` and `THREADS=N` for per-worker thread pools | stable (default); experimental (`road/threads`) | [lifecycle](../probes/lifecycle/check.rb), [concurrency](../probes/concurrency.rb) |
 | Application-generated streaming responses and SSE (file streaming is supported) | **not provided** | — |
 | Rack middleware natively | **never**: use `around` | — |
 

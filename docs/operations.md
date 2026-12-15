@@ -80,12 +80,10 @@ time, and no temporary file was left.
 - The app's code is not interrupted. A handler that runs past the deadline finishes in a
   single-process server. In a multi-process server, the parent kills it one second
   after the deadline, and its client gets no response.
-- With one worker and no parent, a write that is already waiting for a stalled reader
-  when SIGTERM arrives waits up to its 5 s stall limit. The server exits no later than
-  the deadline or that limit, whichever is later. During the stop, each further chunk
-  waits only for the time left.
-- On CRuby, a write now gives up after 5 s without progress, as the native build always
-  has. Before, a client that stopped reading held a CRuby worker indefinitely.
+- Writes are non-blocking: unsent bytes and streaming files stay queued per connection
+  until the socket is writable, so a client that stops reading never delays other clients.
+  A connection that makes no write progress for 5 s (`WRITE_STALL`) is closed; during a
+  graceful stop it is cut at `SHUTDOWN_TIMEOUT` (even with one worker).
 - SIGKILL of a single-process server, an out-of-memory kill of it, or a power cut skips all of this. The next start finds
   the database as SQLite left it (committed or rolled back, never half written) and
   stale upload files in `TMPDIR`. Point `TMPDIR` at a directory that is emptied on boot,
@@ -128,6 +126,35 @@ process within 50 ms. Each then stops as it would at SIGTERM, within the same de
 Without this, orphaned workers kept serving on the port, and a restarted server shared
 the port with them. The probe kills the parent of two workers and a jobs process: all
 three are gone, and the port is released, after 0.96 s on CRuby and native.
+
+## Serving concurrent slow requests (`road/threads`)
+
+By default each `Road::Server` worker runs one request at a time on Spinel's
+single-threaded runtime (fastest throughput and lowest memory). When routes wait on
+slow queries, external HTTP calls or password hashes, opt in to a per-worker thread pool:
+
+```ruby
+require "road"
+require "road/server"
+require "road/threads"
+
+Road::Server.from_env(App.handler).run   # THREADS=8 QUEUE_LIMIT=256
+```
+
+- **Why opt in:** even with `WORKERS=16`, a single 1 s route stalls keep-alive
+  connections pinned to the same worker (~920 ms p99). With `WORKERS=1 THREADS=8`,
+  1 or 7 concurrent 1 s requests keep another route's p99 within 3% of baseline
+  (0.21–0.22 ms), while apps without `require "road/threads"` keep the single-threaded
+  runtime (linking Spinel's threaded archive costs 5–9% on `probes/bench/run`).
+- **Queue and ordering:** the event loop keeps all sockets and hands complete requests to
+  the pool, returning responses over a wake-up pipe. Pipelined requests on one connection
+  stay strictly ordered. When active plus queued requests reach `THREADS + QUEUE_LIMIT`
+  (default `max(THREADS * 32, 256)`), new requests answer `503 Service Unavailable`.
+  Setting `THREADS > 0` without `require "road/threads"` fails at boot.
+- **Isolation and SQLite:** each thread gets its own `Road::Context` (params, cookies,
+  sessions, observers) and its own `Road::SQLiteSessions` connection. App code using
+  `Road::SQLite` or Spinoff directly must keep one connection per thread (keyed by
+  `Road.thread_id`), because a Spinoff connection belongs to one thread.
 
 ## Jobs: once per scheduler, at least once in practice
 

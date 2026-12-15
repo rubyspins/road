@@ -10,6 +10,14 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- `road/threads` (opt-in): per-worker thread pool (`THREADS=N`, `QUEUE_LIMIT`) and native per-thread request isolation (`Road::Context`, sessions, cookies, parameters, observers, `Road::Broadcast`, and per-thread `Road::SQLiteSessions` connections). The event loop owns all sockets, preserves pipelined response order per connection, returns results via a wake-up pipe, and answers `503 Service Unavailable` when active plus queued requests reach `THREADS + QUEUE_LIMIT`. Apps that do not require `road/threads` keep Spinel's single-threaded runtime with no overhead; setting `THREADS > 0` without requiring `road/threads` fails at boot. Probes: `probes/isolation.rb`, `probes/concurrency.rb`.
+
+### Changed
+
+- `Road::Server` writes and `send_file` streaming are now non-blocking on both CRuby and Spinel native: unsent bytes stay in per-connection write queues watched for socket writability (`EPOLLOUT`/`EVFILT_WRITE`/`IO.select`) with a 5 s write-stall timeout, so a slow reader never delays other clients and stalled downloads cut cleanly at `SHUTDOWN_TIMEOUT` even with one worker. Probe: `probes/server/check.rb`.
+
 ## [0.7.1] - 2026-12-15
 
 ### Fixed
