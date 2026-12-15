@@ -180,3 +180,24 @@ For work a request owes after it commits (a confirmation mail, a webhook), recor
 the request's own transaction and deliver it from a separate `Road::Worker` process:
 [examples/outbox](../examples/outbox/README.md) is a complete, tested recipe with leases,
 retries, a terminal failure, crash recovery and an idempotency key for the receiver.
+
+## Password hashing: Argon2id memory and availability
+
+`Road::Password` defaults to PBKDF2-HMAC-SHA256 (`600,000` iterations) and offers opt-in
+Argon2id (`Road::Password.use(:argon2id)`, OWASP `m=19456` KiB / 19 MiB, `t=2`, `p=1`):
+
+- **Availability:** Argon2id delegates to OpenSSL 3.2+ (`EVP_KDF_fetch("ARGON2ID")`) with
+  no compiler pin change. Debian 13 (OpenSSL 3.5) and macOS Homebrew `openssl@3` (3.6+)
+  support it natively and on CRuby (via `fiddle`); Ubuntu 24.04 (OpenSSL 3.0) and LibreSSL
+  do not (CRuby can still add `gem "argon2"`). Apps build on older OpenSSL and PBKDF2
+  keeps working; calling `Road::Password.use(:argon2id)` on an unsupported host fails at
+  boot with `Road::Password::UnsupportedError` instead of downgrading.
+- **Memory limit:** Each OWASP Argon2id hash allocates 19 MiB in addition to the worker's
+  base RSS. `Road::Password` bounds concurrent derivations per process via a semaphore
+  (`max_concurrent: 2` by default, configurable in `use(:argon2id, max_concurrent: N)`).
+  Size container RAM for `WORKERS × (base RSS + max_concurrent × memory)`.
+- **Measured (Apple M1 Max, macOS, OpenSSL 3.6.5 native / 4.1.1 CRuby):**
+  - Single OWASP Argon2id verify (`m=19456, t=2, p=1`): **23.0 ms** native (26.6 MB peak
+    RSS) / **21.8 ms** CRuby, vs **71.4 ms** native / **68.1 ms** CRuby for PBKDF2 600k.
+  - 8 concurrent native threads (`road/threads`): **65.4 MB** peak RSS (91.3 ms total)
+    with default `max_concurrent: 2`, vs **177.3 MB** peak RSS uncapped (`max_concurrent: 8`).
