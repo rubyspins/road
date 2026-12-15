@@ -1,0 +1,31 @@
+generate model help: exit 0
+  road generate model NAME --table TABLE [--db PATH] [--type COL:TYPE]... [--dry-run]
+    In an app made by road new (run it in the app's directory): introspects TABLE in the
+    app's migrated SQLite database read-only and emits or updates literal Spinoff::Model
+    declarations in models/NAME.rb, preserving custom validation, associations and hooks.
+    Requires the spin-off gem's spinoff/model_emitter. --dry-run prints the result and
+    writes nothing. --type COL:TYPE resolves ambiguous SQLite columns (for example
+    --type tags:json).
+db check help: exit 0
+  road db check [--db PATH]
+    In an app made by road new (run it in the app's directory): opens the existing SQLite
+    database read-only and checks every model in models/*.rb for schema drift (missing
+    tables, added/dropped columns, nullability, types, limits, defaults and primary keys).
+    Never creates or migrates the database and never modifies any file.
+missing table flag: exit 2
+  road: usage: road generate model NAME --table TABLE [--db PATH] [--type COL:TYPE]... [--dry-run]
+bad model name: exit 2
+  road: a model name is singular lowercase letters, digits and _, starting with a letter, up to 40 (got "Bad-Name")
+reserved model name: exit 2
+  road: model name "model" is reserved: choose another
+bad table name: exit 2
+  road: a table name is lowercase letters, digits and _ (got "Bad-Table")
+unknown option: exit 2
+  road: unknown option --bogus
+  road: usage: road generate model NAME --table TABLE [--db PATH] [--type COL:TYPE]... [--dry-run]
+no app.rb for model: exit 1
+  road: no app.rb here: run this in the directory of an app made by road new
+no app.rb for db check: exit 1
+  road: no app.rb here: run this in the directory of an app made by road new
+db check unknown flag: exit 2
+  road: usage: road db check [--db PATH]

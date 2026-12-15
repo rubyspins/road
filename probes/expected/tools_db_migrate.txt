@@ -4,10 +4,16 @@ help: exit 0
     `ruby server.rb migrate` in the app's bundle and exits with its status. The app's
     database variable (APP_DB) chooses the database, as for the binary's migrate. Refuses,
     saying what to do, without server.rb, its migrate command or a Gemfile.
+  
+  road db check [--db PATH]
+    In an app made by road new (run it in the app's directory): opens the existing SQLite
+    database read-only and checks every model in models/*.rb for schema drift (missing
+    tables, added/dropped columns, nullability, types, limits, defaults and primary keys).
+    Never creates or migrates the database and never modifies any file.
 no subcommand: exit 2
-  road: usage: road db migrate
+  road: usage: road db migrate | road db check [--db PATH]
 unknown subcommand: exit 2
-  road: usage: road db migrate
+  road: usage: road db migrate | road db check [--db PATH]
 migrate: exit 0
   inventory: inventory.sqlite3 at schema version 1
 again: nothing to apply: exit 0
