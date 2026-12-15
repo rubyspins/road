@@ -1308,8 +1308,7 @@ end
       prev_observer = ctx.observer
       prev_router = ctx.observer_router
       prev_outcome = ctx.request_outcome
-      nested = RUBY_ENGINE == "spinel" ? OBSERVERS.any? { |s| s.equal?(sink) } : enclosing_observer?(ctx, sink)
-      OBSERVERS << sink if RUBY_ENGINE == "spinel"
+      nested = enter_observer(ctx, sink)
       ctx.observer = sink
       ctx.observer_router = self
       ctx.request_outcome = "ok"
@@ -1335,11 +1334,25 @@ end
         else
           notify_request_finish(sink, res.status, outcome)
         end
-        OBSERVERS.pop if RUBY_ENGINE == "spinel"
+        leave_observer
         ctx.observer = prev_observer
         ctx.observer_router = prev_router
         ctx.request_outcome = prev_outcome
       end
+    end
+
+    def enter_observer(ctx, sink)
+      if RUBY_ENGINE == "spinel"
+        nested = OBSERVERS.any? { |s| s.equal?(sink) }
+        OBSERVERS << sink
+        nested
+      else
+        enclosing_observer?(ctx, sink)
+      end
+    end
+
+    def leave_observer
+      OBSERVERS.pop if RUBY_ENGINE == "spinel"
     end
 
     def enclosing_observer?(ctx, sink)

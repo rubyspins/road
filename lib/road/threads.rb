@@ -87,41 +87,8 @@ class Road
         end
       end
 
-      def run_observed(sink, ctx, req, res, node, route, values, store)
-        prev_observer = ctx.observer
-        prev_router = ctx.observer_router
-        prev_outcome = ctx.request_outcome
-        nested = enclosing_observer?(ctx, sink)
-        ctx.observer = sink
-        ctx.observer_router = self
-        ctx.request_outcome = "ok"
-        if nested
-          notify_phase_start(sink, "nested_request")
-        else
-          notify_request_start(sink, req.method, route ? route.pattern : "(unmatched)")
-        end
-        begin
-          wrapped(0, req, res, node, route, values)
-          if ctx.session && res.status < 500
-            protect(req, res) do
-              observe_phase(sink, "session.save") { store.save_session(ctx) }
-            end
-          end
-        rescue Exception
-          ctx.request_outcome = "error"
-          raise
-        ensure
-          outcome = res.status >= 500 ? "error" : ctx.request_outcome
-          if nested
-            notify_phase_finish(sink, outcome)
-          else
-            notify_request_finish(sink, res.status, outcome)
-          end
-          ctx.observer = prev_observer
-          ctx.observer_router = prev_router
-          ctx.request_outcome = prev_outcome
-        end
-      end
+      def enter_observer(ctx, sink) = enclosing_observer?(ctx, sink)
+      def leave_observer = nil
     end
   end
 
