@@ -316,6 +316,10 @@ class Road
           close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if !ok || !@writers.key?(fd)
           bufs[fd] = "" if bufs.key?(fd)
         else
+          if !err_out.empty? && !write_response(net, fd, err_out, nil, false, now)
+            close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
+            return
+          end
           bufs[fd] = rest.empty? ? "" : rest.dup
         end
         return
@@ -326,6 +330,11 @@ class Road
         ok = write_response(net, fd, SERVICE_UNAVAILABLE, nil, true, now)
         close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if !ok || !@writers.key?(fd)
         bufs[fd] = "" if bufs.key?(fd)
+        return
+      end
+      if !err_out.empty? && !write_response(net, fd, err_out, nil, false, now)
+        File.delete(req.body_path) if req.body_path && File.exist?(req.body_path)
+        close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
         return
       end
       cid = conns[fd]

@@ -43,7 +43,6 @@ class Road
   class Server
     CONTINUE = "HTTP/1.1 100 Continue\r\n\r\n"
     BAD_REQUEST = "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-    LENGTH_REQUIRED = "HTTP/1.1 411 Length Required\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     HEAD_TOO_LARGE = "HTTP/1.1 431 Request Header Fields Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     BODY_TOO_LARGE = "HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     EXPECTATION_FAILED = "HTTP/1.1 417 Expectation Failed\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
@@ -53,8 +52,6 @@ class Road
     MAX_PIPELINE_BUF = 1024 * 1024 # cap unread pipelined bytes while a response or request is in flight
     BACKLOG = 1024     # the kernel caps it (somaxconn: 128 on macOS, 4096 on recent Linux)
     ACCEPT_BATCH = 256 # connections accepted per wake before serving ready sockets
-    CONTENT_LENGTH = /^content-length:/i
-    TRANSFER_ENCODING = /^transfer-encoding:/i
     CONNECTION_CLOSE = /^connection:[^\r\n]*close/i
 
     # Parsed framing metadata from a request's headers.
@@ -147,19 +144,6 @@ class Road
       Framing.new(chunked, length, expect_continue, nil)
     end
 
-    def self.content_length(headers)
-      return 0 unless headers.match?(CONTENT_LENGTH)
-      length = -1
-      headers.split("\r\n").each do |line|
-        next unless line.match?(CONTENT_LENGTH)
-        return -1 unless length < 0
-        digits = line[/\Acontent-length:[ \t]*(\d+)[ \t]*\z/i, 1]
-        return -1 if digits.nil? || digits.bytesize > 18
-        length = digits.to_i
-      end
-      length
-    end
-
     def self.close_requested?(headers)
       headers.match?(CONNECTION_CLOSE)
     end
@@ -206,8 +190,9 @@ class Road
       @half_closed = {} # fd => true once the client has sent its last byte
       @upgrade = nil
       @parsed = nil
-      @spools = {} # fd => Spool, for bodies still arriving
-      @file = nil  # set by drain when a response's file must be streamed next
+      @spools = {}    # fd => Spool or ChunkedBody, for bodies still arriving
+      @continued = {} # fd => true once 100 Continue was sent for a pending Content-Length body
+      @file = nil     # set by drain when a response's file must be streamed next
       @shutdown_timeout = shutdown_timeout
       @stopping = false # set by SIGTERM
       @stop_at = 0.0    # the deadline, set with @stopping
@@ -661,33 +646,60 @@ class Road
           return buf
         end
         head_end = buf.index("\r\n\r\n")
-        return buf.bytesize > MAX_HEAD ? reject(out, HEAD_TOO_LARGE) : buf if head_end.nil?
+        if head_end.nil?
+          return reject(out, BAD_REQUEST) if Server.bare_lf?(buf)
+          return buf.bytesize > MAX_HEAD ? reject(out, HEAD_TOO_LARGE) : buf
+        end
         return reject(out, HEAD_TOO_LARGE) if head_end > MAX_HEAD
 
         line_end = buf.index("\r\n")
         request_line = buf.byteslice(0, line_end)
-        headers = buf.byteslice(line_end + 2, head_end - line_end - 2) || ""
-        # The body's size must be known before it is read: a chunked body (no
-        # Content-Length) is refused rather than misread as the next request.
-        return reject(out, LENGTH_REQUIRED) if headers.match?(TRANSFER_ENCODING)
-        length = Server.content_length(headers)
-        return reject(out, BAD_REQUEST) if length.negative?
+        return reject(out, BAD_REQUEST) if request_line.include?("\n") || request_line.include?("\r")
         method, target, version = request_line.split(" ", 3)
+        if method.nil? || target.nil? || version.nil? || method.empty? || target.empty? ||
+           !version.match?(/\AHTTP\/\d+\.\d+\z/)
+          return reject(out, BAD_REQUEST)
+        end
+
+        headers = buf.byteslice(line_end + 2, head_end - line_end - 2) || ""
+        framing = Server.parse_framing(headers, version)
+        return reject(out, BAD_REQUEST) if framing.error == :bad
+        return reject(out, EXPECTATION_FAILED) if framing.error == :expect
+
         # The matched route's max_body, else MAX_BODY: decided before buffering or spooling.
-        limit = target ? @handler.body_limit(method, target) : -1
+        limit = @handler.body_limit(method, target)
         limit = @max_body if limit < 0
-        return reject(out, BODY_TOO_LARGE) if length > limit
+        return reject(out, BODY_TOO_LARGE) if !framing.chunked && framing.length > limit
+
+        # Expect: 100-continue (HTTP/1.1 only, when a body is expected):
+        # answer 100 Continue only after headers pass size and route checks.
+        if framing.expect_continue && version == "HTTP/1.1" && (framing.chunked || framing.length > 0)
+          if @handler.respond_to?(:route_exists?) && !@handler.route_exists?(method, target)
+            @continued.delete(fd)
+            @parsed = ParsedRequest.new(method, target, headers, "", nil, true)
+            return ""
+          end
+          unless @continued.key?(fd)
+            out << CONTINUE
+            @continued[fd] = true unless framing.chunked || framing.length > @spool_at
+          end
+        end
 
         body_start = head_end + 4
+        if framing.chunked
+          @spools[fd] = ChunkedBody.new(method, target, headers, limit, @spool_at)
+          buf = buf.byteslice(body_start, buf.bytesize - body_start) || ""
+          next
+        end
+        length = framing.length
         if length > @spool_at
-          return reject(out, BAD_REQUEST) if version.nil?
           @spools[fd] = Spool.new(method, target, headers, length)
           buf = buf.byteslice(body_start, buf.bytesize - body_start) || ""
           next
         end
         return buf if buf.bytesize < body_start + length
-        return reject(out, BAD_REQUEST) if version.nil?
 
+        @continued.delete(fd)
         body = buf.byteslice(body_start, length)
         rest = buf.byteslice(body_start + length, buf.bytesize)
         @parsed = ParsedRequest.new(method, target, headers, body, nil, Server.close_requested?(headers))
@@ -1037,6 +1049,7 @@ class Road
       socket = @websockets.delete(fd)
       spool = @spools.delete(fd)
       spool&.discard
+      @continued.delete(fd)
       writer = @writers.delete(fd)
       writer&.discard
       @half_closed.delete(fd)
