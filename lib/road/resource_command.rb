@@ -22,11 +22,12 @@ class Road
 
     def self.help(program = "road generate resource")
       <<~TEXT
-        #{program} NAME FIELD:TYPE... [--html] [--dry-run]
+        #{program} NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]
           In an app made by road new (run it in the app's directory): adds a numbered Spinoff
           migration, a Spinoff::Model under models/, mounted routes under routes/, and tests
           under test/ (run by road test on CRuby and natively), and mounts the routes in app.rb.
-          NAME is singular snake_case (for example article -> articles). Supported types:
+          NAME is singular snake_case (for example article -> articles; pass --plural for
+          irregular names such as person --plural people). Supported types:
           #{ResourceField::TYPES.join(", ")} (add :optional for nullable, for example summary:text:optional).
           --html generates HTML forms using Road views (views/ and views.rb) and CSRF protection
           instead of JSON routes. --dry-run lists every change and writes nothing. Generated write
@@ -45,6 +46,7 @@ class Road
     def self.run(argv, program = "road generate resource", out = $stdout, err = $stderr)
       dry = false
       html = false
+      plural = nil
       positional = []
       args = argv.dup
       until args.empty?
@@ -55,6 +57,14 @@ class Road
           return 0
         when "--dry-run" then dry = true
         when "--html" then html = true
+        when "--plural"
+          plural = args.shift
+          if plural.nil? || plural.start_with?("-")
+            err.puts "road: --plural needs a plural name (for example --plural people)"
+            return 2
+          end
+        when /\A--plural=(.*)\z/
+          plural = Regexp.last_match(1)
         when /\A-/
           err.puts "road: unknown option #{arg}"
           err.puts "road: usage: #{help(program).lines.first.strip}"
@@ -77,16 +87,26 @@ class Road
         err.puts "road: resource name #{name.inspect} is reserved: choose another"
         return 2
       end
+      if plural
+        unless NAME.match?(plural)
+          err.puts "road: --plural must be lowercase letters, digits and _, starting with a letter, up to 40 (got #{plural.inspect})"
+          return 2
+        end
+        if RESERVED.include?(plural)
+          err.puts "road: --plural #{plural.inspect} is reserved: choose another"
+          return 2
+        end
+      end
       fields, problem = ResourceField.parse_all(positional)
       if problem
         err.puts "road: #{problem}"
         return 2
       end
 
-      generate(name, fields, html: html, dry: dry, out: out, err: err)
+      generate(name, fields, plural: plural, html: html, dry: dry, out: out, err: err)
     end
 
-    def self.generate(name, fields, html:, dry:, out:, err:)
+    def self.generate(name, fields, plural: nil, html:, dry:, out:, err:)
       dir = File.join("db", "migrations")
       index = File.join("db", "migrations.rb")
       app_path = "app.rb"
@@ -106,15 +126,15 @@ class Road
       File.open(index, "r:UTF-8") do |file|
         file.flock(File::LOCK_EX)
         return refuse(err, "#{index} changed during generation: retry the command") unless File.identical?(file, index)
-        plan_and_write(name, fields, html: html, dry: dry, dir: dir, index: index,
+        plan_and_write(name, fields, plural: plural, html: html, dry: dry, dir: dir, index: index,
                        index_text: file.read, app_path: app_path, out: out, err: err)
       end
     rescue SystemCallError, IOError => e
       refuse(err, "cannot inspect app files (#{e.message}): check directory permissions")
     end
 
-    def self.plan_and_write(name, fields, html:, dry:, dir:, index:, index_text:, app_path:, out:, err:)
-      plural = pluralize(name)
+    def self.plan_and_write(name, fields, plural: nil, html:, dry:, dir:, index:, index_text:, app_path:, out:, err:)
+      plural ||= pluralize(name)
       model_class = camel(name)
       routes_class = "#{camel(plural)}Routes"
       migration_name = "create_#{plural}"

@@ -70,6 +70,9 @@ Dir.mktmpdir do |base|
   run_road app, "unknown modifier", "generate", "resource", "article", "title:string:weird"
   run_road app, "duplicate field", "generate", "resource", "article", "title:string", "title:text"
   run_road app, "unknown flag", "generate", "resource", "article", "title:string", "--bogus"
+  run_road app, "plural missing value", "generate", "resource", "person", "name:string", "--plural"
+  run_road app, "plural invalid", "generate", "resource", "person", "name:string", "--plural", "People-List"
+  run_road app, "plural reserved", "generate", "resource", "person", "name:string", "--plural=routes"
 
   run_road app, "dry run", "generate", "resource", "article", "title:string", "body:text", "--dry-run"
   run_road app, "create article", "generate", "resource", "article", "title:string", "body:text"
@@ -95,6 +98,8 @@ Dir.mktmpdir do |base|
   run_road app, "second html resource (plural -ies)", "generate", "resource", "category", "name:string", "--html"
   puts "layout edit kept: #{File.read(layout).include?('data-app="custom"')}"
   run_road app, "views check after second html", "views", "--check"
+
+  run_road app, "irregular plural (--plural)", "generate", "resource", "person", "name:string", "--plural", "people"
 
   run_road app, "migrate all", "db", "migrate"
   run_road app, "road test passes", "test"

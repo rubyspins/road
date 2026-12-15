@@ -170,6 +170,8 @@ class Road
 
           get "" do
             records = #{model_class}.order(:id).all
+            # Bound outside the layout block: Spinel befde675d raises NameError on bare csrf_tag
+            # inside a nested block on a Road subclass when spinoff/model is also required.
             tag = csrf_tag
             html Views.layout(title: #{title_plural.inspect}) { Views.#{plural}_index(records: records, csrf_tag: tag) }
           end

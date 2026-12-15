@@ -1,15 +1,16 @@
 help: exit 0, nothing changed
-  road generate resource NAME FIELD:TYPE... [--html] [--dry-run]
+  road generate resource NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]
     In an app made by road new (run it in the app's directory): adds a numbered Spinoff
     migration, a Spinoff::Model under models/, mounted routes under routes/, and tests
     under test/ (run by road test on CRuby and natively), and mounts the routes in app.rb.
-    NAME is singular snake_case (for example article -> articles). Supported types:
+    NAME is singular snake_case (for example article -> articles; pass --plural for
+    irregular names such as person --plural people). Supported types:
     string, text, integer, float, boolean, date, datetime, json (add :optional for nullable, for example summary:text:optional).
     --html generates HTML forms using Road views (views/ and views.rb) and CSRF protection
     instead of JSON routes. --dry-run lists every change and writes nothing. Generated write
     routes have no authorization: add an app filter before exposing them.
 missing name: exit 2, nothing changed
-  road: usage: road generate resource NAME FIELD:TYPE... [--html] [--dry-run]
+  road: usage: road generate resource NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]
 bad name: exit 2, nothing changed
   road: a resource name is singular lowercase letters, digits and _, starting with a letter, up to 40 (got "Blog-Post")
 reserved name: exit 2, nothing changed
@@ -30,7 +31,13 @@ duplicate field: exit 2, nothing changed
   road: duplicate field name "title"
 unknown flag: exit 2, nothing changed
   road: unknown option --bogus
-  road: usage: road generate resource NAME FIELD:TYPE... [--html] [--dry-run]
+  road: usage: road generate resource NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]
+plural missing value: exit 2, nothing changed
+  road: --plural needs a plural name (for example --plural people)
+plural invalid: exit 2, nothing changed
+  road: --plural must be lowercase letters, digits and _, starting with a letter, up to 40 (got "People-List")
+plural reserved: exit 2, nothing changed
+  road: --plural "routes" is reserved: choose another
 dry run: exit 0, nothing changed
   would create models/
   would create routes/
@@ -100,14 +107,23 @@ second html resource (plural -ies): exit 0, files changed
 layout edit kept: true
 views check after second html: exit 0, nothing changed
   views.rb is current
+irregular plural (--plural): exit 0, files changed
+  create db/migrations/006_create_people.rb
+  create models/person.rb
+  create routes/people.rb
+  create test/people_test.rb
+  update db/migrations.rb: require_relative "migrations/006_create_people"
+  update app.rb: mount "/people", PeopleRoutes
+  next: road db migrate && road test
 migrate all: exit 0, nothing changed
-  inventory: inventory.sqlite3 at schema version 5
+  inventory: inventory.sqlite3 at schema version 6
 road test passes: exit 0, nothing changed
   ruby:   app_test: all checks pass
   ruby:   articles_test: all checks pass
   ruby:   categories_test: all checks pass
   ruby:   comments_test: all checks pass
   ruby:   notes_test: all checks pass
+  ruby:   people_test: all checks pass
   native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)
 broken generated assertion: exit 1, nothing changed
   ruby:   app_test: all checks pass
@@ -115,6 +131,7 @@ broken generated assertion: exit 1, nothing changed
   ruby:   categories_test: all checks pass
   ruby:   comments_test: all checks pass
   ruby:   notes_test: all checks pass
+  ruby:   people_test: all checks pass
   native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)
 unwritable routes dir rolls back: exit 1, nothing changed
   road: could not write resource (Permission denied @ rb_sysopen - routes/boxes.rb); nothing changed. Check file permissions, then run this again
