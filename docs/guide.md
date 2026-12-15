@@ -85,6 +85,7 @@ take the last seat. Work to do after a booking (an email, a webhook) goes in an
 ## 6. Run, restart, deploy
 
 ```sh
+bundle exec road server                            # CRuby dev server with reload on edit
 bundle exec puma -t 1:1 config.ru                  # CRuby: one thread, scale with processes
 bundle exec road build server.rb -o build/desk     # native; --timeout SECONDS for a small host
 build/desk migrate && PORT=8080 build/desk         # GET /up answers once it is listening
