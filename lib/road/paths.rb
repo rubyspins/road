@@ -117,7 +117,7 @@ class Road
       args = params + ["query = nil"]
       path_literal = "\"/#{expr_parts.join("/")}\""
       [
-        "  # #{pattern}",
+        "  # #{pattern.gsub(/[\r\n]/, " ")}",
         "  def self.#{name}_path(#{args.join(", ")})",
         "    __path = #{path_literal}",
         "    query ? Road::Paths.with_query(__path, query) : __path",
@@ -130,9 +130,11 @@ class Road
       pattern.gsub(/:[A-Za-z0-9_]+\(int\)/, ":x").include?("(")
     end
 
-    def self.escape_literal(text)
-      text.gsub("\\", "\\\\\\\\").gsub('"', '\\"').gsub("#", "\\#")
-    end
+    LITERAL_ESCAPES = {"\\" => "\\\\", "\"" => "\\\"", "#" => "\\#"}.freeze
+
+    # Escapes text for a double-quoted literal in generated code: backslash, quote and
+    # every "#", so no "#{" can form across escaped pieces.
+    def self.escape_literal(text) = text.gsub(/[\\"#]/, LITERAL_ESCAPES)
 
     # Builds a path helper method with `= nil` optional arguments for routes using
     # road/optional_routes, e.g. `get "/posts/:id(int)(.:format)", as: :post`.
@@ -141,7 +143,7 @@ class Road
       expr, _pos = render_optional_expr(pattern, 0, false, params)
       args = params + ["query = nil"]
       [
-        "  # #{pattern}",
+        "  # #{pattern.gsub(/[\r\n]/, " ")}",
         "  def self.#{name}_path(#{args.join(", ")})",
         "    __path = \"#{expr}\"",
         "    query ? Road::Paths.with_query(__path, query) : __path",

@@ -221,7 +221,9 @@ class Road
     def spawn_child
       cmd = child_command
       env = {"BIND" => @host, "PORT" => @port.to_s, "WORKERS" => "1"}
-      @child_pid = Process.spawn(env, *cmd, chdir: @dir, out: File::NULL, err: @err, pgroup: true)
+      # The app's own output (request logs, puts) shows in the terminal; a StringIO has no descriptor.
+      out = @out.respond_to?(:fileno) && @out.fileno ? @out : File::NULL
+      @child_pid = Process.spawn(env, *cmd, chdir: @dir, out: out, err: @err, pgroup: true)
     end
 
     def child_command
