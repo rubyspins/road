@@ -329,6 +329,6 @@ class Road
     r.headers["content-type"] ||= "text/event-stream"
     r.headers["cache-control"] ||= "no-cache"
     r.headers["x-accel-buffering"] ||= "no"
-    r.events(keep_alive: keep_alive, last_event_id: req.header("last-event-id"), &block)
+    r.events(keep_alive: keep_alive, last_event_id: req.header("last-event-id"), &Road.in_request(block))
   end
 end

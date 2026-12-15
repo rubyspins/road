@@ -115,6 +115,11 @@ begin
       JSON.parse(body2)["exported"] == "yes"
     puts "keep-alive after stream ok: exported=#{JSON.parse(body2)["exported"]}"
 
+    # The block reads its own request after the headers went out, on both runtimes
+    _, _, pbody = http_get(port, "/params?n=5", extra: "X-A: 1\r\n")
+    raise "params in stream: #{pbody.inspect}" unless pbody == "n=5 a=1\n"
+    puts "params in stream ok: #{pbody.chomp}"
+
     # 2. HEAD on streaming route: headers only, no TE/CL, block does not run, keep-alive stays intact
     before_runs = JSON.parse(http_get(port, "/stats")[2])["export_runs"]
     sock.write("HEAD /export.csv HTTP/1.1\r\nHost: localhost\r\n\r\n")

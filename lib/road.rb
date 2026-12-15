@@ -1140,6 +1140,28 @@ end
     end
   end
 
+  # stream and events blocks run after dispatch has returned. Natively the one shared
+  # context still holds their request then; on CRuby the block gets its request's
+  # context back, so params, header and session read the same on both runtimes.
+  def self.in_request(block)
+    if RUBY_ENGINE == "spinel"
+      block
+    else
+      ctx = Thread.current[:road_context]
+      return block if block.nil? || ctx.nil?
+      ->(arg) {
+        local = Thread.current
+        outer = local[:road_context]
+        local[:road_context] = ctx
+        begin
+          block.call(arg)
+        ensure
+          local[:road_context] = outer
+        end
+      }
+    end
+  end
+
   def self.observing?
     if RUBY_ENGINE == "spinel"
       OBSERVING[0]
@@ -2099,7 +2121,7 @@ end
     def status(code) = CURRENT.res.status = code
     def content_type(type) = CURRENT.res["content-type"] = type
     def set_header(name, value) = CURRENT.res[name] = value
-    def stream(content_type = nil, &block) = CURRENT.res.stream(content_type, &block)
+    def stream(content_type = nil, &block) = CURRENT.res.stream(content_type, &Road.in_request(block))
 
     def set_cookie(name, value, path: "/", domain: nil, max_age: nil, http_only: true, same_site: "Lax", secure: false)
       CURRENT.res.set_cookie(name, value, path: path, domain: domain, max_age: max_age,

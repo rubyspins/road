@@ -22,6 +22,10 @@ class RackStreamApp < Road
     end
   end
 
+  get "/params" do
+    stream("text/plain") { |out| out << "n=#{params["n"]}\n" }
+  end
+
   get "/etag.csv" do
     etag "r1"
     stream("text/csv") do |out|
@@ -65,6 +69,13 @@ Timeout.timeout(10) do
   body.each { |c| chunks << c }
   raise "chunks wrong: #{chunks.inspect}" unless chunks == ["a,b\n", "1,2\n"] && RackStreamApp::STATS["runs"] == 1
   puts "rack stream ok: chunks=#{chunks.size} cookie_saved=true"
+
+  # The block reads its own request, after call has returned
+  _, _, p_body = RackStreamApp.call(env_for("GET", "/params", "QUERY_STRING" => "n=5"))
+  p_chunks = []
+  p_body.each { |c| p_chunks << c }
+  raise "params in stream wrong: #{p_chunks.inspect}" unless p_chunks == ["n=5\n"]
+  puts "rack params in stream ok"
 
   # 2. HEAD skips stream block
   h_status, h_headers, h_body = RackStreamApp.call(env_for("HEAD", "/export.csv"))

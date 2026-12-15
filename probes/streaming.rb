@@ -45,6 +45,10 @@ class StreamApp < Road
     end
   end
 
+  get "/params" do
+    stream("text/plain") { |out| out << "n=#{params["n"]} a=#{header("x-a")}\n" }
+  end
+
   get "/incremental" do
     stream("text/plain") do |out|
       out << "first\n"
