@@ -9,6 +9,7 @@
 #   road views [--check] [VIEWS_DIR] [OUT.rb]  views/**/*.erb into views.rb, as road-views does
 #   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
 #   road test                                 the app's bin/check (CRuby, then native with SPINEL_ROOT)
+#   road setup [--dry-run]                    install the pinned Spinel compiler into the user cache
 #   road doctor                               Ruby, gems, the compiler pin and tools: ok, or what is missing
 #   road help [COMMAND]
 #
@@ -22,6 +23,8 @@ require_relative "../lib/road/views_command"
 require_relative "../lib/road/paths_command"
 require_relative "../lib/road/i18n_command"
 require_relative "../lib/road/dev_server"
+require_relative "../lib/road/toolchain"
+require_relative "../lib/road/setup_command"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -75,6 +78,7 @@ module RoadCommand
       road test
         Runs the app's bin/check in the app's directory and exits with its status.
     TEXT
+    "setup" => Road::SetupCommand.help("road setup"),
     "doctor" => <<~TEXT,
       road doctor
         Checks Ruby, the road, spin-off, rack and puma gems, a Spinel checkout at
@@ -98,6 +102,7 @@ module RoadCommand
     when "server" then Road::DevServer.run_cli(argv, "road server")
     when "build" then build(argv)
     when "test" then test_app(argv)
+    when "setup" then Road::SetupCommand.run(argv, "road setup")
     when "doctor" then doctor(argv)
     when nil, "help", "-h", "--help" then help(argv.first)
     when "-v", "--version"
@@ -356,7 +361,10 @@ module RoadCommand
     return refuse("usage: road test (in the app's directory)", 2) unless argv.empty?
     check = File.join(Dir.pwd, "bin", "check")
     return refuse("no bin/check here: run road test in the directory of an app made by road new") unless File.file?(check)
-    system([check, check]) # the array form: no shell, so a path with spaces stays one path
+    toolchain = Road::Toolchain.resolve
+    return refuse(toolchain.detail) if toolchain.source == :env && !toolchain.ok?
+    env = toolchain.ok? ? {"SPINEL_ROOT" => toolchain.root} : {}
+    system(env, [check, check]) # the array form: no shell, so a path with spaces stays one path
     status_of($?)
   end
 
@@ -405,16 +413,8 @@ module RoadCommand
   end
 
   def spinel_status
-    root = ENV["SPINEL_ROOT"]
-    pin = Road::SPINEL[0, 12]
-    return [false, "SPINEL_ROOT is not set (native builds need a checkout at #{pin})"] if root.nil? || root.empty?
-    head = IO.popen(["git", "-C", root, "rev-parse", "HEAD"], err: File::NULL, &:read).to_s.strip
-    return [false, "SPINEL_ROOT is set but is not a git checkout"] if head.empty?
-    return [false, "SPINEL_ROOT is at #{head[0, 12]}, Road #{Road::VERSION} needs #{pin}"] if head != Road::SPINEL
-    binary = File.join(root, "bin", "spinel")
-    version = File.executable?(binary) ? IO.popen([binary, "--version"], err: File::NULL, &:read).to_s : ""
-    return [false, "SPINEL_ROOT is at #{pin} but bin/spinel is not built from it"] unless version.include?(Road::SPINEL[0, 8])
-    [true, "SPINEL_ROOT at #{pin}, bin/spinel built"]
+    toolchain = Road::Toolchain.resolve
+    [toolchain.ok?, toolchain.detail]
   end
 
   def gem_version(name)
@@ -423,13 +423,7 @@ module RoadCommand
     nil
   end
 
-  def on_path(tool)
-    ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).each do |dir|
-      path = File.join(dir, tool)
-      return path if File.file?(path) && File.executable?(path)
-    end
-    nil
-  end
+  def on_path(tool) = Road::Toolchain.on_path(tool)
 
   def sqlite_library
     found = %w[/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib /usr/local/opt/sqlite/lib/libsqlite3.dylib
@@ -440,4 +434,10 @@ module RoadCommand
   end
 end
 
-exit RoadCommand.main(ARGV.dup)
+begin
+  exit RoadCommand.main(ARGV.dup)
+rescue Interrupt
+  exit 130
+rescue SignalException => e
+  exit 128 + e.signo
+end
