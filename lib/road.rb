@@ -120,6 +120,7 @@ class Road
           return chunk
         end
         io.close
+        @io = nil
         @done = true
         return nil
       end
@@ -129,6 +130,13 @@ class Road
       @pos += CHUNK
       @moved = Road.collect_every(@moved + chunk.bytesize)
       chunk
+    end
+
+    def close
+      return if @done
+      @io&.close
+      @io = nil
+      @done = true
     end
   end
 

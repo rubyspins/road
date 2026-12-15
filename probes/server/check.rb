@@ -147,6 +147,15 @@ def big_files(command)
   end
   out, = exchange("HEAD /files/three-mb.bin HTTP/1.1\r\nConnection: close\r\n\r\n")
   check "head of a streamed file", "#{status_lines(out)} | #{out[/content-length: \d+/]} | body=#{response_body(out).bytesize}"
+  slow = TCPSocket.new("127.0.0.1", PORT)
+  slow.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 16_384)
+  slow.write("GET /files/three-mb.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+  slow.readpartial(4096) # response started; now stop reading so the send buffer fills
+  t0 = now
+  fast_ok = 20.times.count { exchange("GET /hello/fast HTTP/1.1\r\nConnection: close\r\n\r\n").first.start_with?("HTTP/1.1 200") }
+  fast_elapsed = now - t0
+  slow.close
+  check "slow reader does not block others", "ok=#{fast_ok}/20 fast=#{fast_elapsed < 0.5}"
   request, = multipart("cut.bin", 200_000)
   exchange(request.byteslice(0, 100_000), timeout: 1)
   sleep 1.5 # the idle sweep closes the half-sent upload
