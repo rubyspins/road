@@ -41,6 +41,12 @@ class Road
         if @app.handler.file_to_send
           raise UnsupportedResponse, "streamed file responses are unavailable in the test client"
         end
+        if @app.handler.stream_to_send
+          raise UnsupportedResponse, "streamed responses are unavailable in the test client"
+        end
+        if @app.handler.events_to_send
+          raise UnsupportedResponse, "event streams are unavailable in the test client"
+        end
 
         parse(raw)
       end

@@ -28,15 +28,19 @@ class Road
   end
 
   class Router
-    def serve(method, path, query, head, body, out, body_path = nil)
+    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1")
       reentered = !@observer.nil? && Road.observing?
       req = Request.new.reset(method, path, query, head, body, nil, body_path)
       res = dispatch(req, Response.new)
-      res.write_to(out, method == "HEAD")
+      res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
       unless reentered
+        no_body = method == "HEAD" || NO_BODY.include?(res.status)
         @upgrade_to = res.status == 101 ? res.upgrade : nil
-        file = res.file_path
-        @file_to_send = method == "HEAD" || NO_BODY.include?(res.status) ? nil : file
+        @file_to_send = no_body ? nil : res.file_path
+        @stream_to_send = no_body ? nil : res.stream_block
+        @events_to_send = no_body ? nil : res.events_block
+        @events_keep_alive = res.events_keep_alive
+        @events_last_id = res.events_last_id
       end
       req.cleanup
       out
@@ -106,15 +110,26 @@ class Road
     end
 
     class DoneItem
-      attr_reader :fd, :conn_id, :out, :file_to_send, :upgrade_to, :close_conn
+      attr_reader :fd, :conn_id, :out, :file_to_send, :upgrade_to, :close_conn,
+                  :stream_to_send, :stream_chunked, :events_to_send, :events_chunked,
+                  :events_keep_alive, :events_last_id
 
-      def initialize(fd, conn_id, out, file_to_send, upgrade_to, close_conn)
+      def initialize(fd, conn_id, out, file_to_send, upgrade_to, close_conn,
+                     stream_to_send = nil, stream_chunked = true,
+                     events_to_send = nil, events_chunked = true,
+                     events_keep_alive = 15.0, events_last_id = nil)
         @fd = fd
         @conn_id = conn_id
         @out = out
         @file_to_send = file_to_send
         @upgrade_to = upgrade_to
         @close_conn = close_conn
+        @stream_to_send = stream_to_send
+        @stream_chunked = stream_chunked
+        @events_to_send = events_to_send
+        @events_chunked = events_chunked
+        @events_keep_alive = events_keep_alive
+        @events_last_id = events_last_id
       end
     end
 
@@ -164,6 +179,7 @@ class Road
     def threaded_event_loop(server)
       net = RUBY_ENGINE == "spinel" ? Road::NativeTransport.new : Road::SelectTransport.new
       net.listen(server)
+      net.write_wait = @write_timeout
       net.watch(@inbox) if @inbox >= 0
       wake_r, wake_w = Road::WakePipe.open
       @wake_w = wake_w
@@ -241,7 +257,7 @@ class Road
           chunk = net.read(fd)
           next if chunk == ""
           if chunk.nil?
-            if !@websockets.key?(fd) && (in_flight.key?(fd) || @writers.key?(fd))
+            if !@websockets.key?(fd) && !@sse.key?(fd) && (in_flight.key?(fd) || @writers.key?(fd))
               half_close(net, fd)
             else
               close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
@@ -251,6 +267,10 @@ class Road
           if @websockets.key?(fd)
             rest = websocket_bytes(@websockets[fd], chunk)
             close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if rest.nil?
+            next
+          end
+          if @sse.key?(fd)
+            close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if @sse[fd].closed? && !@writers.key?(fd)
             next
           end
           cur = bufs[fd]
@@ -268,6 +288,7 @@ class Road
           end
         end
         run_ticks(now) if @tick_at > 0 && now >= @tick_at
+        reap_closed_threaded(net, bufs, seen, conns, in_flight) unless @sse.empty? && @websockets.empty?
       end
       finish_stop_threaded(net, bufs, seen, conns, in_flight, pending, work_q, pool, wake_r, wake_w)
     end
@@ -280,21 +301,34 @@ class Road
         out = nil
         file = nil
         upgrade = nil
+        stream = nil
+        events = nil
+        keep_alive = Road::Events::DEFAULT_KEEP_ALIVE
+        last_id = nil
         failed = false
         begin
-          res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path)
+          res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path, req.version)
           out = res.out
           file = res.file_to_send
           upgrade = res.upgrade_to
+          stream = res.stream_to_send
+          events = res.events_to_send
+          keep_alive = res.events_keep_alive
+          last_id = res.events_last_id
         rescue Exception => e # NotImplementedError, exit, ...: this thread serves the next request too
           warn "road thread worker: #{e.class}: #{e.message}"
           out = "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
           file = nil
           upgrade = nil
+          stream = nil
+          events = nil
           failed = true
         end
         (File.delete(req.body_path) rescue nil) if req.body_path
-        item = DoneItem.new(job.fd, job.conn_id, out, file, upgrade, failed || req.close_conn)
+        chunked = req.version != "HTTP/1.0"
+        close_conn = failed || req.close_conn || (!stream.nil? && !chunked)
+        item = DoneItem.new(job.fd, job.conn_id, out, file, upgrade, close_conn,
+                            stream, chunked, events, chunked, keep_alive, last_id)
         should_wake = done_lock.synchronize do
           was_empty = done.empty?
           done << item
@@ -364,7 +398,18 @@ class Road
         in_flight.delete(fd) if in_flight[fd] == item.conn_id
         next unless conns[fd] == item.conn_id
         seen[fd] = now
-        ok = write_response(net, fd, item.out, item.file_to_send, item.close_conn, now)
+        if item.stream_to_send
+          ok = net.write(fd, item.out)
+          ok = stream_response(net, fd, item.stream_to_send, item.stream_chunked) if ok
+          if !ok || item.close_conn
+            close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
+            next
+          end
+          advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
+          next
+        end
+        close_after = item.close_conn && item.upgrade_to.nil? && item.events_to_send.nil?
+        ok = write_response(net, fd, item.out, item.file_to_send, close_after, now)
         unless ok
           close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
           next
@@ -385,7 +430,20 @@ class Road
             close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
             next
           end
-          close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if socket.closed?
+          close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if socket.closed? && !@writers.key?(fd)
+          next
+        end
+        events = item.events_to_send
+        if events && !@half_closed.key?(fd)
+          writer = ThreadedWriter.new(self, net, done_lock, ws_writes, wake_w, loop_thread, item.conn_id)
+          conn = Road::Events::Connection.new(writer, fd, events, chunked: item.events_chunked,
+                                              keep_alive: item.events_keep_alive, last_event_id: item.events_last_id)
+          @sse[fd] = conn
+          bufs[fd] = ""
+          conn.open
+          conn.close if @stopping && !conn.closed?
+          note_tick(conn)
+          close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if conn.closed? && !@writers.key?(fd)
           next
         end
         next if @writers.key?(fd)
@@ -397,6 +455,13 @@ class Road
       end
     end
 
+    def reap_closed_threaded(net, bufs, seen, conns, in_flight)
+      dead = []
+      @sse.each { |fd, conn| dead << fd if conn.closed? && !@writers.key?(fd) }
+      @websockets.each { |fd, socket| dead << fd if socket.closed? && !@writers.key?(fd) }
+      dead.each { |fd| close_threaded_conn(net, bufs, seen, conns, in_flight, fd) }
+    end
+
     def advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
       cur = bufs[fd]
       if cur && !cur.empty?
@@ -405,7 +470,7 @@ class Road
         close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if idle && @half_closed.key?(fd)
       elsif @half_closed.key?(fd)
         close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
-      elsif @stopping && !@spools.key?(fd) && !@writers.key?(fd) && !in_flight.key?(fd) && !@websockets.key?(fd)
+      elsif @stopping && !@spools.key?(fd) && !@writers.key?(fd) && !in_flight.key?(fd) && !@websockets.key?(fd) && !@sse.key?(fd)
         close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
       end
     end

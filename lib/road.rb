@@ -187,6 +187,65 @@ class Road
     end
   end
 
+  # Raised by StreamWriter when the client disconnects, stalls past write_wait, or the
+  # server hits its shutdown deadline. Inherits from Exception (like Halt) so rescue => e
+  # in app code cannot swallow a disconnect, while ensure blocks still free resources.
+  class StreamClosed < Exception; end
+
+  # The writer passed to stream { |out| ... }. Each << writes a chunk immediately and
+  # collects garbage every COLLECT_EVERY bytes so large streams stay flat in memory.
+  class StreamWriter
+    def initialize(writer)
+      @writer = writer
+      @closed = false
+      @moved = 0
+    end
+
+    def closed? = @closed
+
+    def <<(chunk)
+      raise StreamClosed if @closed
+      bytes = chunk.is_a?(String) ? chunk : chunk.to_s
+      return self if bytes.empty?
+      unless @writer.call(bytes)
+        @closed = true
+        raise StreamClosed
+      end
+      @moved = Road.collect_every(@moved + bytes.bytesize)
+      self
+    end
+
+    def write(chunk)
+      bytes = chunk.is_a?(String) ? chunk : chunk.to_s
+      self << bytes
+      bytes.bytesize
+    end
+
+    def flush = self
+  end
+
+  if RUBY_ENGINE != "spinel"
+    # A streaming response body for Rack: each invokes the route's stream block and yields
+    # each written chunk as it is produced.
+    class StreamBody
+      def initialize(block) = @block = block
+
+      def each(&emit)
+        out = StreamWriter.new(->(bytes) {
+          begin
+            emit.call(bytes)
+            true
+          rescue SystemCallError, IOError
+            false
+          end
+        })
+        @block.call(out)
+      rescue StreamClosed
+        nil
+      end
+    end
+  end
+
   # Decodes "+" and "%XX" (query and form encoding) into a UTF-8 String.
   def self.unescape(str)
     return utf8(str) unless str.include?("%") || str.include?("+")
@@ -705,13 +764,17 @@ end
 
   class Response
     attr_accessor :status, :upgrade
-    attr_reader :headers, :body, :file_path
+    attr_reader :headers, :body, :file_path, :stream_block, :events_block, :events_keep_alive, :events_last_id
 
     def initialize
       @headers = {}
       @cookies = []
       @file_path = nil
       @file_size = 0
+      @stream_block = nil
+      @events_block = nil
+      @events_keep_alive = 15.0
+      @events_last_id = nil
       reset
     end
 
@@ -721,6 +784,10 @@ end
       @body = ""
       @file_path = nil
       @file_size = 0
+      @stream_block = nil
+      @events_block = nil
+      @events_keep_alive = 15.0
+      @events_last_id = nil
       @headers.clear
       @cookies.clear unless @cookies.empty?
       self
@@ -780,33 +847,85 @@ end
       @body = ""
       @file_path = path
       @file_size = File.size(path)
+      @stream_block = nil
+      @events_block = nil
+      nil
+    end
+
+    def stream(content_type = nil, &block)
+      raise ArgumentError, "stream requires a block" unless block
+      @headers["content-type"] = Response.header_safe(content_type) if content_type
+      @headers["x-accel-buffering"] ||= "no"
+      @body = ""
+      @file_path = nil
+      @upgrade = nil
+      @events_block = nil
+      @stream_block = block
+      nil
+    end
+
+    def events(keep_alive: 15.0, last_event_id: nil, &block)
+      raise ArgumentError, "events requires a block" unless block
+      @body = ""
+      @file_path = nil
+      @upgrade = nil
+      @stream_block = nil
+      @events_block = block
+      @events_keep_alive = keep_alive
+      @events_last_id = last_event_id
+      nil
+    end
+
+    def clear_stream
+      @stream_block = nil
+      @events_block = nil
       nil
     end
 
     def body=(value)
       @file_path = nil
+      @stream_block = nil
+      @events_block = nil
       @body = value
     end
 
     def write(str)
       @file_path = nil
+      @stream_block = nil
+      @events_block = nil
       @body = @body.frozen? ? @body + str : @body << str
       nil
     end
 
     def redirect(location, status = 302)
       @status = status
+      @stream_block = nil
+      @events_block = nil
       self["location"] = location
       nil
     end
 
     # Appends the HTTP/1.1 response to out. A HEAD response keeps its content-length
-    # and sends no body.
-    def write_to(out, head = false)
+    # and sends no body. Streaming and SSE responses omit content-length and use
+    # transfer-encoding: chunked on HTTP/1.1 (connection: close on HTTP/1.0).
+    def write_to(out, head = false, http10 = false)
       out << STATUS_LINES.fetch(@status) { "HTTP/1.1 #{@status} Unknown\r\n" }
-      @headers.each { |name, value| out << name << ": " << value << "\r\n" }
+      streaming = !@stream_block.nil? || !@events_block.nil?
+      @headers.each do |name, value|
+        next if streaming && name == "content-length"
+        out << name << ": " << value << "\r\n"
+      end
       @cookies.each { |line| out << "set-cookie: " << line << "\r\n" } unless @cookies.empty?
       return out << "\r\n" if NO_BODY.include?(@status)
+      if streaming
+        return out << "\r\n" if head
+        if http10
+          out << "connection: close\r\n" unless @headers.key?("connection")
+        else
+          out << "transfer-encoding: chunked\r\n" unless @headers.key?("transfer-encoding")
+        end
+        return out << "\r\n"
+      end
       size = @file_path ? @file_size : @body.bytesize
       out << "content-length: " << size.to_s << "\r\n" unless @headers.key?("content-length")
       return out << "\r\n" if head || @file_path # a file follows: the server streams it
@@ -819,6 +938,16 @@ end
       headers = @headers.dup
       headers["set-cookie"] = @cookies.join("\n") unless @cookies.empty?
       return [@status, headers, []] if NO_BODY.include?(@status)
+      if RUBY_ENGINE != "spinel" && @stream_block
+        headers.delete("content-length")
+        headers.delete("transfer-encoding")
+        return [@status, headers, head ? [] : StreamBody.new(@stream_block)]
+      end
+      if RUBY_ENGINE != "spinel" && @events_block
+        headers.delete("content-length")
+        headers.delete("transfer-encoding")
+        return [@status, headers, head ? [] : Road::Events::RackBody.new(@events_block, @events_keep_alive, @events_last_id)]
+      end
       path = @file_path
       if path
         headers["content-length"] ||= @file_size.to_s
@@ -833,6 +962,8 @@ end
     def respond_with(content_type, body)
       @headers["content-type"] = content_type
       @file_path = nil
+      @stream_block = nil
+      @events_block = nil
       @body = body
       nil
     end
@@ -853,7 +984,10 @@ end
     # A String body is sent as text (unless a content type is set); a Hash or Array
     # is encoded as JSON, as Roda's json plugin does for r.halt(404, {error: ...}).
     def apply(res)
-      res.status = @status if @status
+      if @status
+        res.status = @status
+        res.clear_stream
+      end
       body = @body
       return unless body
       if body.is_a?(String)
@@ -1038,6 +1172,10 @@ end
       @error = []
       @store = NO_SESSIONS # replaced by sessions
       @file_to_send = nil
+      @stream_to_send = nil
+      @events_to_send = nil
+      @events_keep_alive = 15.0
+      @events_last_id = nil
       @upgrade_to = nil
       @default_headers = {} # lowercase name => value, set on every response first
       @log_requests = false
@@ -1125,9 +1263,10 @@ end
       node.routes[method] = route
     end
 
-    # The native entry: one request in, the HTTP response appended to out. A file
-    # response appends only its head; file_to_send then names the file to stream.
-    def serve(method, path, query, head, body, out, body_path = nil)
+    # The native entry: one request in, the HTTP response appended to out. A file,
+    # stream, or SSE response appends only its head; file_to_send / stream_to_send /
+    # events_to_send then tell the server what to send next.
+    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1")
       reentered = RUBY_ENGINE == "spinel" ? DISPATCHING[0] : (!@observer.nil? && Road.observing?)
       if reentered
         req = Request.new.reset(method, path, query, head, body, nil, body_path)
@@ -1136,12 +1275,15 @@ end
         req = @req.reset(method, path, query, head, body, nil, body_path)
         res = dispatch(req, @res.reset)
       end
-      res.write_to(out, method == "HEAD")
+      res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
       unless reentered
-        @upgrade_to = res.upgrade if res.status == 101
-        @upgrade_to = nil unless res.status == 101
-        file = res.file_path
-        @file_to_send = method == "HEAD" || NO_BODY.include?(res.status) ? nil : file
+        no_body = method == "HEAD" || NO_BODY.include?(res.status)
+        @upgrade_to = res.status == 101 ? res.upgrade : nil
+        @file_to_send = no_body ? nil : res.file_path
+        @stream_to_send = no_body ? nil : res.stream_block
+        @events_to_send = no_body ? nil : res.events_block
+        @events_keep_alive = res.events_keep_alive
+        @events_last_id = res.events_last_id
       end
       req.cleanup
       out
@@ -1149,33 +1291,42 @@ end
 
     # Result of an isolated request dispatch (no shared router state mutated).
     class DispatchResult
-      attr_reader :out, :file_to_send, :upgrade_to
+      attr_reader :out, :file_to_send, :upgrade_to, :stream_to_send, :events_to_send,
+                  :events_keep_alive, :events_last_id
 
-      def initialize(out, file_to_send, upgrade_to)
+      def initialize(out, file_to_send, upgrade_to, stream_to_send = nil, events_to_send = nil,
+                     events_keep_alive = 15.0, events_last_id = nil)
         @out = out
         @file_to_send = file_to_send
         @upgrade_to = upgrade_to
+        @stream_to_send = stream_to_send
+        @events_to_send = events_to_send
+        @events_keep_alive = events_keep_alive
+        @events_last_id = events_last_id
       end
     end
 
     # Road::Server's handler interface (lib/road/server.rb); head is the raw header block.
-    def respond(method, target, head, body, out, body_path = nil)
+    def respond(method, target, head, body, out, body_path = nil, http_version = "HTTP/1.1")
       path, query = target.split("?", 2)
-      serve(method, path, query || "", head, body, out, body_path)
+      serve(method, path, query || "", head, body, out, body_path, http_version)
     end
 
     # Thread-safe dispatch returning a self-contained DispatchResult without touching
-    # @req, @res, @file_to_send or @upgrade_to on this Router.
-    def respond_isolated(method, target, head, body, body_path = nil)
+    # @req, @res, @file_to_send, @stream_to_send, @events_to_send or @upgrade_to on this Router.
+    def respond_isolated(method, target, head, body, body_path = nil, http_version = "HTTP/1.1")
       path, query = target.split("?", 2)
       req = Request.new.reset(method, path, query || "", head, body, nil, body_path)
       res = dispatch(req, Response.new)
       out = +""
-      res.write_to(out, method == "HEAD")
+      res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
+      no_body = method == "HEAD" || NO_BODY.include?(res.status)
       upgrade = res.status == 101 ? res.upgrade : nil
-      file = method == "HEAD" || NO_BODY.include?(res.status) ? nil : res.file_path
+      file = no_body ? nil : res.file_path
+      stream = no_body ? nil : res.stream_block
+      events = no_body ? nil : res.events_block
       req.cleanup
-      DispatchResult.new(out, file, upgrade)
+      DispatchResult.new(out, file, upgrade, stream, events, res.events_keep_alive, res.events_last_id)
     end
 
     # The body limit of the route that would serve method and target, in bytes, or -1
@@ -1189,8 +1340,12 @@ end
       route ? route.max_body : -1
     end
 
-    # After respond: the file the server must stream after the head, or nil.
+    # After respond: the file, stream, events or WebSocket upgrade to handle next, or nil.
     def file_to_send = @file_to_send
+    def stream_to_send = @stream_to_send
+    def events_to_send = @events_to_send
+    def events_keep_alive = @events_keep_alive
+    def events_last_id = @events_last_id
     def upgrade_to = @upgrade_to
 
     # The Rack entry, for CRuby servers.
@@ -1213,6 +1368,9 @@ end
       # through rack.hijack, or refuses loudly where the server has none.
       if RUBY_ENGINE != "spinel" && res.status == 101 && res.upgrade
         return Road::WebSocket.rack(env, res)
+      end
+      if RUBY_ENGINE != "spinel" && res.events_block && req.method != "HEAD" && !NO_BODY.include?(res.status)
+        return Road::Events.rack(env, res)
       end
       res.to_rack(req.method == "HEAD")
     end
@@ -1570,7 +1728,9 @@ end
     # answers it as JSON, like Roda's json plugin. Other return values are ignored.
     def returned(res, value)
       return unless value.is_a?(Hash) || value.is_a?(Array)
-      res.json(JSON.generate(value)) if res.body.empty?
+      if res.body.empty? && res.file_path.nil? && res.stream_block.nil? && res.events_block.nil?
+        res.json(JSON.generate(value))
+      end
     end
 
     # Runs a handler or after filter: halt applies, an error goes to failed.
@@ -1939,6 +2099,7 @@ end
     def status(code) = CURRENT.res.status = code
     def content_type(type) = CURRENT.res["content-type"] = type
     def set_header(name, value) = CURRENT.res[name] = value
+    def stream(content_type = nil, &block) = CURRENT.res.stream(content_type, &block)
 
     def set_cookie(name, value, path: "/", domain: nil, max_age: nil, http_only: true, same_site: "Lax", secure: false)
       CURRENT.res.set_cookie(name, value, path: path, domain: domain, max_age: max_age,
