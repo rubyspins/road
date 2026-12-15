@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- `road setup [--dry-run]` (`Road::SetupCommand`) and unified compiler resolver `Road::Toolchain` (shared by `setup`, `doctor`, `build`, `test` and `road spin-up`), pinning `Road::SPINEL_REPO` alongside `Road::SPINEL` in `lib/road/version.rb`. Checks build tools first, clones and verifies `HEAD == Road::SPINEL` before running `make deps` / `make`, smoke-compiles, and publishes atomically under `${XDG_CACHE_HOME:-~/.cache}/spin-road/spinel/<platform>-<arch>-<rev>` serialized by `flock`. Preserves explicit `SPINEL_ROOT` precedence (failing visibly without modifying mismatched checkouts), leaves `PATH` and shell files untouched, and passes the resolved root only to child processes so `road doctor`, `road build`, and `road test` work without manual `SPINEL_ROOT` exports after setup while keeping CRuby-only development available before setup. Probe: `probes/tools/setup_command.rb`; acceptance in `bin/cli-check`.
+
 ## [0.8.0] - 2026-12-15
 
 Thread pools, streaming and server-sent events, chunked uploads, Argon2id passwords and web helpers.
