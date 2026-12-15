@@ -142,12 +142,11 @@ class Road
         out
       end
     else
-      require "fiddle"
-
       class OpenSSLBackend
         LIB_CANDIDATES = [nil, "libcrypto.so.3", "libcrypto.3.dylib", "libcrypto.dylib"].freeze
 
         def self.detect
+          require "fiddle"
           LIB_CANDIDATES.each do |name|
             handle = name.nil? ? Fiddle::Handle::DEFAULT : Fiddle.dlopen(name)
             backend = build(handle)
@@ -155,6 +154,8 @@ class Road
           rescue Fiddle::DLError
             next
           end
+          nil
+        rescue LoadError
           nil
         end
 
