@@ -3,6 +3,7 @@
 # safety, route round-trips, and generator conflict checks.
 require_relative "../../lib/road"
 require_relative "../../lib/road/paths"
+require_relative "../../lib/road/optional_routes"
 require_relative "../../lib/road/testing"
 
 class PathsApp < Road
@@ -31,10 +32,24 @@ class PathsApp < Road
   get "/files/*path", as: :file do |path|
     text "file #{path}"
   end
+
+  get "/posts/:id(int)(.:format)", as: :post do |id, format|
+    text "post #{id} fmt=#{format.inspect}"
+  end
+
+  get "/archive(/:year(int)(/:month(int)))(.:format)", as: :archive do |year, month, format|
+    text "archive y=#{year.inspect} m=#{month.inspect} fmt=#{format.inspect}"
+  end
 end
 
 # Generated output shape (matches what `road paths` emits; compiles natively with Spinel).
 module GeneratedPaths
+  # /archive(/:year(int)(/:month(int)))(.:format)
+  def self.archive_path(year = nil, month = nil, format = nil, query = nil)
+    __path = "/archive#{year.nil? ? "" : "/#{Road::Paths.segment(year)}#{month.nil? ? "" : "/#{Road::Paths.segment(month)}"}"}#{format.nil? ? "" : ".#{Road::Paths.segment(format)}"}"
+    query ? Road::Paths.with_query(__path, query) : __path
+  end
+
   # /workshops/:id(int)/edit
   def self.edit_workshop_path(id, query = nil)
     path = "/workshops/#{Road::Paths.segment(id)}/edit"
@@ -44,6 +59,12 @@ module GeneratedPaths
   # /files/*path
   def self.file_path(path, query = nil)
     __path = "/files/#{Road::Paths.splat(path)}"
+    query ? Road::Paths.with_query(__path, query) : __path
+  end
+
+  # /posts/:id(int)(.:format)
+  def self.post_path(id, format = nil, query = nil)
+    __path = "/posts/#{Road::Paths.segment(id)}#{format.nil? ? "" : ".#{Road::Paths.segment(format)}"}"
     query ? Road::Paths.with_query(__path, query) : __path
   end
 
@@ -83,7 +104,12 @@ client = Road::Testing::Client.new(PathsApp)
   GeneratedPaths.workshop_path(42),
   GeneratedPaths.edit_workshop_path(42),
   GeneratedPaths.tag_path("a+b &雪"),
-  GeneratedPaths.file_path("docs/a b/c+d.txt")
+  GeneratedPaths.file_path("docs/a b/c+d.txt"),
+  GeneratedPaths.post_path(42),
+  GeneratedPaths.post_path(42, "json"),
+  GeneratedPaths.archive_path,
+  GeneratedPaths.archive_path(2026),
+  GeneratedPaths.archive_path(2026, 12, "json")
 ].each do |url|
   res = client.get(url)
   puts "round-trip #{url}: #{res.status} #{res.body}"

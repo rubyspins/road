@@ -3,6 +3,12 @@
 require "road/paths"
 
 module GeneratedPaths
+  # /archive(/:year(int)(/:month(int)))(.:format)
+  def self.archive_path(year = nil, month = nil, format = nil, query = nil)
+    __path = "/archive#{year.nil? ? "" : "/#{Road::Paths.segment(year)}#{month.nil? ? "" : "/#{Road::Paths.segment(month)}"}"}#{format.nil? ? "" : ".#{Road::Paths.segment(format)}"}"
+    query ? Road::Paths.with_query(__path, query) : __path
+  end
+
   # /workshops/:id(int)/edit
   def self.edit_workshop_path(id, query = nil)
     __path = "/workshops/#{Road::Paths.segment(id)}/edit"
@@ -12,6 +18,12 @@ module GeneratedPaths
   # /files/*path
   def self.file_path(path, query = nil)
     __path = "/files/#{Road::Paths.splat(path)}"
+    query ? Road::Paths.with_query(__path, query) : __path
+  end
+
+  # /posts/:id(int)(.:format)
+  def self.post_path(id, format = nil, query = nil)
+    __path = "/posts/#{Road::Paths.segment(id)}#{format.nil? ? "" : ".#{Road::Paths.segment(format)}"}"
     query ? Road::Paths.with_query(__path, query) : __path
   end
 
@@ -45,6 +57,11 @@ round-trip /workshops/42: 200 show 42
 round-trip /workshops/42/edit: 200 edit 42
 round-trip /tags/a%2Bb%20%26%E9%9B%AA: 200 tag a+b &雪
 round-trip /files/docs/a%20b/c%2Bd.txt: 200 file docs/a b/c+d.txt
+round-trip /posts/42: 200 post 42 fmt=nil
+round-trip /posts/42.json: 200 post 42 fmt="json"
+round-trip /archive: 200 archive y=nil m=nil fmt=nil
+round-trip /archive/2026: 200 archive y=2026 m=nil fmt=nil
+round-trip /archive/2026/12.json: 200 archive y=2026 m=12 fmt="json"
 empty segment: path parameter cannot be empty
 nil segment: path parameter cannot be nil
 empty splat part: splat parameter cannot contain empty segments

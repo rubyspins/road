@@ -948,9 +948,10 @@ end
   # An action and the names of the path parameters it receives, in order. method and
   # pattern are kept so mount can add the route to another app.
   class Route
-    attr_reader :method, :pattern, :param_names, :action, :max_body, :name, :slots, :ints
+    attr_reader :method, :pattern, :param_names, :action, :max_body, :name, :slots, :ints, :source_pattern
 
-    def initialize(method, pattern, param_names, action, ints = [], max_body = -1, name = nil, slots = nil)
+    def initialize(method, pattern, param_names, action, ints = [], max_body = -1, name = nil, slots = nil,
+                   source_pattern = nil)
       @method = method
       @pattern = pattern
       @param_names = param_names
@@ -959,7 +960,10 @@ end
       @max_body = max_body # bytes; -1: the server's default (MAX_BODY natively)
       @name = name
       @slots = slots # nil for plain routes; else maps block arg index -> values index (-1 => nil)
+      @source_pattern = source_pattern
     end
+
+    def declared_pattern = @source_pattern || @pattern
 
     def call(req, values)
       req.route_params(@param_names, values)
@@ -1108,7 +1112,7 @@ end
       end
     end
 
-    def add(method, pattern, action, max_body = -1, name = nil, slots = nil, slot_ints = nil)
+    def add(method, pattern, action, max_body = -1, name = nil, slots = nil, slot_ints = nil, source_pattern = nil)
       route_name = nil
       unless name.nil?
         route_name = name.to_s
@@ -1119,14 +1123,14 @@ end
       if slots.nil? && (expanded = Road.expand_route_patterns(pattern))
         last = nil
         expanded.each do |item|
-          last = add_plain(method, item.pattern, action, max_body, route_name, item.slots, item.ints)
+          last = add_plain(method, item.pattern, action, max_body, route_name, item.slots, item.ints, pattern)
         end
         return last
       end
-      add_plain(method, pattern, action, max_body, route_name, slots, slot_ints)
+      add_plain(method, pattern, action, max_body, route_name, slots, slot_ints, source_pattern)
     end
 
-    def add_plain(method, pattern, action, max_body, route_name, slots, slot_ints)
+    def add_plain(method, pattern, action, max_body, route_name, slots, slot_ints, source_pattern = nil)
       segments = pattern.delete_prefix("/").split("/", -1)
       segments = [] if pattern == "/" || pattern.empty?
       names = []
@@ -1164,7 +1168,7 @@ end
           parent.child(segment)
         end
       end
-      route = Route.new(method, pattern, names, action, slot_ints || ints, max_body, route_name, slots)
+      route = Route.new(method, pattern, names, action, slot_ints || ints, max_body, route_name, slots, source_pattern)
       @table << route
       node.routes[method] = route
     end
@@ -1910,8 +1914,9 @@ end
     def mount(prefix, app)
       base = scoped(prefix).delete_suffix("/")
       app.router.table.each do |route|
+        src = route.source_pattern ? Road.join(base, route.source_pattern == "/" ? "" : route.source_pattern) : nil
         router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action,
-                   route.max_body, route.name, route.slots, route.slots ? route.ints : nil)
+                   route.max_body, route.name, route.slots, route.slots ? route.ints : nil, src)
       end
       app.router.around.each { |filter| router.around << filter.under(base) }
       app.router.before.each { |filter| router.before << filter.under(base) }

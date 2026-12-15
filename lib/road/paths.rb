@@ -73,11 +73,12 @@ class Road
       router.table.each do |route|
         name = route.name
         next if name.nil? || name.empty?
+        pat = route.declared_pattern
         existing = by_name[name]
-        if existing && existing != route.pattern
-          raise ArgumentError, "route name #{name.inspect} maps to both #{existing.inspect} and #{route.pattern.inspect}"
+        if existing && existing != pat
+          raise ArgumentError, "route name #{name.inspect} maps to both #{existing.inspect} and #{pat.inspect}"
         end
-        by_name[name] = route.pattern
+        by_name[name] = pat
       end
       raise ArgumentError, "no named routes found (add as: :name to routes)" if by_name.empty?
       methods = by_name.keys.sort.map { |name| method_source(name, by_name[name]) }
@@ -92,6 +93,7 @@ class Road
     end
 
     def self.method_source(name, pattern)
+      return optional_method_source(name, pattern) if has_optional_group?(pattern)
       segments = pattern == "/" || pattern.empty? ? [] : pattern.delete_prefix("/").split("/", -1)
       params = []
       expr_parts = []
@@ -109,7 +111,7 @@ class Road
           params << param
           expr_parts << "\#{Road::Paths.splat(#{param})}"
         else
-          expr_parts << seg.gsub("\\", "\\\\\\\\").gsub('"', '\\"').gsub("#", "\\#")
+          expr_parts << escape_literal(seg)
         end
       end
       args = params + ["query = nil"]
@@ -121,6 +123,65 @@ class Road
         "    query ? Road::Paths.with_query(__path, query) : __path",
         "  end"
       ].join("\n")
+    end
+
+    def self.has_optional_group?(pattern)
+      return false unless pattern.include?("(")
+      pattern.gsub(/:[A-Za-z0-9_]+\(int\)/, ":x").include?("(")
+    end
+
+    def self.escape_literal(text)
+      text.gsub("\\", "\\\\\\\\").gsub('"', '\\"').gsub("#", "\\#")
+    end
+
+    # Builds a path helper method with `= nil` optional arguments for routes using
+    # road/optional_routes, e.g. `get "/posts/:id(int)(.:format)", as: :post`.
+    def self.optional_method_source(name, pattern)
+      params = []
+      expr, _pos = render_optional_expr(pattern, 0, false, params)
+      args = params + ["query = nil"]
+      [
+        "  # #{pattern}",
+        "  def self.#{name}_path(#{args.join(", ")})",
+        "    __path = \"#{expr}\"",
+        "    query ? Road::Paths.with_query(__path, query) : __path",
+        "  end"
+      ].join("\n")
+    end
+
+    def self.render_optional_expr(pattern, pos, in_group, params)
+      out = +""
+      first_param = nil
+      len = pattern.length
+      while pos < len
+        ch = pattern[pos]
+        if ch == "("
+          inner_expr, next_pos, group_param = render_optional_expr(pattern, pos + 1, true, params)
+          if group_param
+            out << "\#{#{group_param}.nil? ? \"\" : \"#{inner_expr}\"}"
+          end
+          pos = next_pos
+        elsif ch == ")" && in_group
+          return [out, pos + 1, first_param]
+        elsif ch == ":"
+          raw = pattern[pos, len - pos][/\A:[A-Za-z0-9_]+(?:\(int\))?/]
+          if raw
+            pname = raw.end_with?("(int)") ? raw[1...-5] : raw[1..]
+            check_param(pname, pattern)
+            params << (in_group ? "#{pname} = nil" : pname)
+            first_param ||= pname
+            out << "\#{Road::Paths.segment(#{pname})}"
+            pos += raw.length
+          else
+            out << ch
+            pos += 1
+          end
+        else
+          out << escape_literal(ch)
+          pos += 1
+        end
+      end
+      [out, pos, first_param]
     end
 
     def self.check_param(param, pattern)
