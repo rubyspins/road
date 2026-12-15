@@ -1689,6 +1689,7 @@ end
   NO_SESSIONS = SessionStore.new
 
   def self.commit_flash(_ctx) = nil
+  def self.current_csrf_token = nil
 
   # The request in flight and its response; the helpers below reach it through
   # CURRENT without a receiver. A native worker is a single-threaded event loop that
