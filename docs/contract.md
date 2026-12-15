@@ -137,7 +137,9 @@ not undone: use a transaction.
 | `road/schema_status` | experimental | both | [cli](../probes/cli/check.rb) |
 | `road/cli` (`Road::CLI`: command, default, task, check, require_env, routes; the built-in help, version and doctor commands; exit 0/1/2) | stable | both | [cli](../probes/cli/check.rb) |
 | `road/websocket` (`websocket(handler)`, `opened`/`received`/`closed`, `send_text`, `send_binary`) | experimental | both. Natively under `Road::Server`. Under Rack through `rack.hijack` (Puma), with one thread per socket; without `rack.hijack` the route answers 501 | [websocket](../probes/websocket_check.rb), [rack/websocket](../probes/rack/websocket.rb) |
-| `socket.subscribe(channel)`, `socket.unsubscribe(channel)`, `Road.broadcast(channel, message)` (`Road::Bus::MAX`, 2000 bytes) | experimental | both. `Road::Server`: every forked worker and the jobs process, through one non-blocking datagram inbox per worker (a full inbox drops the message for that worker). Rack: the current process only; Puma's workers do not share it | [broadcast](../probes/broadcast.rb), [rack/websocket](../probes/rack/websocket.rb) |
+| `stream(content_type = nil) { \|out\| ... }` | experimental | both. HTTP/1.1 chunked (HTTP/1.0 raw until close) under `Road::Server`; streaming `StreamBody` under Rack. Holds its worker while the block runs. `after` filters and session save run before the first byte; `HEAD` and `304` skip the block; vanished/slow clients stop the block via `Road::StreamClosed` | [streaming](../probes/streaming_check.rb), [rack/streaming](../probes/rack/streaming.rb) |
+| `road/events` (`events(keep_alive: 15.0) { \|socket\| ... }`) | experimental | both. Runs on `Road::Server`'s event loop without holding the worker; under Rack uses `rack.hijack` when present else a streaming `RackBody`. Supports `send_event(data, event:, id:)`, `retry(ms)`, `comment(text)`, `subscribe`, `every`, `on_close`, `last_event_id`, `close`, and keep-alive comments | [events](../probes/events_check.rb), [rack/events](../probes/rack/events.rb) |
+| `socket.subscribe(channel)`, `socket.unsubscribe(channel)`, `Road.broadcast(channel, message, event: nil, id: nil)` (`Road::Bus::MAX`, 2000 bytes) | experimental | both. `Road::Server`: every forked worker and the jobs process, through one non-blocking datagram inbox per worker (a full inbox drops the message for that worker). Rack: the current process only; Puma's workers do not share it | [broadcast](../probes/broadcast.rb), [events](../probes/events_check.rb), [rack/websocket](../probes/rack/websocket.rb), [rack/events](../probes/rack/events.rb) |
 | `socket.every(seconds)` and the handler's `tick(socket)` | experimental | both | [broadcast](../probes/broadcast.rb), [rack/websocket](../probes/rack/websocket.rb) |
 | `around(prefix = "") { \|req, rest\| ... }` | experimental | both. The first wrapper is outermost. Calling `rest.call` twice runs the inner chain once. An early response skips the inner chain. | [around](../probes/api/around.rb), [HTTP](../probes/around_http.rb), [Rack threads](../probes/rack/around_threads.rb) |
 | `road/worker` (`Road::Worker.new(name, interval:).run { }`: again at once while the block returns true; errors logged; TERM/INT finish the pass and exit 0) | experimental | both | [worker](../probes/worker.rb), [outbox](../examples/outbox/check.rb) (an outbox relay built on it) |
@@ -158,12 +160,12 @@ Checked by [api/observer](../probes/api/observer.rb) and [rack/observer](../prob
 
 | API | Level | Probe |
 |---|---|---|
-| `Road::Server.from_env(handler).run`; `BIND`, `PORT`, `WORKERS`, `IDLE_TIMEOUT`, `MAX_BODY`, `SHUTDOWN_TIMEOUT` | stable | [server](../probes/server/check.rb) |
+| `Road::Server.from_env(handler).run`; `BIND`, `PORT`, `WORKERS`, `IDLE_TIMEOUT`, `MAX_BODY`, `SHUTDOWN_TIMEOUT`, `WRITE_TIMEOUT` | stable | [server](../probes/server/check.rb), [streaming](../probes/streaming_check.rb) |
 | Non-blocking per-connection writes and file streaming (5 s write-stall limit; a slow reader never stalls other clients) | stable | [server](../probes/server/check.rb), [lifecycle](../probes/lifecycle/check.rb) |
 | Readiness line, graceful SIGTERM with its deadline, crashed-worker restart, orphan exit ([operations.md](operations.md)) | stable | [lifecycle](../probes/lifecycle/check.rb) |
 | `server.every(seconds) { }` jobs: one jobs process per scheduler. Runs may repeat. Shutdown waits up to the deadline | stable | [server](../probes/server/check.rb), [lifecycle](../probes/lifecycle/check.rb) |
 | Each worker dispatches one request at a time by default (scales with `WORKERS`); opt in to `require "road/threads"` and `THREADS=N` for per-worker thread pools | stable (default); experimental (`road/threads`) | [lifecycle](../probes/lifecycle/check.rb), [concurrency](../probes/concurrency.rb) |
-| Application-generated streaming responses and SSE (file streaming is supported) | **not provided** | — |
+| Streaming responses (`stream`) and Server-Sent Events (`events`) | experimental | [streaming](../probes/streaming_check.rb), [events](../probes/events_check.rb) |
 | Rack middleware natively | **never**: use `around` | — |
 
 ### Rack threads

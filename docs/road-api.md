@@ -144,6 +144,8 @@ Unknown paths answer 404. A known path with another method answers 405 with `All
 | `set_cookie(name, value, path: "/", domain: nil, max_age: nil, http_only: true, same_site: "Lax", secure: false)` | Adds a `set-cookie` line; the value is percent-encoded |
 | `delete_cookie(name, path: "/", domain: nil, http_only: true, same_site: "Lax", secure: false)` | Expires a cookie with `Max-Age=0` |
 | `halt(status = nil, body = nil)` | Stops the route or filter at once; the response is sent as it stands (after filters still run). A Hash or Array body is sent as JSON (`halt 404, {error: "not_found"}`) |
+| `stream(content_type = nil) { \|out\| ... }` | Streams chunks as the block produces them (`out << chunk`, `out.write(chunk)`). HTTP/1.1 chunked (HTTP/1.0 closes) under `Road::Server`; enumerable body under Rack. `after` filters and session save run before the first byte; `HEAD` and `304` (`etag`) skip the block; errors halfway close without the final chunk and log to stderr; vanished/slow clients raise `Road::StreamClosed` (running `ensure`). Holds its worker while the block runs. Read `params`/`session` before calling `stream`. Probes: `probes/streaming.rb`, `probes/rack/streaming.rb` |
+| `events(keep_alive: 15.0) { \|socket\| ... }` | `require "road/events"` (loaded automatically by `road/server`). Opens a `text/event-stream` response without holding the worker: `socket.send_event(data, event:, id:)`, `socket.retry(ms)`, `socket.comment(text)`, `socket.subscribe(channel)`, `socket.unsubscribe(channel)`, `socket.every(seconds) { \|s\| ... }`, `socket.on_close { \|s\| ... }`, `socket.last_event_id`, `socket.close`. `Road.broadcast(channel, data, event:, id:)` delivers across workers and the jobs process. Probes: `probes/events.rb`, `probes/rack/events.rb` |
 | A route block returning a Hash or Array | Sent as JSON when the block wrote no body, like Roda's `json` plugin; also for `not_found` and `error` blocks. Other return values are ignored. Probe: `probes/api/returns.rb` |
 | `redirect(location, status = 302)` | Sets `location` and halts |
 | `not_found!` | Halts into the `not_found` handler |
@@ -287,7 +289,7 @@ on Spinel, and the table says what Road does instead.
 
 | Feature | Sinatra | Roda | Road | Notes |
 | --- | --- | --- | --- | --- |
-| Streaming / SSE | `stream` | `streaming` | later | The event loop writes whole responses today; SSE needs the loop to keep a connection open and write to it later |
+| Streaming / SSE | `stream` | `streaming` | **should** (done) | `stream(type) { \|out\| ... }` (chunked HTTP/1.1, raw HTTP/1.0, Rack `StreamBody`) and `events { \|socket\| ... }` (non-blocking SSE on the event loop, `Road.broadcast`, `every` ticks, keep-alive comments, `Last-Event-ID`) |
 | Background jobs | gems | gems | **must** (`Road::Server#every`) | `server.every(300) { Payments.refresh }` before `server.run`: one forked process beside the workers, so a job may block. Probe: `probes/server` |
 | WebSockets | extensions | `websockets` | later | Same |
 | Rack middleware (`use`) | yes | yes | never natively | The native server has no Rack env. Filters cover what middleware does in small apps. On CRuby a `config.ru` may still wrap `Road.call` for development tools |

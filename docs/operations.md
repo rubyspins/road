@@ -28,13 +28,15 @@ Each worker does the following:
    its own, so new connections are refused once every worker has closed. A replacement
    process can bind the port again immediately.
 2. It closes what is idle: keep-alive connections with no request under way.
-3. It closes WebSockets. Each gets a close frame with code 1001 (going away), and its
-   handler's `closed` runs.
+3. It closes WebSockets and SSE streams. Each WebSocket gets a close frame with code 1001
+   (going away) and runs `closed`; each SSE stream gets its final chunk on HTTP/1.1 and runs
+   `on_close`.
 4. It finishes what is under way, until the deadline:
    - A request whose handler is running gets its whole response.
    - A request still arriving, including a large upload, is answered if the rest arrives
      before the deadline.
-   - A file response being read is sent in full.
+   - A file response or `stream` response being sent finishes if it completes before the
+     deadline; otherwise it stops without the final chunk and runs its `ensure` block.
 
    A connection closes after its last response, even if it asked for keep-alive.
 5. It exits 0 when nothing is left, or at the deadline. Whatever is left at the deadline
@@ -180,3 +182,37 @@ For work a request owes after it commits (a confirmation mail, a webhook), recor
 the request's own transaction and deliver it from a separate `Road::Worker` process:
 [examples/outbox](../examples/outbox/README.md) is a complete, tested recipe with leases,
 retries, a terminal failure, crash recovery and an idempotency key for the receiver.
+
+## Streaming (`stream`) and Server-Sent Events (`events`)
+
+- **`stream` holds its worker** for as long as the producing block runs. Size `WORKERS` for
+  the expected number of concurrent exports, and use `events` for long-lived push streams.
+  Writes stall at most `WRITE_TIMEOUT` seconds (default 5) before stopping the block via
+  `Road::StreamClosed` (which runs `ensure` blocks) and closing the socket.
+- **`events` does not hold the worker.** Open SSE connections live on the worker's event
+  loop beside WebSockets, deliver `Road.broadcast` across workers and the jobs process, and
+  run `every` ticks. `IDLE_TIMEOUT` does not close them; instead Road sends a `: keep-alive`
+  comment every `keep_alive:` seconds (default 15) to keep proxies alive and detect vanished
+  clients.
+- **Headers go out first.** `after` filters and `save_session` run before the first byte.
+  An error halfway through a stream or event callback logs to stderr and closes the socket
+  without the final `0\r\n\r\n` chunk so HTTP/1.1 clients detect the truncation.
+
+### nginx buffering
+
+nginx buffers upstream responses by default, which delays SSE events and spools large
+`stream` exports to disk. Road sets `X-Accel-Buffering: no` by default on both `stream`
+and `events` (overridable via `set_header`), which nginx honours per response. For SSE and
+streaming locations, also keep HTTP/1.1 upstream connections without `Connection: close`
+and set `proxy_read_timeout` above your `keep_alive:` interval:
+
+```nginx
+location /events {
+  proxy_pass http://127.0.0.1:4592;
+  proxy_http_version 1.1;
+  proxy_set_header Connection "";
+  proxy_buffering off;
+  proxy_cache off;
+  proxy_read_timeout 3600s;
+}
+```
