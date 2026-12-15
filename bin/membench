@@ -1,28 +1,35 @@
 #!/usr/bin/env ruby
 # Peak RSS of the server while it takes a big multipart upload and streams it back,
-# natively and on CRuby, so big files stay off the heap (as in telethon.rb's
-# rake bench:memory). Fails when a peak is over the ceiling.
+# and while it streams an application-generated response (stream), natively and on CRuby,
+# so big transfers stay off the heap (as in telethon.rb's rake bench:memory). Fails when
+# a peak is over the ceiling.
 #
-#   SPINEL_ROOT=~/projects/spinel bin/membench [--mb 1024] [--cruby-mb 256] [--ceiling 64] [--cruby-ceiling 256]
+#   SPINEL_ROOT=~/projects/spinel bin/membench [--mb 1024] [--cruby-mb 256] [--stream-mb 1024] [--ceiling 64] [--cruby-ceiling 256]
 #
-# Measured 2026-12-09, macOS arm64: native 1 GB peaks at 42 MB (43 MB at 256 MB, so
-# flat); CRuby peaks at 122 MB for 64 MB and 192 MB for 256 MB, still rising, since its
-# malloc keeps freed chunk buffers (jemalloc did not change that). CRuby is the dev
-# runtime, so it gets a looser ceiling; deploy the native binary.
+# Measured 2026-12-09, macOS arm64: native 1 GB upload/download peaks at 42 MB (43 MB at
+# 256 MB, so flat); CRuby peaks at 122 MB for 64 MB and 192 MB for 256 MB, still rising,
+# since its malloc keeps freed chunk buffers (jemalloc did not change that). CRuby is the
+# dev runtime, so it gets a looser ceiling; deploy the native binary.
+# Measured 2026-12-15, macOS arm64: 1 GB stream (/stream/1024) stays flat at 4.8 MB native
+# and 25.9 MB CRuby.
 #
-# The server is probes/server/app.rb (POST /upload, GET /files/:name), built with
-# bin/road-build. RSS is sampled from ps every 20 ms.
+# The server is probes/server/app.rb (POST /upload, GET /files/:name, GET /stream/:mb),
+# built with bin/road-build. RSS is sampled from ps every 20 ms.
 require "fileutils"
 require "optparse"
 require "socket"
 
 ROOT = File.expand_path("..", __dir__)
-opts = {mb: 1024, cruby_mb: 256, ceiling: 64, cruby_ceiling: 256}
+opts = {mb: 1024, cruby_mb: 256, stream_mb: 1024, ceiling: 64, cruby_ceiling: 256,
+        stream_ceiling: 32, cruby_stream_ceiling: 64}
 OptionParser.new do |o|
-  o.on("--mb N", Integer, "native transfer size in MB (default 1024)") { |v| opts[:mb] = v }
-  o.on("--cruby-mb N", Integer, "CRuby transfer size in MB (default 256)") { |v| opts[:cruby_mb] = v }
+  o.on("--mb N", Integer, "native upload/download size in MB (default 1024)") { |v| opts[:mb] = v }
+  o.on("--cruby-mb N", Integer, "CRuby upload/download size in MB (default 256)") { |v| opts[:cruby_mb] = v }
+  o.on("--stream-mb N", Integer, "streaming response size in MB for both runtimes (default 1024)") { |v| opts[:stream_mb] = v }
   o.on("--ceiling N", Integer, "fail when the native peak RSS is over N MB (default 64)") { |v| opts[:ceiling] = v }
   o.on("--cruby-ceiling N", Integer, "fail when the CRuby peak RSS is over N MB (default 256)") { |v| opts[:cruby_ceiling] = v }
+  o.on("--stream-ceiling N", Integer, "fail when the native stream peak RSS is over N MB (default 32)") { |v| opts[:stream_ceiling] = v }
+  o.on("--cruby-stream-ceiling N", Integer, "fail when the CRuby stream peak RSS is over N MB (default 64)") { |v| opts[:cruby_stream_ceiling] = v }
 end.parse!
 
 DIR = File.join(ROOT, "build/membench")
@@ -88,11 +95,53 @@ def measure(label, command, mb)
   [peak / 1024.0, same && left.zero?]
 end
 
+# Starts the server, streams mb MB from GET /stream/:mb, and returns peak RSS in MB.
+def measure_stream(label, command, mb)
+  port = free_port
+  env = {"PORT" => port.to_s, "WORKERS" => "1", "IDLE_TIMEOUT" => "60"}
+  pid = Process.spawn(env, *command, out: File::NULL, err: File::NULL)
+  up = lambda do
+    TCPSocket.new("127.0.0.1", port).close
+    true
+  rescue SystemCallError
+    false
+  end
+  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+  sleep 0.05 until up.call || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+  abort "#{label} stream server did not start" unless up.call
+  idle = rss_kb(pid)
+  peak = idle
+  sampling = true
+  sampler = Thread.new do
+    while sampling
+      peak = [peak, rss_kb(pid)].max
+      sleep 0.02
+    end
+  end
+  t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  down = `curl -s --max-time 600 -o /dev/null -w "%{http_code} %{size_download}" http://127.0.0.1:#{port}/stream/#{mb}`
+  seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
+  sampling = false
+  sampler.join
+  Process.kill("TERM", pid)
+  Process.wait(pid)
+  expected = "200 #{mb * 1024 * 1024}"
+  puts format("%-7s %5d MB stream in %5.1fs: idle %5.1f MB, peak %6.1f MB | %s",
+              label, mb, seconds, idle / 1024.0, peak / 1024.0, down)
+  [peak / 1024.0, down.strip == expected]
+end
+
 native, native_ok = measure("native", [binary], opts[:mb])
 cruby, cruby_ok = measure("cruby", [RbConfig.ruby, File.join(ROOT, "probes/server/app.rb")], opts[:cruby_mb])
+native_stream, native_stream_ok = measure_stream("native", [binary], opts[:stream_mb])
+cruby_stream, cruby_stream_ok = measure_stream("cruby", [RbConfig.ruby, File.join(ROOT, "probes/server/app.rb")], opts[:stream_mb])
 failed = []
 failed << "native peak #{native.round(1)} MB over #{opts[:ceiling]} MB" if native > opts[:ceiling]
 failed << "CRuby peak #{cruby.round(1)} MB over #{opts[:cruby_ceiling]} MB" if cruby > opts[:cruby_ceiling]
+failed << "native stream peak #{native_stream.round(1)} MB over #{opts[:stream_ceiling]} MB" if native_stream > opts[:stream_ceiling]
+failed << "CRuby stream peak #{cruby_stream.round(1)} MB over #{opts[:cruby_stream_ceiling]} MB" if cruby_stream > opts[:cruby_stream_ceiling]
 failed << "bytes differ or temporary files were left" unless native_ok && cruby_ok
+failed << "stream response incomplete" unless native_stream_ok && cruby_stream_ok
 abort failed.join("; ") unless failed.empty?
-puts "peaks within the ceilings (native #{opts[:ceiling]} MB, CRuby #{opts[:cruby_ceiling]} MB)"
+puts "peaks within the ceilings (upload/download: native #{opts[:ceiling]} MB, CRuby #{opts[:cruby_ceiling]} MB; " \
+     "stream: native #{opts[:stream_ceiling]} MB, CRuby #{opts[:cruby_stream_ceiling]} MB)"

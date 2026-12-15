@@ -38,6 +38,19 @@ class LimitsApp < Road
   get "/files/:name" do |name|
     send_file(ENV.fetch("SAVE_DIR", "build"), name, nil)
   end
+
+  # Streams mb MiB of freshly allocated 64 KiB chunks without holding the body in memory.
+  get "/stream/:mb" do |mb|
+    chunks = mb.to_i * 16
+    pad = "x" * 65500
+    stream("application/octet-stream") do |out|
+      i = 0
+      while i < chunks
+        out << "#{i.to_s.rjust(35, "0")}\n#{pad}"
+        i += 1
+      end
+    end
+  end
 end
 
 # With JOB_LOG set, two jobs: one appends its process id to that file and then blocks for
