@@ -6,6 +6,7 @@
 #
 #   road new NAME [--path DIR] [--dry-run]    a new app from the starter, in DIR/NAME
 #   road generate migration NAME [--dry-run]  the next db/migrations/NNN_NAME.rb, listed in db/migrations.rb
+#   road generate resource NAME FIELD:TYPE... [--html] [--dry-run]  migration, model, routes and tests
 #   road views [--check] [VIEWS_DIR] [OUT.rb]  views/**/*.erb into views.rb, as road-views does
 #   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
 #   road db migrate                           the app's server.rb migrate, in its bundle
@@ -26,6 +27,7 @@ require_relative "../lib/road/dev_server"
 require_relative "../lib/road/migration_plan"
 require_relative "../lib/road/file_batch"
 require_relative "../lib/road/db_command"
+require_relative "../lib/road/resource_command"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -59,6 +61,8 @@ module RoadCommand
         migration, and an index that disagrees with the files (a version used twice, a file
         not required, a required file missing, a require that is not a migration). Writes
         every file or none.
+
+      #{Road::ResourceCommand.help("road generate resource").rstrip}
     TEXT
     "views" => Road::ViewsCommand.help("road views"),
     "paths" => Road::PathsCommand.help("road paths"),
@@ -217,9 +221,16 @@ module RoadCommand
     %(source #{source.inspect} do\n#{inner}end\n)
   end
 
-  # ---- road generate migration -------------------------------------------------
+  # ---- road generate -----------------------------------------------------------
 
   def generate(argv)
+    if argv.first == "resource"
+      return Road::ResourceCommand.run(argv[1..], "road generate resource")
+    end
+    if argv == ["-h"] || argv == ["--help"]
+      print HELP["generate"]
+      return 0
+    end
     dry = !argv.delete("--dry-run").nil?
     kind, name = argv
     return refuse("usage: #{HELP["generate"].lines.first.strip}", 2) unless kind == "migration" && name && argv.length == 2

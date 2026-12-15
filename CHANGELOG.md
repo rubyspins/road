@@ -10,13 +10,17 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- `road generate resource NAME FIELD:TYPE... [--html] [--dry-run]`: generates an editable CRUD resource (numbered Spinoff migration, `Spinoff::Model` with literal columns and explicit `PERMITTED` fields, mounted Road routes with typed `/:id(int)` IDs and bound queries, and CRuby + native tests run by `bin/check`/`road test`), updating `db/migrations.rb` and `app.rb` atomically via `Road::FileBatch`. Supports `string`, `text`, `integer`, `float`, `boolean`, `date`, `datetime`, `json` (with `:optional` for nullable), rejects unknown fields with 422, preserves existing edits, and adds opt-in `--html` forms using Road views (`views/` and `views.rb`) and `csrf_protection`. Starter `bin/check` now runs every `test/*_test.rb` on CRuby and natively. Probes: `probes/tools/generate_resource.rb`; acceptance in `bin/cli-check`.
+- `road db migrate`: runs the app's own `server.rb migrate` in the app's bundle, keeping its database variable, output and exit status, and refuses an app without `server.rb`, a `migrate` command or a `Gemfile`. `Road::DbCommand.migrate` is the runner `road spin-up` shares. Probe: `probes/tools/db_migrate.rb`.
+
 ## [0.8.0] - 2026-12-15
 
 Thread pools, streaming and server-sent events, chunked uploads, Argon2id passwords and web helpers.
 
 ### Added
 
-- `road db migrate`: runs the app's own `server.rb migrate` in the app's bundle, keeping its database variable, output and exit status, and refuses an app without `server.rb`, a `migrate` command or a `Gemfile`. `Road::DbCommand.migrate` is the runner `road spin-up` shares. Probe: `probes/tools/db_migrate.rb`.
 - `Road::Server` now decodes `Transfer-Encoding: chunked` request bodies (hex sizes, extensions, trailers dropped without merging into headers) and answers `Expect: 100-continue` on HTTP/1.1 only after headers pass framing, size (`max_body:`/`MAX_BODY`) and route checks. Decoded bodies buffer in memory up to `SPOOL_AT`, spill to an owner-only temporary file past it (cleaned up on completion, 413 or disconnect), and answer 413 as soon as the limit is passed. Conflicting or repeated `Transfer-Encoding`/`Content-Length`, non-`chunked` codings, chunked on HTTP/1.0, malformed sizes, missing CRLF, bare CR/LF and trailers over `MAX_HEAD` answer 400 and close the connection without reading further bytes; unsupported `Expect` values answer 417. Probes: `probes/chunked.rb`, `probes/api/chunked_decoder.rb`, `probes/body_limit.rb`.
 - Opt-in web helpers, each in its own file so apps that skip them pay nothing:
   - `road/flash`: one-time `flash["notice"] = "Saved"` messages across redirects (`flash.now`, `flash.keep`, `flash.discard`) working with both signed cookie and server-side sessions and preserved on 5xx responses (and fixed `ServerSessions#save_session` so deleting the last session key on a signed-in session does not log the account out). Probe: `probes/api/flash.rb`.
