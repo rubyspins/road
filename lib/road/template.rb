@@ -25,7 +25,40 @@
 # that reopens it.
 class Road
   module Template
-    TAG = /<%(%|==|=|#)?(.*?)(-?)%>/m
+    TAG = /<%(%|==|=|#)?(.*?)(-?)%>/m # the grammar next_tag scans without backtracking
+    KINDS = ["%", "==", "=", "#"].freeze
+
+    # One tag found by next_tag: where it starts and ends, and TAG's three groups.
+    Tag = Struct.new(:first, :last, :kind, :inner, :trim)
+
+    # The first match of TAG in text at or after pos, or nil, found with index scans
+    # (TAG itself backtracks quadratically over many unclosed "<%").
+    def self.next_tag(text, pos)
+      start = text.index("<%", pos)
+      return nil if start.nil?
+      from = start + 2
+      kind = nil
+      close = nil
+      KINDS.each do |k|
+        next unless text[from, k.length] == k
+        close = text.index("%>", from + k.length)
+        if close
+          kind = k
+          from += k.length
+          break
+        end
+      end
+      close ||= text.index("%>", from)
+      return nil if close.nil?
+      trim = close > from && text[close - 1] == "-" ? "-" : ""
+      Tag.new(start, close + 2, kind, text[from...(close - trim.length)], trim)
+    end
+
+    # True when literal's last line holds only spaces and tabs (a tag alone on its line).
+    def self.blank_tail?(literal)
+      line = literal[((literal.rindex("\n") || -1) + 1)..]
+      line.match?(/\A[ \t]*\z/)
+    end
     LOCALS = /\A\s*locals:\s*\((.*)\)\s*\z/m
 
     # The Ruby source of one view method named name, from ERB source.
@@ -34,16 +67,16 @@ class Road
       body = []
       text = erb.delete_suffix("\n")
       pos = 0
-      while (m = TAG.match(text, pos))
-        literal = text[pos...m.begin(0)]
-        kind, inner, trim = m[1], m[2], m[3]
-        after = m.end(0)
+      while (m = next_tag(text, pos))
+        literal = text[pos...m.first]
+        kind, inner, trim = m.kind, m.inner, m.trim
+        after = m.last
         if kind == "%"
           body << literal_line(literal + "<%")
-          pos = m.begin(0) + 3
+          pos = m.first + 3
           next
         end
-        line_only = (kind.nil? || kind == "#") && literal.match?(/(\A|\n)[ \t]*\z/) &&
+        line_only = (kind.nil? || kind == "#") && blank_tail?(literal) &&
                     text[after..].match?(/\A[ \t]*(\n|\z)/)
         if line_only
           literal = literal.sub(/[ \t]*\z/, "")
