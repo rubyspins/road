@@ -404,26 +404,12 @@ class Road
     end
 
     def flush_writer_threaded(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
-      writer = @writers[fd]
-      return unless writer
-      state = writer.flush(net, fd, now)
-      if state == :closed
+      outcome = flush_outbox(net, seen, fd, now)
+      if outcome == :close
         close_threaded_conn(net, bufs, seen, conns, fd)
         return
       end
-      seen[fd] = writer.since if seen.key?(fd) && writer.since > seen[fd]
-      return if state == :more
-      @writers.delete(fd)
-      net.unwatch_write(fd)
-      if writer.close_after
-        close_threaded_conn(net, bufs, seen, conns, fd)
-        return
-      end
-      socket = @websockets[fd]
-      if socket
-        close_threaded_conn(net, bufs, seen, conns, fd) if socket.closed?
-        return
-      end
+      return unless outcome == :drained
       advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now) unless in_flight.key?(fd)
     end
 
@@ -433,9 +419,7 @@ class Road
       net.write_wait = @shutdown_timeout
       idle = []
       bufs.each do |fd, buf|
-        socket = @websockets[fd]
-        socket.close(1001) if socket && !socket.closed?
-        idle << fd if socket || (buf.empty? && !@spools.key?(fd) && !@writers.key?(fd) && !in_flight.key?(fd))
+        idle << fd if !in_flight.key?(fd) && stop_connection_idle?(fd, buf)
       end
       idle.each { |fd| close_threaded_conn(net, bufs, seen, conns, fd) }
     end
@@ -451,18 +435,7 @@ class Road
     def sweep_idle_threaded(net, bufs, seen, conns, in_flight, now)
       idle = []
       seen.each do |fd, last|
-        next if in_flight.key?(fd)
-        writer = @writers[fd]
-        if writer && now - writer.since >= WRITE_STALL
-          idle << fd
-          next
-        end
-        socket = @websockets[fd]
-        if socket
-          idle << fd if socket.expired?(now, last)
-        else
-          idle << fd if now - last >= @idle_timeout
-        end
+        idle << fd if !in_flight.key?(fd) && connection_expired?(fd, last, now)
       end
       idle.each { |fd| close_threaded_conn(net, bufs, seen, conns, fd) }
     end

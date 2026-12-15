@@ -438,28 +438,32 @@ class Road
       writer.append(str)
     end
 
-    # Continues flushing a connection that became writable.
-    def flush_writer(net, bufs, seen, fd, now)
+    # Advances the pending outbox for fd. Returns :more (still draining), :close (must
+    # close connection), :ws_open (WebSocket drained and stays open), or :drained (HTTP
+    # response/file finished and connection is ready for pipelined input or shutdown).
+    def flush_outbox(net, seen, fd, now)
       writer = @writers[fd]
-      return unless writer
+      return :more unless writer
       state = writer.flush(net, fd, now)
-      if state == :closed
-        close_conn(net, bufs, seen, fd)
-        return
-      end
+      return :close if state == :closed
       seen[fd] = writer.since if seen.key?(fd) && writer.since > seen[fd]
-      return if state == :more
+      return :more if state == :more
       @writers.delete(fd)
       net.unwatch_write(fd)
-      if writer.close_after
+      return :close if writer.close_after
+      socket = @websockets[fd]
+      return socket.closed? ? :close : :ws_open if socket
+      :drained
+    end
+
+    # Continues flushing a connection that became writable.
+    def flush_writer(net, bufs, seen, fd, now)
+      outcome = flush_outbox(net, seen, fd, now)
+      if outcome == :close
         close_conn(net, bufs, seen, fd)
         return
       end
-      socket = @websockets[fd]
-      if socket
-        close_conn(net, bufs, seen, fd) if socket.closed?
-        return
-      end
+      return unless outcome == :drained
       pending = bufs[fd]
       if pending && !pending.empty?
         rest = serve_bytes(net, fd, pending, now)
@@ -604,6 +608,14 @@ class Road
       @tick_at = due if due > 0 && (@tick_at <= 0 || due < @tick_at)
     end
 
+    # Sends a 1001 close to any WebSocket on fd and returns true when fd is idle enough
+    # to close immediately at SIGTERM.
+    def stop_connection_idle?(fd, buf)
+      socket = @websockets[fd]
+      socket.close(1001) if socket && !socket.closed?
+      !socket.nil? || (buf.empty? && !@spools.key?(fd) && !@writers.key?(fd))
+    end
+
     # Stops accepting and closes what is idle: keep-alive connections with no request
     # under way, and WebSockets (after a 1001 close). Connections in the middle of a
     # request stay until it is answered or the deadline passes.
@@ -612,11 +624,7 @@ class Road
       server.close rescue nil
       net.write_wait = @shutdown_timeout
       idle = []
-      bufs.each do |fd, buf|
-        socket = @websockets[fd]
-        socket.close(1001) if socket && !socket.closed?
-        idle << fd if socket || (buf.empty? && !@spools.key?(fd) && !@writers.key?(fd))
-      end
+      bufs.each { |fd, buf| idle << fd if stop_connection_idle?(fd, buf) }
       idle.each { |fd| close_conn(net, bufs, seen, fd) }
     end
 
@@ -649,23 +657,20 @@ class Road
       warn "websocket close: #{error.class}: #{error.message}"
     end
 
+    # True when fd has stalled on a write for WRITE_STALL seconds, expired as a WebSocket,
+    # or sat idle for @idle_timeout seconds.
+    def connection_expired?(fd, last, now)
+      writer = @writers[fd]
+      return true if writer && now - writer.since >= WRITE_STALL
+      socket = @websockets[fd]
+      socket ? socket.expired?(now, last) : now - last >= @idle_timeout
+    end
+
     # Closes every client connection idle for at least @idle_timeout seconds, or stalled
     # on a write for at least WRITE_STALL seconds.
     def sweep_idle(net, bufs, seen, now)
       idle = []
-      seen.each do |fd, last|
-        writer = @writers[fd]
-        if writer && now - writer.since >= WRITE_STALL
-          idle << fd
-          next
-        end
-        socket = @websockets[fd]
-        if socket
-          idle << fd if socket.expired?(now, last)
-        else
-          idle << fd if now - last >= @idle_timeout
-        end
-      end
+      seen.each { |fd, last| idle << fd if connection_expired?(fd, last, now) }
       idle.each { |fd| close_conn(net, bufs, seen, fd) }
     end
 
