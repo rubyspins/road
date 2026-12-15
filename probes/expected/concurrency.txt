@@ -3,6 +3,7 @@ N-1 slow requests: fast route unaffected: ok=10/10 fast=true slow=3/3
 full queue answers 503: HTTP/1.1 503 Service Unavailable
 recovers after queue drains: HTTP/1.1 200 OK | fast after
 pipelined response order: slow 150, fast second, fast third
+pipelined flood closed: closed=true healthy=true
 slow reader with pool: ok=20/20 fast=true
 http session and cookie isolation: true
 websocket broadcast from pool: ready=ready pub=broadcast=1 heard=from-pool

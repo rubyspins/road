@@ -48,6 +48,7 @@ class Road
     SERVICE_UNAVAILABLE = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     MAX_HEAD = 8192
     MAX_BODY = 65536
+    MAX_PIPELINE_BUF = 1024 * 1024 # cap unread pipelined bytes while a response or request is in flight
     BACKLOG = 1024     # the kernel caps it (somaxconn: 128 on macOS, 4096 on recent Linux)
     ACCEPT_BATCH = 256 # connections accepted per wake before serving ready sockets
     CONTENT_LENGTH = /^content-length:/i
@@ -99,6 +100,10 @@ class Road
       @idle_timeout = idle_timeout
       @max_body = max_body
       @spool_at = spool_at
+      plimit = MAX_HEAD + max_body
+      plimit = MAX_HEAD * 2 if plimit < MAX_HEAD * 2
+      plimit = MAX_PIPELINE_BUF if plimit > MAX_PIPELINE_BUF
+      @pipeline_limit = plimit
       @threads = threads
       @queue_limit = queue_limit > 0 ? queue_limit : (threads > 0 ? (threads * 32 > 256 ? threads * 32 : 256) : 0)
       @jobs = []
@@ -554,8 +559,14 @@ class Road
             if @websockets.key?(fd)
               rest = websocket_bytes(@websockets[fd], chunk)
             elsif @writers.key?(fd)
-              # Hold pipelined input until the current response/file finishes draining.
-              rest = @writers[fd].close_after ? "" : (pending.empty? ? chunk : pending + chunk)
+              # Hold pipelined input until the current response/file finishes draining,
+              # closing connections that flood past @pipeline_limit.
+              if @writers[fd].close_after
+                rest = ""
+              else
+                next_buf = pending.empty? ? chunk : pending + chunk
+                rest = next_buf.bytesize > @pipeline_limit ? nil : next_buf
+              end
             else
               rest = serve_bytes(net, fd, pending.empty? ? chunk : pending + chunk, now)
             end

@@ -132,6 +132,23 @@ pipe_out = exchange(pipelined)
 bodies = pipe_out.scan(/(?:slow 150|fast second|fast third)/)
 check "pipelined response order", bodies.join(", ")
 
+# 4b. Unread pipelined flood over MAX_PIPELINE_BUF closes the socket without hurting others.
+flood = TCPSocket.new("127.0.0.1", PORT)
+flood.write("GET /slow/400?mark=pipe_cap HTTP/1.1\r\nHost: x\r\n\r\n")
+wait_until(3) { File.exist?(File.join(MARK_DIR, "pipe_cap")) }
+junk = "GET /fast/x HTTP/1.1\r\nHost: x\r\n\r\n" * 40_000 # ~1.3 MiB, over 1 MiB cap
+begin
+  flood.write(junk)
+rescue SystemCallError, IOError
+end
+flood_out = +"".b
+while IO.select([flood], nil, nil, 1.5)
+  chunk = flood.readpartial(4096) rescue break
+  flood_out << chunk
+end
+flood.close
+check "pipelined flood closed", "closed=#{flood_out.empty?} healthy=#{body_of(get("/fast/after_flood")) == "fast after_flood"}"
+
 # 5. Slow reader downloading 3 MB does not delay others.
 slow_r = TCPSocket.new("127.0.0.1", PORT)
 slow_r.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 16_384)
