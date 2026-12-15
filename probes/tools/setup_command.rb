@@ -126,7 +126,11 @@ Dir.mktmpdir do |base|
     gem "spin-off", path: #{SPINOFF.inspect}
     gem "sqlite3"
   RUBY
-  app_env = base_env.merge("BUNDLE_GEMFILE" => File.join(app, "Gemfile"), "INVENTORY_DB" => nil)
+  # The app's bundle resolves against the gems this probe runs with (CI installs them
+  # under vendor/bundle, which the environment from before any bundle does not name).
+  gem_paths = (Gem.path + [Gem.default_dir]).uniq.join(File::PATH_SEPARATOR)
+  app_env = base_env.merge("BUNDLE_GEMFILE" => File.join(app, "Gemfile"), "GEM_PATH" => gem_paths,
+                           "INVENTORY_DB" => nil)
   run_cli(app_env, "road test before setup (CRuby only)", "test", chdir: app, reps: reps)
   run_cli(app_env.merge("SPINEL_ROOT" => wrong_root), "road test with mismatched SPINEL_ROOT", "test", chdir: app, reps: reps)
 
