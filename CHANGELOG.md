@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.7.2.pre1] - 2026-12-15
+
 First package for RubyGems, as an experimental prerelease. The code is 0.7.1's.
 
 ### Changed
@@ -304,7 +306,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.7.2.pre1...HEAD
+[0.7.2.pre1]: https://github.com/rubyspins/spin-road/compare/v0.7.1...v0.7.2.pre1
 [0.7.1]: https://github.com/rubyspins/spin-road/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/rubyspins/spin-road/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/rubyspins/spin-road/compare/v0.5.2...v0.6.0
