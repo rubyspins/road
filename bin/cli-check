@@ -29,6 +29,10 @@
 #      two resources, refusals and rollback, road test on CRuby and native (including
 #      a broken generated assertion), and live Rack/native HTTP replay covering starter
 #      routes, JSON CRUD (201/404/422/unknown/delete) and HTML escaping + CSRF.
+#  10. road setup and managed compiler cache in an isolated HOME with spaces and a
+#      conflicting global spinel on PATH: offline dry run, CRuby-only road test before
+#      setup, mismatched explicit SPINEL_ROOT refusal, cached doctor/build/test with
+#      SPINEL_ROOT unset, and a deliberately broken native fixture failing road test.
 #
 # Prints a transcript and exits non-zero on the first failure; the scratch directory is kept.
 set -euo pipefail
@@ -398,4 +402,64 @@ done
 diff "$WORK/blog-replay-rack.txt" "$WORK/blog-replay-native.txt" || fail "blog Rack and native answers differ"
 sed 's/^/    /' "$WORK/blog-replay-rack.txt"
 echo "  blog Rack and native identical"
+echo "== 10. road setup and managed compiler cache"
+ISO_HOME="$WORK/my home"
+BAD_BIN="$WORK/bad bin"
+mkdir -p "$ISO_HOME" "$BAD_BIN"
+printf '# keep untouched\n' > "$ISO_HOME/.zshrc"
+printf '#!/bin/sh\necho wrong-global-compiler\nexit 99\n' > "$BAD_BIN/spinel"
+chmod +x "$BAD_BIN/spinel"
+iso_road_in_app() {
+  (cd "$APP" && HOME="$ISO_HOME" XDG_CACHE_HOME= SPINEL_ROOT= PATH="$BAD_BIN:$PATH" \
+    BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec road "$@")
+}
+
+expect_status 0 "setup dry run offline" iso_road_in_app setup --dry-run
+[ "$(ls -A "$ISO_HOME")" = ".zshrc" ] || fail "road setup --dry-run wrote into HOME"
+expect_status 1 "doctor before setup (SPINEL_ROOT unset)" iso_road_in_app doctor
+expect_status 0 "road test before setup (CRuby only)" iso_road_in_app test
+grep -q '^native: skipped' "$WORK/out.txt" || fail "road test before setup did not skip native"
+
+WRONG_SPINEL="$WORK/wrong spinel"
+mkdir -p "$WRONG_SPINEL"
+git -C "$WRONG_SPINEL" init -q
+git -C "$WRONG_SPINEL" config user.email test@example.com
+git -C "$WRONG_SPINEL" config user.name Test
+printf 'x\n' > "$WRONG_SPINEL/README"
+git -C "$WRONG_SPINEL" add README && git -C "$WRONG_SPINEL" commit -q -m wrong
+WRONG_HEAD=$(git -C "$WRONG_SPINEL" rev-parse HEAD)
+expect_status 1 "setup refuses mismatched explicit SPINEL_ROOT" bash -c "cd \"$APP\" && HOME=\"$ISO_HOME\" XDG_CACHE_HOME= SPINEL_ROOT=\"$WRONG_SPINEL\" BUNDLE_APP_CONFIG=\"$APP/.bundle\" bundle exec road setup"
+expect_status 1 "road test refuses mismatched explicit SPINEL_ROOT" bash -c "cd \"$APP\" && HOME=\"$ISO_HOME\" XDG_CACHE_HOME= SPINEL_ROOT=\"$WRONG_SPINEL\" BUNDLE_APP_CONFIG=\"$APP/.bundle\" bundle exec road test"
+[ "$(git -C "$WRONG_SPINEL" rev-parse HEAD)" = "$WRONG_HEAD" ] || fail "mismatched SPINEL_ROOT checkout was modified"
+
+# Populate the managed cache offline from the verified SPINEL_ROOT checkout, then run
+# setup (offline cache hit), doctor, build and test with SPINEL_ROOT completely unset.
+CACHE_DIR=$(cd "$APP" && HOME="$ISO_HOME" XDG_CACHE_HOME= BUNDLE_APP_CONFIG="$APP/.bundle" bundle exec ruby -rroad/toolchain -e 'print Road::Toolchain.cache_dir')
+mkdir -p "$(dirname "$CACHE_DIR")"
+cp -R "$SPINEL_ROOT" "$CACHE_DIR"
+
+expect_status 0 "setup offline cache hit" iso_road_in_app setup
+expect_status 0 "doctor from managed cache (SPINEL_ROOT unset)" iso_road_in_app doctor
+grep -q '^doctor: all checks pass$' "$WORK/out.txt" || fail "doctor did not pass from managed cache"
+if grep -qF "$ISO_HOME" "$WORK/out.txt"; then fail "doctor leaked HOME path"; fi
+
+expect_status 0 "road build from managed cache (SPINEL_ROOT unset)" iso_road_in_app build server.rb -o build/from-cache
+[ -x "$APP/build/from-cache" ] || fail "road build did not produce build/from-cache"
+
+expect_status 0 "road test from managed cache (both runtimes, SPINEL_ROOT unset)" iso_road_in_app test
+[ "$(grep -c 'all checks pass' "$WORK/out.txt")" = 2 ] || fail "road test did not pass on both runtimes without SPINEL_ROOT"
+
+cp "$APP/test/app_test.rb" "$WORK/app_test.setup.bak"
+ruby -e '
+  path = ARGV[0]
+  text = File.read(path)
+  inject = "check \"native fixture\", false, true if RUBY_ENGINE == \"spinel\"\n"
+  File.write(path, text.sub("puts $failures == 0", inject + "puts $failures == 0"))
+' "$APP/test/app_test.rb"
+expect_status 1 "broken native fixture fails road test (SPINEL_ROOT unset)" iso_road_in_app test
+grep -q '^ruby:   app_test: all checks pass$' "$WORK/out.txt" || fail "CRuby should pass on native-only broken fixture"
+grep -q '^native: app_test: 1 checks failed$' "$WORK/out.txt" || fail "native did not fail on broken native fixture"
+cp "$WORK/app_test.setup.bak" "$APP/test/app_test.rb"
+[ "$(cat "$ISO_HOME/.zshrc")" = "# keep untouched" ] || fail "road setup modified .zshrc"
+echo "  managed cache works with SPINEL_ROOT unset and conflicting global spinel on PATH"
 echo "cli-check: all checks pass"

@@ -1,0 +1,53 @@
+help setup: exit 0
+  road setup [--dry-run]
+    Installs the pinned Spinel compiler (<spinel-pin12>) from https://github.com/rubyspins/spinel.git
+    into the user cache (${XDG_CACHE_HOME:-~/.cache}/spin-road/spinel/<platform>-<arch>-<rev>),
+    verifies the checked-out commit before building, smoke-compiles a tiny program, and
+    publishes atomically. Leaves PATH and shell files untouched. If SPINEL_ROOT is set,
+    it takes precedence (a mismatched SPINEL_ROOT fails without modifying that checkout).
+    --dry-run works offline, checks tools and prints the plan without writing anything.
+reject url flag: exit 2
+  road: unknown argument "--url"
+  road: usage: road setup [--dry-run]
+reject extra arg: exit 2
+  road: unknown argument "extra"
+  road: usage: road setup [--dry-run]
+missing tools dry run: exit 1
+  road: missing build tools for road setup: C compiler (none of cc, clang, gcc on PATH); git (needed to fetch and verify Spinel); make (needed to build Spinel); curl (needed by Spinel's `make deps`); tar (needed by Spinel's `make deps`)
+offline dry run: exit 0
+  setup: dry run (offline, writes nothing)
+    repository: https://github.com/rubyspins/spinel.git
+    revision:   <spinel-pin>
+    cache:      <tmp>/my home/.cache/spin-road/spinel/<plat>-<arch>-<spinel-pin>
+    steps:      clone, checkout <spinel-pin12>, verify HEAD, make deps, make -j<jobs>, smoke compile, atomic publish
+home untouched after dry run: [".bashrc", ".zshrc"]
+mismatched SPINEL_ROOT setup: exit 1
+  road: SPINEL_ROOT is at <wrong-sha12>, not the pinned <spinel-pin12> (Road <road-version> needs <spinel-pin12>)
+  road: unset SPINEL_ROOT to install into the managed cache, or update and rebuild that checkout
+mismatched SPINEL_ROOT dry run: exit 1
+  road: SPINEL_ROOT is at <wrong-sha12>, not the pinned <spinel-pin12> (Road <road-version> needs <spinel-pin12>)
+  road: unset SPINEL_ROOT to install into the managed cache, or update and rebuild that checkout
+wrong checkout untouched: true
+road test before setup (CRuby only): exit 0
+  ruby:   app_test: all checks pass
+  native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)
+road test with mismatched SPINEL_ROOT: exit 1
+  road: SPINEL_ROOT is at <wrong-sha12>, not the pinned <spinel-pin12> (Road <road-version> needs <spinel-pin12>)
+cold setup: exit 0, source cache, ok true, builds 1
+  setup: fetching Spinel <good-sha12> from file://<tmp>/mock spinel
+  setup: building Spinel <good-sha12> (-j<jobs>)
+  setup: installed Spinel <good-sha12> (cached at <good-sha12>, bin/spinel built)
+offline cache hit: exit 0, source cache, ok true, builds 1
+  setup: Spinel <good-sha12> already installed (cached at <good-sha12>, bin/spinel built)
+failed fetch: exit 1
+  road: setup failed: git clone failed
+wrong revision in repo: exit 1, make ran: false
+  road: setup failed: failed to checkout revision bbbbbbbbbbbb
+bad binary version: exit 1, published: false
+  road: setup failed: built bin/spinel does not match pinned revision <badver-sha12>
+failed smoke compile: exit 1, published: false
+  road: setup failed: smoke compile failed
+interrupted build: exit_ok true, grandchild_alive false, staging_left 0, published false
+last working cache survived: true
+simultaneous setup: statuses [0, 0], builds 1, ok true
+shell files untouched: true
