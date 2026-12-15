@@ -9,5 +9,9 @@ http session and cookie isolation: true
 websocket broadcast from pool: ready=ready pub=broadcast=1 heard=from-pool
 spooled upload under overlap: HTTP/1.1 200 OK | up.bin 50000 bytes sum=6378761 spooled=true | expected sum=6378761
 temp files left: 0
+9 MB text response: HTTP/1.1 200 OK | 9437184 bytes
+client that closed its sending side: answers=1 bytes=8
+the same with two requests: answers=2 bytes=3145736
+errors that are not StandardError: 500s=6 after=fast after
 sigterm with in-flight pool request: exit=0 signaled=false
 in-flight request completed before exit: HTTP/1.1 200 OK | slow 400

@@ -93,6 +93,8 @@ class Road
       if threads > 0 && !Server.threaded_supported?
         raise ArgumentError, "THREADS=#{threads} requires `require \"road/threads\"`"
       end
+      # Another handler may keep a response's file on itself, where threads would mix them up.
+      raise ArgumentError, "THREADS=#{threads} needs an app's handler (App.handler)" if threads > 0 && !handler.is_a?(Road::Router)
       @handler = handler
       @host = host
       @port = port
@@ -109,6 +111,7 @@ class Road
       @jobs = []
       @websockets = {}
       @writers = {} # fd => Outbox, for responses and file streams waiting for socket space
+      @half_closed = {} # fd => true once the client has sent its last byte
       @upgrade = nil
       @parsed = nil
       @spools = {} # fd => Spool, for bodies still arriving
@@ -194,24 +197,34 @@ class Road
     # Unsent bytes and an optional streaming file for one connection.
     # Allocated only when a non-blocking send cannot finish at once or a file streams.
     class Outbox
-      MAX_BUFFER = 4 * 1024 * 1024
+      MAX_BUFFER = 4 * 1024 * 1024 # unsent WebSocket frames; a response is never refused
+      SLICE = 256 * 1024
 
       attr_reader :since
       attr_accessor :close_after, :file
 
       def initialize(now)
         @chunks = []
+        @offset = 0 # bytes of the first chunk already sent
         @buffered = 0
         @file = nil
         @close_after = false
         @since = now
       end
 
-      def append(bytes)
-        return true if bytes.empty?
-        return false if @buffered + bytes.bytesize > MAX_BUFFER
+      # Queues a response, which is in memory already, whatever its size. sent: the bytes
+      # of it that went out before this outbox existed.
+      def push(bytes, sent = 0)
+        return if bytes.bytesize == sent
+        @offset = sent if @chunks.empty?
         @chunks << bytes
-        @buffered += bytes.bytesize
+        @buffered += bytes.bytesize - sent
+      end
+
+      # Queues a WebSocket frame; false when the reader is too far behind.
+      def append(bytes, sent = 0)
+        return false if @buffered + bytes.bytesize - sent > MAX_BUFFER
+        push(bytes, sent)
         true
       end
 
@@ -227,19 +240,23 @@ class Road
               @file = nil
               return :done
             end
-            @chunks << chunk
-            @buffered += chunk.bytesize
+            push(chunk)
           end
           head = @chunks[0]
-          n = net.try_write(fd, head)
+          left = head.bytesize - @offset
+          # A slice at a time: copying all that is left on every write would cost
+          # gigabytes for a large response.
+          part = @offset == 0 && left <= SLICE ? head : head.byteslice(@offset, left < SLICE ? left : SLICE)
+          n = net.try_write(fd, part)
           return :closed if n < 0
           return :more if n == 0
           @since = now
           @buffered -= n
-          if n == head.bytesize
+          @offset += n
+          if n == left
             @chunks.shift
-          else
-            @chunks[0] = head.byteslice(n, head.bytesize - n)
+            @offset = 0
+          elsif n < part.bytesize
             return :more
           end
         end
@@ -247,6 +264,7 @@ class Road
 
       def discard
         @chunks.clear
+        @offset = 0
         @buffered = 0
         file = @file
         file&.close
@@ -363,6 +381,7 @@ class Road
         close_after = rest.nil?
         ok = write_response(net, fd, out, file, close_after, now) if ok && (!out.empty? || file)
         break unless ok
+        break if @upgrade # its 101 may still be draining; frames queue behind it
         # If bytes or a file are still draining, keep remaining pipelined bytes until writable.
         return rest || "" if @writers.key?(fd)
         break unless file && rest && !rest.empty?
@@ -396,7 +415,7 @@ class Road
         return false if n < 0
         return true if n == bytes.bytesize
         writer = Outbox.new(now)
-        writer.append(bytes.byteslice(n, bytes.bytesize - n))
+        writer.push(bytes, n)
         writer.close_after = close_after
         @writers[fd] = writer
         net.watch_write(fd)
@@ -404,7 +423,7 @@ class Road
       end
       if writer.nil?
         writer = Outbox.new(now)
-        writer.append(bytes) unless bytes.empty?
+        writer.push(bytes)
         writer.file = Road::Chunks.new("", file, true) if file
         writer.close_after = close_after
         state = writer.flush(net, fd, now)
@@ -418,7 +437,7 @@ class Road
         end
         return true
       end
-      return false unless writer.append(bytes)
+      writer.push(bytes)
       writer.file = Road::Chunks.new("", file, true) if file
       writer.close_after = true if close_after
       true
@@ -435,7 +454,7 @@ class Road
         return false if n < 0
         return true if n == str.bytesize
         writer = Outbox.new(now)
-        return false unless writer.append(str.byteslice(n, str.bytesize - n))
+        return false unless writer.append(str, n)
         @writers[fd] = writer
         net.watch_write(fd)
         return true
@@ -472,14 +491,23 @@ class Road
       pending = bufs[fd]
       if pending && !pending.empty?
         rest = serve_bytes(net, fd, pending, now)
-        if rest.nil? || (@stopping && rest.empty? && !@spools.key?(fd) && !@writers.key?(fd) && !@websockets.key?(fd))
+        if rest.nil? || (@half_closed.key?(fd) && !@writers.key?(fd)) ||
+           (@stopping && rest.empty? && !@spools.key?(fd) && !@writers.key?(fd) && !@websockets.key?(fd))
           close_conn(net, bufs, seen, fd)
         else
           bufs[fd] = rest.empty? ? "" : rest.dup
         end
-      elsif @stopping && !@spools.key?(fd)
+      elsif @half_closed.key?(fd) || (@stopping && !@spools.key?(fd))
         close_conn(net, bufs, seen, fd)
       end
+    end
+
+    # The client will send nothing more but may still read: answer what it asked for
+    # before closing, as after shutdown(SHUT_WR).
+    def half_close(net, fd)
+      return if @half_closed.key?(fd)
+      @half_closed[fd] = true
+      net.unwatch_read(fd)
     end
 
     def reject(out, response)
@@ -553,6 +581,10 @@ class Road
           seen[fd] = now
           chunk = net.read(fd)
           next if chunk == ""
+          if chunk.nil? && @writers.key?(fd) && !@websockets.key?(fd)
+            half_close(net, fd)
+            next
+          end
           rest = nil
           if chunk
             pending = bufs[fd]
@@ -660,6 +692,7 @@ class Road
       spool&.discard
       writer = @writers.delete(fd)
       writer&.discard
+      @half_closed.delete(fd)
       bufs.delete(fd)
       seen.delete(fd)
       net.close(fd)

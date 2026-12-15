@@ -86,6 +86,14 @@ class Road
     end
   end
 
+  # Which of these Road.thread_id keys belong to finished threads, so a per-thread cache
+  # can drop them. Natively none: road/threads keeps its threads until the server exits.
+  if RUBY_ENGINE == "spinel"
+    def self.finished_threads(ids) = ids.reject { true }
+  else
+    def self.finished_threads(ids) = ids - Thread.list.map(&:object_id)
+  end
+
   # A fresh path for a temporary file: TMPDIR (or /tmp), this process and a counter.
   def self.temp_path(tag)
     dir = (ENV["TMPDIR"] || "/tmp").delete_suffix("/")

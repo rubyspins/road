@@ -6,6 +6,7 @@
 require "digest"
 require "fileutils"
 require "socket"
+require "timeout"
 
 # A port no one listens on: the kernel picks it. A fixed or random one can belong to
 # another process, and then the checks would talk to that instead.
@@ -50,6 +51,20 @@ def exchange(data, timeout: 3, chunks: 1)
     out << chunk
   end
   [out, now - t0]
+ensure
+  sock&.close
+end
+
+# Sends data, closes the sending side and only then reads slowly: the bytes of each 200 body.
+def half_closed(data)
+  sock = TCPSocket.new("127.0.0.1", PORT)
+  sock.write(data)
+  sock.close_write
+  sleep 0.3
+  out = Timeout.timeout(10) { sock.read }
+  "answers=#{out.scan("HTTP/1.1 200").size} bytes=#{out.gsub(/HTTP\/1\.1 200.*?\r\n\r\n/m, "").bytesize}"
+rescue Timeout::Error
+  "no end"
 ensure
   sock&.close
 end
@@ -166,6 +181,11 @@ def big_files(command)
   fast_elapsed = now - t0
   slow.close
   check "slow reader does not block others", "ok=#{fast_ok}/20 fast=#{fast_elapsed < 0.5}"
+  out, = exchange("GET /big/9 HTTP/1.1\r\nConnection: close\r\n\r\n", timeout: 10)
+  check "9 MB text response", "#{status_lines(out)} | #{response_body(out).bytesize} bytes"
+  get_big = "GET /big/3 HTTP/1.1\r\n\r\n"
+  check "client that closed its sending side", half_closed(get_big)
+  check "the same with two requests", half_closed(get_big * 2)
   request, = multipart("cut.bin", 200_000)
   exchange(request.byteslice(0, 100_000), timeout: 1)
   sleep 1.5 # the idle sweep closes the half-sent upload

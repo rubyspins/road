@@ -151,6 +151,8 @@ Road::Server.from_env(App.handler).run   # THREADS=8 QUEUE_LIMIT=256
   stay strictly ordered. When active plus queued requests reach `THREADS + QUEUE_LIMIT`
   (default `max(THREADS * 32, 256)`), new requests answer `503 Service Unavailable`.
   Setting `THREADS > 0` without `require "road/threads"` fails at boot.
+- **WebSockets stay on the event loop:** `received`, `closed` and `every` callbacks run
+  there, not in the pool, so a slow one stops every connection of that worker.
 - **Isolation and SQLite:** each thread gets its own `Road::Context` (params, cookies,
   sessions, observers) and its own `Road::SQLiteSessions` connection. App code using
   `Road::SQLite` directly can use `Road::SQLitePool.new(path) { |db| ... }` to keep one

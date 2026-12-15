@@ -66,6 +66,7 @@ class Road
         end
         db = @dbs[tid]
         return db if db
+        Road.finished_threads(@dbs.keys).each { |id| @dbs.delete(id)&.close }
         db = SQLite.new(@path)
         @setup&.call(db)
         @dbs[tid] = db

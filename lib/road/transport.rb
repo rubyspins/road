@@ -9,6 +9,7 @@
 #   t.try_write(fd, str) # => bytes written (>= 0; 0 means EAGAIN), or -1 on error
 #   t.watch_write(fd)    # also report fd in t.writable when the socket accepts writes
 #   t.unwatch_write(fd)  # stop reporting fd in t.writable
+#   t.unwatch_read(fd)   # stop reporting fd from wait: its peer has sent everything
 #   t.writable           # => Array of writable fds from the last wait
 #   t.close(fd)
 #   t.watch(fd)          # also report fd from wait: a broadcast inbox (Road::Bus) or wake pipe
@@ -27,6 +28,7 @@ class Road
       @server = nil
       @ios = {}
       @write_fds = {}
+      @deaf = {} # fds whose peer has sent everything: still written to, no longer read
       @writable = []
       @rbuf = String.new(capacity: 16384, encoding: Encoding::BINARY)
       @write_wait = 5.0
@@ -52,7 +54,8 @@ class Road
 
     def wait(timeout)
       write_ios = @write_fds.empty? ? nil : @write_fds.values
-      ready = IO.select(@ios.values + [@wake_r], write_ios, nil, timeout)
+      read_ios = @deaf.empty? ? @ios.values : @ios.reject { |fd, _| @deaf.key?(fd) }.values
+      ready = IO.select(read_ios + [@wake_r], write_ios, nil, timeout)
       @writable.clear
       return [] if ready.nil?
       if ready[0].delete(@wake_r)
@@ -71,6 +74,10 @@ class Road
 
     def unwatch_write(fd)
       @write_fds.delete(fd)
+    end
+
+    def unwatch_read(fd)
+      @deaf[fd] = true
     end
 
     # Writes as many bytes as the socket accepts without blocking. Returns bytes written
@@ -130,6 +137,7 @@ class Road
 
     def close(fd)
       @write_fds.delete(fd)
+      @deaf.delete(fd)
       io = @ios.delete(fd)
       io.close rescue nil if io
     end
@@ -376,12 +384,16 @@ if RUBY_ENGINE == "spinel"
         if (ev & (EPOLLOUT | EPOLLHUP | EPOLLERR)) f |= 2;
         return f;
       }
-      int road_poll_watch_write(int set, int fd, int on) {
+      /* Watching for nothing removes fd: epoll reports a hangup even with no events set,
+         which would spin the loop while a handler still works on its request. */
+      int road_poll_watch(int set, int fd, int rd, int wr) {
         struct epoll_event e;
-        e.events = EPOLLIN | (on ? EPOLLOUT : 0);
+        e.events = (rd ? EPOLLIN : 0) | (wr ? EPOLLOUT : 0);
         e.data.u64 = 0;
         e.data.fd = fd;
-        return epoll_ctl(set, EPOLL_CTL_MOD, fd, &e);
+        if (!rd && !wr) return epoll_ctl(set, EPOLL_CTL_DEL, fd, NULL);
+        if (epoll_ctl(set, EPOLL_CTL_MOD, fd, &e) == 0) return 0;
+        return errno == ENOENT ? epoll_ctl(set, EPOLL_CTL_ADD, fd, &e) : -1;
       }
       int road_poll_del(int set, int fd) { return epoll_ctl(set, EPOLL_CTL_DEL, fd, NULL); }
       int road_accept(int lfd) {
@@ -409,9 +421,13 @@ if RUBY_ENGINE == "spinel"
       }
       int road_poll_fd(int i) { return (int)road_events[i].ident; }
       int road_poll_flags(int i) { return road_events[i].filter == EVFILT_WRITE ? 2 : 1; }
-      int road_poll_watch_write(int set, int fd, int on) {
+      int road_poll_watch(int set, int fd, int rd, int wr) {
         struct kevent k;
-        EV_SET(&k, fd, EVFILT_WRITE, on ? EV_ADD : EV_DELETE, 0, 0, NULL);
+        if (!rd) { /* fails harmlessly when it is gone already */
+          EV_SET(&k, fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+          kevent(set, &k, 1, NULL, 0, NULL);
+        }
+        EV_SET(&k, fd, EVFILT_WRITE, wr ? EV_ADD : EV_DELETE, 0, 0, NULL);
         return kevent(set, &k, 1, NULL, 0, NULL);
       }
       int road_poll_del(int set, int fd) {
@@ -446,7 +462,7 @@ if RUBY_ENGINE == "spinel"
     ffi_func :road_poll_wait, [:int, :int], :int, blocking: true
     ffi_func :road_poll_fd, [:int], :int
     ffi_func :road_poll_flags, [:int], :int
-    ffi_func :road_poll_watch_write, [:int, :int, :int], :int
+    ffi_func :road_poll_watch, [:int, :int, :int, :int], :int
     ffi_func :road_poll_del, [:int, :int], :int
     ffi_func :road_set_write_wait, [:int], :int
     ffi_func :road_bus_pair, [], :int
@@ -465,6 +481,8 @@ if RUBY_ENGINE == "spinel"
         @listener = -1
         @ready = []
         @writable = []
+        @writing = {} # fds watched for writability
+        @deaf = {} # fds whose peer has sent everything: no longer watched for reading
       end
 
       def listen(server)
@@ -491,11 +509,18 @@ if RUBY_ENGINE == "spinel"
       def writable = @writable
 
       def watch_write(fd)
-        RoadNet.road_poll_watch_write(@set, fd, 1)
+        @writing[fd] = true
+        RoadNet.road_poll_watch(@set, fd, @deaf.key?(fd) ? 0 : 1, 1)
       end
 
       def unwatch_write(fd)
-        RoadNet.road_poll_watch_write(@set, fd, 0)
+        @writing.delete(fd)
+        RoadNet.road_poll_watch(@set, fd, @deaf.key?(fd) ? 0 : 1, 0)
+      end
+
+      def unwatch_read(fd)
+        @deaf[fd] = true
+        RoadNet.road_poll_watch(@set, fd, 0, @writing.key?(fd) ? 1 : 0)
       end
 
       def accept
@@ -535,6 +560,8 @@ if RUBY_ENGINE == "spinel"
 
       # close(2) also drops the descriptor from the epoll/kqueue set.
       def close(fd)
+        @writing.delete(fd)
+        @deaf.delete(fd)
         RoadNet.road_close(fd)
       end
 

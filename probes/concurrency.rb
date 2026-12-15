@@ -33,6 +33,15 @@ class ConcurrencyApp < Road
     text "slow #{ms}"
   end
 
+  # Not a StandardError: the thread must survive it.
+  get "/not_implemented" do
+    raise NotImplementedError, "later"
+  end
+
+  get "/big/:mb" do |mb|
+    text "x" * (mb.to_i * 1024 * 1024)
+  end
+
   get "/session/:name" do |name|
     set_header "x-user", name
     session["user"] = name

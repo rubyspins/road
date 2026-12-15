@@ -135,6 +135,7 @@ class Road
         end
         current = @dbs[tid]
         return current if current
+        Road.finished_threads(@dbs.keys).each { |id| @dbs.delete(id)&.close }
         @path = path if @resolve && @dbs.empty?
         @dbs[tid] = Spinoff.sqlite(@path, journal_mode: "wal", synchronous: "normal", busy_timeout: @busy_timeout)
       end

@@ -299,9 +299,13 @@ DB_POOL = Road::SQLitePool.new(POOL_PATH) do |db|
   db.exec("PRAGMA busy_timeout=5000")
 end
 DB_POOL.connection.exec("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)")
-pool_results = (1..4).map do |i|
+connected = Queue.new
+go = Queue.new
+pool_threads = (1..4).map do |i|
   Thread.new do
     db = DB_POOL.connection
+    connected << i
+    go.pop # all four are alive together: the pool drops a finished thread's connection
     st = db.prepare("INSERT INTO kv (k, v) VALUES (?, ?)")
     st.bind_text(1, "k#{i}").bind_text(2, "v#{i}")
     st.step
@@ -312,7 +316,10 @@ pool_results = (1..4).map do |i|
     rd.close
     val
   end
-end.map(&:value)
+end
+4.times { connected.pop }
+4.times { go << true }
+pool_results = pool_threads.map(&:value)
 check "sqlite pool concurrent queries", pool_results, %w[v1 v2 v3 v4]
 check "sqlite pool per-thread connections", DB_POOL.size, 5
 DB_POOL.close

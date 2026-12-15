@@ -76,6 +76,20 @@ ensure
   sock&.close
 end
 
+# Sends data, closes the sending side and only then reads slowly: the bytes of each 200 body.
+def half_closed(data)
+  sock = TCPSocket.new("127.0.0.1", PORT)
+  sock.write(data)
+  sock.close_write
+  sleep 0.3
+  out = Timeout.timeout(10) { sock.read }
+  "answers=#{out.scan("HTTP/1.1 200").size} bytes=#{out.gsub(/HTTP\/1\.1 200.*?\r\n\r\n/m, "").bytesize}"
+rescue Timeout::Error
+  "no end"
+ensure
+  sock&.close
+end
+
 def get(path) = exchange("GET #{path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
 def status_line(out) = out[%r{\AHTTP/1\.1 \d{3}[^\r]*}] || "none"
 def body_of(out) = out.split("\r\n\r\n", 2)[1].to_s
@@ -205,7 +219,16 @@ slow_bg.join
 check "spooled upload under overlap", "#{status_line(up_out)} | #{body_of(up_out)} | expected sum=#{sum}"
 check "temp files left", Dir.children(TMP_DIR).size
 
-# 9. Graceful SIGTERM waits for an in-flight pooled request.
+# 9. Responses larger than any buffer, and clients that closed their sending side.
+check "9 MB text response", "#{status_line(big = get("/big/9"))} | #{body_of(big).bytesize} bytes"
+check "client that closed its sending side", half_closed("GET /slow/200 HTTP/1.1\r\n\r\n")
+check "the same with two requests", half_closed("GET /big/3 HTTP/1.1\r\n\r\nGET /slow/200 HTTP/1.1\r\n\r\n")
+
+# 10. More failures than threads (4) leave every thread working.
+failed = 6.times.count { status_line(get("/not_implemented")).include?(" 500 ") }
+check "errors that are not StandardError", "500s=#{failed} after=#{body_of(get("/fast/after"))}"
+
+# 11. Graceful SIGTERM waits for an in-flight pooled request.
 in_flight = Thread.new { get("/slow/400?mark=term") }
 wait_until(3) { File.exist?(File.join(MARK_DIR, "term")) }
 stop(pid, "sigterm with in-flight pool request")

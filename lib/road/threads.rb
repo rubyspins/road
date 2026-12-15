@@ -241,7 +241,11 @@ class Road
           chunk = net.read(fd)
           next if chunk == ""
           if chunk.nil?
-            close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
+            if !@websockets.key?(fd) && (in_flight.key?(fd) || @writers.key?(fd))
+              half_close(net, fd)
+            else
+              close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
+            end
             next
           end
           if @websockets.key?(fd)
@@ -276,27 +280,21 @@ class Road
         out = nil
         file = nil
         upgrade = nil
+        failed = false
         begin
-          if @handler.is_a?(Road::Router)
-            res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path)
-            out = res.out
-            file = res.file_to_send
-            upgrade = res.upgrade_to
-          else
-            out = +""
-            @handler.respond(req.method, req.target, req.headers, req.body, out, req.body_path)
-            file = @handler.file_to_send
-            upgrade = @handler.upgrade_to if @handler.respond_to?(:upgrade_to)
-          end
-        rescue StandardError => e
+          res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path)
+          out = res.out
+          file = res.file_to_send
+          upgrade = res.upgrade_to
+        rescue Exception => e # NotImplementedError, exit, ...: this thread serves the next request too
           warn "road thread worker: #{e.class}: #{e.message}"
           out = "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
           file = nil
           upgrade = nil
-        ensure
-          File.delete(req.body_path) if req.body_path && File.exist?(req.body_path)
+          failed = true
         end
-        item = DoneItem.new(job.fd, job.conn_id, out, file, upgrade, req.close_conn)
+        (File.delete(req.body_path) rescue nil) if req.body_path
+        item = DoneItem.new(job.fd, job.conn_id, out, file, upgrade, failed || req.close_conn)
         should_wake = done_lock.synchronize do
           was_empty = done.empty?
           done << item
@@ -372,7 +370,7 @@ class Road
           next
         end
         upgrade = item.upgrade_to
-        if upgrade && !@writers.key?(fd)
+        if upgrade && !@half_closed.key?(fd)
           writer = ThreadedWriter.new(self, net, done_lock, ws_writes, wake_w, loop_thread, item.conn_id)
           socket = WebSocket::Connection.new(writer, fd, upgrade)
           @websockets[fd] = socket
@@ -403,6 +401,10 @@ class Road
       cur = bufs[fd]
       if cur && !cur.empty?
         submit_next(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, cur, now)
+        idle = conns.key?(fd) && !in_flight.key?(fd) && !@writers.key?(fd)
+        close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if idle && @half_closed.key?(fd)
+      elsif @half_closed.key?(fd)
+        close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
       elsif @stopping && !@spools.key?(fd) && !@writers.key?(fd) && !in_flight.key?(fd) && !@websockets.key?(fd)
         close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
       end
