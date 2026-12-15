@@ -1,7 +1,8 @@
 #!/bin/sh
-# Runs the app's test on CRuby, builds the service and the test natively with road-build,
-# and runs the native test. Run it from anywhere; it works in the app's directory. Exits 1
-# when a test fails on either runtime (the full output is in build/test-*.txt).
+# Runs every test/*_test.rb on CRuby, builds the service and each test natively with
+# road-build, and runs the native tests. Run it from anywhere; it works in the app's
+# directory. Exits 1 when a test fails on either runtime (the full output is in
+# build/NAME-ruby.txt and build/NAME-native.txt).
 #
 #   SPINEL_ROOT=/path/to/spinel bin/check          # SPINEL_ROOT unset: CRuby only
 set -eu
@@ -10,17 +11,31 @@ export LANG="${LANG:-en_US.UTF-8}"
 mkdir -p build
 
 status=0
-bundle exec ruby test/app_test.rb > build/test-ruby.txt 2>&1 || status=1
-echo "ruby:   $(tail -n 1 build/test-ruby.txt)"
+found=0
+for test in test/*_test.rb; do
+  [ -f "$test" ] || continue
+  found=1
+  name=$(basename "$test" .rb)
+  bundle exec ruby "$test" > "build/$name-ruby.txt" 2>&1 || status=1
+  echo "ruby:   $name: $(tail -n 1 "build/$name-ruby.txt")"
+done
+if [ "$found" = 0 ]; then
+  echo "ruby:   no test/*_test.rb files found"
+  exit 1
+fi
 if [ -z "${SPINEL_ROOT:-}" ]; then
   echo "native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)"
   exit $status
 fi
 bundle exec road-build server.rb -o build/inventory > build/inventory.build.log 2>&1 \
   || { tail -n 5 build/inventory.build.log; exit 1; }
-bundle exec road-build test/app_test.rb -o build/app_test > build/app_test.build.log 2>&1 \
-  || { tail -n 5 build/app_test.build.log; exit 1; }
 echo "build:  $(tail -n 1 build/inventory.build.log | sed 's#.*/build/#build/#')"
-build/app_test > build/test-native.txt 2>&1 || status=1
-echo "native: $(tail -n 1 build/test-native.txt)"
+for test in test/*_test.rb; do
+  [ -f "$test" ] || continue
+  name=$(basename "$test" .rb)
+  bundle exec road-build "$test" -o "build/$name" > "build/$name.build.log" 2>&1 \
+    || { tail -n 5 "build/$name.build.log"; exit 1; }
+  "build/$name" > "build/$name-native.txt" 2>&1 || status=1
+  echo "native: $name: $(tail -n 1 "build/$name-native.txt")"
+done
 exit $status
