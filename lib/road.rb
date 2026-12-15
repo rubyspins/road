@@ -948,9 +948,9 @@ end
   # An action and the names of the path parameters it receives, in order. method and
   # pattern are kept so mount can add the route to another app.
   class Route
-    attr_reader :method, :pattern, :param_names, :action, :max_body, :name
+    attr_reader :method, :pattern, :param_names, :action, :max_body, :name, :slots, :ints
 
-    def initialize(method, pattern, param_names, action, ints = [], max_body = -1, name = nil)
+    def initialize(method, pattern, param_names, action, ints = [], max_body = -1, name = nil, slots = nil)
       @method = method
       @pattern = pattern
       @param_names = param_names
@@ -958,10 +958,17 @@ end
       @ints = ints # positions of :name(int) values, passed to the block as Integers
       @max_body = max_body # bytes; -1: the server's default (MAX_BODY natively)
       @name = name
+      @slots = slots # nil for plain routes; else maps block arg index -> values index (-1 => nil)
     end
 
     def call(req, values)
       req.route_params(@param_names, values)
+      slots = @slots
+      if slots
+        args = slots.map { |i| i < 0 ? nil : values[i] }
+        @ints.each { |i| args[i] = args[i].to_i unless args[i].nil? }
+        return @action.call(*args)
+      end
       return @action.call(*values) if @ints.empty?
       args = values.dup # params keeps the matched Strings
       @ints.each { |i| args[i] = args[i].to_i }
@@ -971,7 +978,7 @@ end
 
   class Node
     attr_reader :children, :routes
-    attr_accessor :param_child, :int_child, :splat_child
+    attr_accessor :param_child, :int_child, :splat_child, :ext_node
 
     def initialize
       @children = {}
@@ -979,6 +986,7 @@ end
       @param_child = nil
       @int_child = nil
       @splat_child = nil
+      @ext_node = nil
     end
 
     def child(segment)
@@ -1100,7 +1108,7 @@ end
       end
     end
 
-    def add(method, pattern, action, max_body = -1, name = nil)
+    def add(method, pattern, action, max_body = -1, name = nil, slots = nil, slot_ints = nil)
       route_name = nil
       unless name.nil?
         route_name = name.to_s
@@ -1108,12 +1116,40 @@ end
           raise ArgumentError, "invalid route name #{name.inspect}: use lowercase letters, digits and _"
         end
       end
+      if slots.nil? && (expanded = Road.expand_route_patterns(pattern))
+        last = nil
+        expanded.each do |item|
+          last = add_plain(method, item.pattern, action, max_body, route_name, item.slots, item.ints)
+        end
+        return last
+      end
+      add_plain(method, pattern, action, max_body, route_name, slots, slot_ints)
+    end
+
+    def add_plain(method, pattern, action, max_body, route_name, slots, slot_ints)
       segments = pattern.delete_prefix("/").split("/", -1)
       segments = [] if pattern == "/" || pattern.empty?
       names = []
       ints = []
       node = segments.each_with_index.reduce(@root) do |parent, (segment, i)|
-        if segment.start_with?(":") && segment.end_with?("(int)") && segment.length > 6
+        ext_at = segment.rindex(".:")
+        if ext_at && ext_at > 0 && ext_at < segment.length - 2
+          stem = segment[0, ext_at]
+          ext_name = segment[ext_at + 2, segment.length - ext_at - 2]
+          ext = parent.ext_node ||= Node.new
+          child = if stem.start_with?(":") && stem.end_with?("(int)") && stem.length > 6
+                    ints << names.length
+                    names << stem[1...-5]
+                    ext.int_child ||= Node.new
+                  elsif stem.start_with?(":") && stem.length > 1
+                    names << stem[1..]
+                    ext.param_child ||= Node.new
+                  else
+                    ext.child(stem)
+                  end
+          names << ext_name
+          child
+        elsif segment.start_with?(":") && segment.end_with?("(int)") && segment.length > 6
           ints << names.length
           names << segment[1...-5]
           parent.int_child ||= Node.new
@@ -1128,7 +1164,7 @@ end
           parent.child(segment)
         end
       end
-      route = Route.new(method, pattern, names, action, ints, max_body, route_name)
+      route = Route.new(method, pattern, names, action, slot_ints || ints, max_body, route_name, slots)
       @table << route
       node.routes[method] = route
     end
@@ -1653,6 +1689,10 @@ end
         return found if found
         values.pop
       end
+      if (ext = node.ext_node) && segment.include?(".")
+        found = match_ext(ext, segment, segments, i, values)
+        return found if found
+      end
       if node.param_child && !segment.empty?
         values << Road.unescape_path(segment)
         found = match(node.param_child, segments, i + 1, values)
@@ -1660,6 +1700,37 @@ end
         values.pop
       end
       splat(node, segments, i, values)
+    end
+
+    def match_ext(ext, segment, segments, i, values)
+      dot = segment.rindex(".")
+      return nil if dot.nil? || dot == 0 || dot == segment.length - 1
+      stem = segment[0, dot]
+      suffix = Road.unescape_path(segment[dot + 1, segment.length - dot - 1])
+      return nil if suffix.empty?
+      if (static = ext.children[stem])
+        values << suffix
+        found = match(static, segments, i + 1, values)
+        return found if found
+        values.pop
+      end
+      if ext.int_child && Road.digits?(stem)
+        values << stem
+        values << suffix
+        found = match(ext.int_child, segments, i + 1, values)
+        return found if found
+        values.pop
+        values.pop
+      end
+      if ext.param_child && !stem.empty?
+        values << Road.unescape_path(stem)
+        values << suffix
+        found = match(ext.param_child, segments, i + 1, values)
+        return found if found
+        values.pop
+        values.pop
+      end
+      nil
     end
 
     def splat(node, segments, i, values)
@@ -1690,6 +1761,7 @@ end
 
   def self.commit_flash(_ctx) = nil
   def self.current_csrf_token = nil
+  def self.expand_route_patterns(_pattern) = nil
 
   # The request in flight and its response; the helpers below reach it through
   # CURRENT without a receiver. A native worker is a single-threaded event loop that
@@ -1829,7 +1901,8 @@ end
     def mount(prefix, app)
       base = scoped(prefix).delete_suffix("/")
       app.router.table.each do |route|
-        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action, route.max_body, route.name)
+        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action,
+                   route.max_body, route.name, route.slots, route.slots ? route.ints : nil)
       end
       app.router.around.each { |filter| router.around << filter.under(base) }
       app.router.before.each { |filter| router.before << filter.under(base) }
