@@ -1,0 +1,2 @@
+semaphore concurrency bound ok: peak=2 limit=2
+cruby concurrent argon2 ok

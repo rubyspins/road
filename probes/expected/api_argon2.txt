@@ -1,0 +1,6 @@
+default pbkdf2 preserved: ok
+malformed and out-of-bounds rejected without allocating: 24 cases ok
+needs_rehash migration and cost rules: ok
+unavailable check raises UnsupportedError without downgrade: ok
+parameter validation: ok
+runtime argon2 behavior: ok

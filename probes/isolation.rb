@@ -325,6 +325,27 @@ check "sqlite pool per-thread connections", DB_POOL.size, 5
 DB_POOL.close
 check "sqlite pool closed", DB_POOL.size, 0
 
+# 7c. Road::Semaphore enforces concurrency limits across native threads (used by Argon2id).
+SEM = Road::Semaphore.new(2)
+SEM_LOCK = Mutex.new
+sem_active = [0]
+sem_peak = [0]
+sem_threads = (1..6).map do
+  Thread.new do
+    SEM.acquire do
+      SEM_LOCK.synchronize do
+        sem_active[0] += 1
+        sem_peak[0] = sem_active[0] if sem_active[0] > sem_peak[0]
+      end
+      sleep 0.04
+      SEM_LOCK.synchronize { sem_active[0] -= 1 }
+    end
+    true
+  end
+end
+sem_done = sem_threads.map(&:value)
+check "semaphore bounds concurrent threads", [sem_done.all?, sem_peak[0] <= 2 && sem_peak[0] >= 1], [true, true]
+
 # 8. Later request on main thread sees nothing left over.
 later = hit(Accounts, "/users/zed")
 check "later request: body", later.body, "user zed path=/users/zed q= session=zed"
