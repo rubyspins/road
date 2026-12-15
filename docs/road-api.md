@@ -102,7 +102,7 @@ The rules that follow from this:
 | API | Meaning |
 | --- | --- |
 | `get/post/put/patch/delete/options/head pattern do \|*captures\| ... end` | A route. Segments: literal, `:name`, `:name(int)`, trailing `*rest`. Static beats `:name(int)` beats `:param` beats `*splat`, with backtracking. `:name(int)` matches 1 to 18 ASCII digits (a 64-bit Integer on both runtimes) and passes the block an Integer; `params` keeps the matched String; a filter prefix with `:name(int)` also only covers digits |
-| `post "/upload", max_body: 3 * 1024 * 1024 do ... end` | A body limit for this route, in bytes (any verb). A larger body gets 413 before any filter or the route runs, on both runtimes, decided from the request head before the body is buffered or spooled. Other routes keep the default: `MAX_BODY` natively (64 KiB), none from Road under Rack. The limit covers the whole body, multipart boundaries and headers included. Rack checks the declared length and reads at most one byte beyond the limit before dispatch, spooling large bodies to disk. The native server refuses transfer encoding with 411 and invalid or repeated lengths with 400. Probes: `probes/body_limit.rb` (HTTP, both runtimes), `probes/rack/body_limit.rb` |
+| `post "/upload", max_body: 3 * 1024 * 1024 do ... end` | A body limit for this route, in bytes (any verb). A larger body gets 413 before any filter or the route runs, on both runtimes, decided from the request head (or as chunked bytes decode) before exceeding the limit. Other routes keep the default: `MAX_BODY` natively (64 KiB), none from Road under Rack. The limit covers the whole body, multipart boundaries and headers included. Rack checks the declared length and reads at most one byte beyond the limit before dispatch, spooling large bodies to disk. The native server decodes `Transfer-Encoding: chunked` (spooling past `SPOOL_AT`, dropping trailers, answering `Expect: 100-continue` only after size and route checks pass) and answers 400 and closes on conflicting, repeated or malformed framing. Probes: `probes/body_limit.rb`, `probes/chunked.rb`, `probes/api/chunked_decoder.rb` (both runtimes), `probes/rack/body_limit.rb` |
 | `on "/prefix" do ... end` | Nesting, resolved at boot. Inside, patterns are relative (`get ":id"`, `post do`), filters are scoped to the prefix. Nests to any depth |
 | `mount "/prefix", OtherApp` | Copies another Road class's routes and filters under a prefix at boot |
 | `before(prefix = nil) { }`, `after(prefix = nil) { }` | Filters, in declaration order, for every request under the prefix (all requests without one), including 404s. A prefix segment `:name` matches any one segment |
@@ -144,6 +144,8 @@ Unknown paths answer 404. A known path with another method answers 405 with `All
 | `set_cookie(name, value, path: "/", domain: nil, max_age: nil, http_only: true, same_site: "Lax", secure: false)` | Adds a `set-cookie` line; the value is percent-encoded |
 | `delete_cookie(name, path: "/", domain: nil, http_only: true, same_site: "Lax", secure: false)` | Expires a cookie with `Max-Age=0` |
 | `halt(status = nil, body = nil)` | Stops the route or filter at once; the response is sent as it stands (after filters still run). A Hash or Array body is sent as JSON (`halt 404, {error: "not_found"}`) |
+| `stream(content_type = nil) { \|out\| ... }` | Streams chunks as the block produces them (`out << chunk`, `out.write(chunk)`). HTTP/1.1 chunked (HTTP/1.0 closes) under `Road::Server`; enumerable body under Rack. `after` filters and session save run before the first byte; `HEAD` and `304` (`etag`) skip the block; errors halfway close without the final chunk and log to stderr; vanished/slow clients raise `Road::StreamClosed` (running `ensure`). Holds its worker while the block runs. `params` and `header` read the request inside the block; session changes made there are not saved. Probes: `probes/streaming.rb`, `probes/rack/streaming.rb` |
+| `events(keep_alive: 15.0) { \|socket\| ... }` | `require "road/events"` (loaded automatically by `road/server`). Opens a `text/event-stream` response without holding the worker: `socket.send_event(data, event:, id:)`, `socket.retry(ms)`, `socket.comment(text)`, `socket.subscribe(channel)`, `socket.unsubscribe(channel)`, `socket.every(seconds) { \|s\| ... }`, `socket.on_close { \|s\| ... }`, `socket.last_event_id`, `socket.close`. The block reads its request when it opens; `every`, `on_close` and broadcasts run outside any request, so capture what they need first. `Road.broadcast(channel, data, event:, id:)` delivers across workers and the jobs process. Probes: `probes/events.rb`, `probes/rack/events.rb` |
 | A route block returning a Hash or Array | Sent as JSON when the block wrote no body, like Roda's `json` plugin; also for `not_found` and `error` blocks. Other return values are ignored. Probe: `probes/api/returns.rb` |
 | `redirect(location, status = 302)` | Sets `location` and halts |
 | `not_found!` | Halts into the `not_found` handler |
@@ -233,10 +235,10 @@ on Spinel, and the table says what Road does instead.
 | HEAD from GET | yes | `head` plugin | **must** (done) | |
 | 404 / 405 + Allow | 404 only | `not_allowed` plugin | **must** (done) | |
 | Typed constraints (`Integer`, regex) | regex, `mustermann` | `Integer` matcher | **should** (done) | `get "/items/:id(int)" do \|id\|` gets an Integer; a non-number tries the next route and ends in 404. Probe: `probes/api/typed.rb`. Arbitrary regexps per segment: later |
-| Optional segments, `.format` | yes | yes | later | |
+| Optional segments, `.format` | yes | yes | **should** (`road/optional_routes`, done) | `require "road/optional_routes"` expands optional `(...)` groups (`get "/posts(.:format)"`, `get "/posts/:id(int)(.:format)"`, nested optionals) into plain segment-tree routes at boot so runtime matching stays just as fast. Probe: `probes/api/optional_routes.rb` |
 | Regexp routes | yes | yes | never | Patterns are segment literals so the router stays a precomputed tree; use `*rest` and parse |
 | `pass` to the next route | yes | — | later | |
-| Named routes / path helpers | — | `path` plugin | should | Generated `def self.post_path(id)` methods, not runtime `define_method` |
+| Named routes / path helpers | — | `path` plugin | **should** (`road/paths`, done) | Add `as: :name` to routes; `road paths ENTRY.rb [OUT.rb]` (with `--check`) generates plain `def self.<name>_path(...)` methods (no runtime `define_method`), encoding segments and queries with `Road.query_component`. Probes: `probes/api/paths.rb`, `probes/tools/paths_command.rb` |
 
 ### Request and response
 
@@ -254,7 +256,7 @@ on Spinel, and the table says what Road does instead.
 | Multipart / file uploads | yes | yes | **must** (done) | `upload(name)`; raise `MAX_BODY` for photos. Nested `a[b]` keys: later |
 | `send_file`, attachment | yes | `send_file` plugin | **must** (done) | `send_file(dir, name, cache_control)` streams a file under dir from disk (type from the extension); `res.send_path(type, path)` for an explicit type. Attachment disposition: `set_header "content-disposition", ...` |
 | Client IP, `X-Forwarded-For`, host | yes | `r.ip`, `r.host` | **must** (`ip`, `host`) | From proxy headers natively (the server does not see the peer); `ssl?`: later |
-| Content negotiation (`provides`, `Accept`) | yes | `type_routing` | later | |
+| Content negotiation (`provides`, `Accept`) | yes | `type_routing` | **should** (`road/formats`, done) | `require "road/formats"`: `accepts(:html, :json)` parses RFC 9110 `Accept` quality values and specificity, adds `Vary: Accept`, and halts with 406 when none matches. Probe: `probes/api/formats.rb` |
 | ETag / Last-Modified / caching helpers | yes | `caching` | later | |
 
 ### Hooks and errors
@@ -277,7 +279,9 @@ on Spinel, and the table says what Road does instead.
 | Server-side sessions | (Rack::Session::Pool) | (external) | **should** (done) | `require "road/server_sessions"` (and `"road/sqlite_sessions"` for SQLite), then `server_sessions backend`. The cookie holds an opaque identifier. Sessions expire on the server; `login_session(account)` rotates the identifier, and `logout_session`, `revoke_sessions(account)` and `expire(limit)` end sessions. A save never resurrects a revoked session, and a backend failure answers 500. See [sessions.md](sessions.md). Probes: `probes/api/server_sessions.rb`, and `probes/rack/server_sessions.rb` for overlapping Rack threads (CRuby only) |
 | JSON Web Tokens | jwt gem | jwt gem | **must** (`road/jwt`) | HS256 only: `Road::JWT.encode(payload, secret)`, `decode(token, secret)` checks the algorithm, signature, `exp` and `nbf`. Probe: `probes/api/jwt.rb` |
 | CSRF protection | rack-protection | `route_csrf` | **should** (done) | `csrf_protection` makes POST, PUT, PATCH and DELETE carry the session's token (`csrf_tag` in forms, or an `X-CSRF-Token` header), else 403 |
-| Flash messages | sinatra-flash | `flash` | later | After sessions |
+| Flash messages | sinatra-flash | `flash` | **should** (`road/flash`, done) | `require "road/flash"`: `flash["notice"] = "Saved"` stored in the active session (cookie or server-side), shown once after the redirect and kept on a 5xx response (`flash.now`, `flash.keep`, `flash.discard`). Probe: `probes/api/flash.rb` |
+| Form helpers | — | `forme` | **should** (`road/forms`, done) | `require "road/forms"`: `Road::Form` / `form_for` builds escaped labels, inputs, textareas, selects, checkboxes, inline/summary errors, includes `csrf_tag` on non-GET forms when sessions are active, keeps submitted values on 422, and never echoes passwords. Probe: `probes/api/forms.rb` |
+| Translations / i18n | — | — | **should** (`road/i18n`, done) | `require "road/i18n"`: `road i18n [--check]` compiles `locales/*.json` into frozen Ruby hashes (`locales.rb`); `t("cart.items", count: 2)` supports CLDR plurals (`en`, `ja`, `uk`), single-pass `%{var}` interpolation, and `Accept-Language` selection. Probes: `probes/api/i18n.rb`, `probes/tools/i18n_command.rb` |
 | Static files from `public/` | yes | `public` plugin | **should** (done) | `static "/assets", "public"` (`cache_control:` defaults to an hour) serves regular files with a Content-Type from the extension; `..`, `.`, empty segments and dotfiles are 404s. Files are streamed from disk per request; in production a proxy or CDN usually serves them. Probe: `probes/api/static.rb` |
 | Templates | ERB/Haml via Tilt | `render` via Tilt | **should** (done, precompiled) | Tilt evaluates templates at run time with `binding`, which Spinel refuses. `bin/road-views views` compiles `views/**/*.erb` into `views.rb`, one method of `Views` per template, keyword locals declared Rails-style (`<%# locals: (post:) %>`). `<%= %>` escapes, `<%== %>` is raw (partials), `<%= yield %>` takes the layout's block: `html Views.layout(title: t) { Views.show(post: post) }`. `bin/probe` fails when a generated file is stale. Probe: `probes/views`; the board uses it |
 | Layouts | yes | yes | should | With precompiled templates |
@@ -287,7 +291,7 @@ on Spinel, and the table says what Road does instead.
 
 | Feature | Sinatra | Roda | Road | Notes |
 | --- | --- | --- | --- | --- |
-| Streaming / SSE | `stream` | `streaming` | later | The event loop writes whole responses today; SSE needs the loop to keep a connection open and write to it later |
+| Streaming / SSE | `stream` | `streaming` | **should** (done) | `stream(type) { \|out\| ... }` (chunked HTTP/1.1, raw HTTP/1.0, Rack `StreamBody`) and `events { \|socket\| ... }` (non-blocking SSE on the event loop, `Road.broadcast`, `every` ticks, keep-alive comments, `Last-Event-ID`) |
 | Background jobs | gems | gems | **must** (`Road::Server#every`) | `server.every(300) { Payments.refresh }` before `server.run`: one forked process beside the workers, so a job may block. Probe: `probes/server` |
 | WebSockets | extensions | `websockets` | later | Same |
 | Rack middleware (`use`) | yes | yes | never natively | The native server has no Rack env. Filters cover what middleware does in small apps. On CRuby a `config.ru` may still wrap `Road.call` for development tools |
@@ -295,7 +299,7 @@ on Spinel, and the table says what Road does instead.
 | `helpers do ... end` | yes | `class_eval` blocks | never | Write class methods, or `class << self; include Helpers; end` |
 | Plugin system | extensions | `plugin :x` (runtime `extend`) | never | Features are files you `require` and modules you include by name |
 | Configure blocks per environment | `configure :production` | — | never | `ENV` checks in plain Ruby |
-| Code reload in development | sinatra-reloader | `rerun` | later | `road server` on CRuby |
+| Code reload in development | sinatra-reloader | `rerun` | **should** (`road server`, done) | `road server` runs the app in the foreground on CRuby, reports the listening URL only after readiness, restarts on `.rb`/`.erb`/`.json` changes, keeps the previous working server running on a syntax error, and exposes `Road::DevServer` for `road spin-up`. Probe: `probes/tools/dev_server.rb` |
 | Logging | `logger` | `common_logger` | should | A structured line per request with a request id, outside the hot path when off |
 
 ## Refusals that shaped the API

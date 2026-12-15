@@ -101,6 +101,20 @@ def ws_text(sock)
   opcode == 129 ? payload : ws_text(sock)
 end
 
+def read_chunk(sock)
+  line = sock.gets("\r\n")
+  return [:eof, nil] if line.nil?
+  size = line.strip.to_i(16)
+  if size == 0
+    crlf = sock.read(2)
+    return [crlf == "\r\n" ? :end : :eof, ""]
+  end
+  data = sock.read(size)
+  crlf = sock.read(2)
+  return [:eof, nil] if data.nil? || data.bytesize < size || crlf != "\r\n"
+  [:data, data]
+end
+
 [TMP_DIR, SAVE_DIR, MARK_DIR].each { |dir| FileUtils.rm_rf(dir) && FileUtils.mkdir_p(dir) }
 File.binwrite(File.join(SAVE_DIR, "big.bin"), Random.new(42).bytes(3 * 1024 * 1024))
 
@@ -204,6 +218,39 @@ Timeout.timeout(5) do
 end
 ws.close
 
+# 7b. SSE receives Road.broadcast (with event/id) from a pool thread and cleans up on close.
+sse = TCPSocket.new("127.0.0.1", PORT)
+sse.write("GET /sse HTTP/1.1\r\nHost: x\r\n\r\n")
+Timeout.timeout(5) do
+  nil while (line = sse.gets) && line != "\r\n"
+  _, init_ev = read_chunk(sse)
+  pub = exchange("POST /say_sse?msg=from-pool HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+  _, pushed = read_chunk(sse)
+  sse.close
+  wait_until(3) { body_of(exchange("POST /say_sse?msg=after HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")) == "broadcast=0" }
+  after_pub = body_of(exchange("POST /say_sse?msg=after HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+  check "sse broadcast from pool", "init=#{init_ev == "id: 0\ndata: ready\n\n"} pub=#{body_of(pub)} heard=#{pushed == "id: 7\nevent: note\ndata: from-pool\n\n"} after=#{after_pub}"
+end
+
+# 7c. Slow stream runs on a pool thread without blocking fast requests; keep-alive works after.
+st_sock = TCPSocket.new("127.0.0.1", PORT)
+st_sock.write("GET /stream_slow HTTP/1.1\r\nHost: x\r\n\r\n")
+Timeout.timeout(5) do
+  nil while (line = st_sock.gets) && line != "\r\n"
+  _, p1 = read_chunk(st_sock)
+  t0 = now
+  fast_s = 10.times.count { body_of(get("/fast/stream")) == "fast stream" }
+  elapsed_s = now - t0
+  _, p2 = read_chunk(st_sock)
+  _, p3 = read_chunk(st_sock)
+  end_k, = read_chunk(st_sock)
+  st_sock.write("GET /fast/after_stream HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+  ka_out = st_sock.read
+  st_sock.close
+  check "slow stream with pool: fast route unaffected",
+        "ok=#{fast_s}/10 fast=#{elapsed_s < 0.4} parts=#{[p1, p2, p3].join.tr("\n", ",")} end=#{end_k == :end} ka=#{body_of(ka_out) == "fast after_stream"}"
+end
+
 # 8. Spooled upload alongside a slow request leaves zero temp files.
 data = Random.new(99).bytes(50_000)
 sum = 0
@@ -217,6 +264,45 @@ slow_bg = Thread.new { get("/slow/250") }
 up_out = exchange(mp_req)
 slow_bg.join
 check "spooled upload under overlap", "#{status_line(up_out)} | #{body_of(up_out)} | expected sum=#{sum}"
+
+# 8b. Chunked bodies and Expect: 100-continue under THREADS=4.
+chunked_mp = +"".b
+off = 0
+while off < mp_body.bytesize
+  part = mp_body.byteslice(off, 1300)
+  chunked_mp << part.bytesize.to_s(16) << "\r\n" << part << "\r\n"
+  off += part.bytesize
+end
+chunked_mp << "0\r\n\r\n"
+chunk_up_req = "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=#{boundary}\r\n" \
+               "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n".b + chunked_mp
+chunk_up_out = exchange(chunk_up_req)
+check "threaded chunked spooled upload", "#{status_line(chunk_up_out)} | #{body_of(chunk_up_out)} | expected sum=#{sum}"
+
+# Interactive Expect: 100-continue with chunked body while a slow request runs.
+slow_100 = Thread.new { get("/slow/250") }
+s100 = TCPSocket.new("127.0.0.1", PORT)
+s100.write("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n")
+interim = +""
+Timeout.timeout(5) { interim << s100.readpartial(1024) until interim.include?("\r\n\r\n") }
+s100.write("5\r\nhello\r\n0\r\n\r\n")
+s100.close_write
+final_100 = Timeout.timeout(5) { s100.read }
+s100.close
+slow_100.join
+check "threaded interactive 100-continue", "interim=#{interim.chomp.strip} final=#{status_line(final_100)} body=#{body_of(final_100)}"
+
+# All-at-once Expect: 100-continue, early 404 rejection with connection: close, and 413 over max_body.
+all_100 = exchange("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n5\r\nworld\r\n0\r\n\r\n")
+parts_100 = all_100.split("\r\n\r\n", 3)
+early_404 = exchange("POST /nowhere HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n")
+early_404_head = early_404.split("\r\n\r\n", 2).first.to_s
+over_413 = exchange("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n401\r\n")
+check "threaded 100-continue all-at-once and refusals",
+      "all=#{parts_100[0]}|#{parts_100[1].lines.first.chomp}|#{parts_100[2]} " \
+      "miss=#{status_line(early_404)}(close=#{early_404_head.match?(/^connection:[ \t]*close[ \t]*$/i)}) " \
+      "over=#{status_line(over_413)}"
+
 check "temp files left", Dir.children(TMP_DIR).size
 
 # 9. Responses larger than any buffer, and clients that closed their sending side.

@@ -242,6 +242,65 @@ class Road
     end
   end
 
+  # Raised by StreamWriter when the client disconnects, stalls past write_wait, or the
+  # server hits its shutdown deadline. Inherits from Exception (like Halt) so rescue => e
+  # in app code cannot swallow a disconnect, while ensure blocks still free resources.
+  class StreamClosed < Exception; end
+
+  # The writer passed to stream { |out| ... }. Each << writes a chunk immediately and
+  # collects garbage every COLLECT_EVERY bytes so large streams stay flat in memory.
+  class StreamWriter
+    def initialize(writer)
+      @writer = writer
+      @closed = false
+      @moved = 0
+    end
+
+    def closed? = @closed
+
+    def <<(chunk)
+      raise StreamClosed if @closed
+      bytes = chunk.is_a?(String) ? chunk : chunk.to_s
+      return self if bytes.empty?
+      unless @writer.call(bytes)
+        @closed = true
+        raise StreamClosed
+      end
+      @moved = Road.collect_every(@moved + bytes.bytesize)
+      self
+    end
+
+    def write(chunk)
+      bytes = chunk.is_a?(String) ? chunk : chunk.to_s
+      self << bytes
+      bytes.bytesize
+    end
+
+    def flush = self
+  end
+
+  if RUBY_ENGINE != "spinel"
+    # A streaming response body for Rack: each invokes the route's stream block and yields
+    # each written chunk as it is produced.
+    class StreamBody
+      def initialize(block) = @block = block
+
+      def each(&emit)
+        out = StreamWriter.new(->(bytes) {
+          begin
+            emit.call(bytes)
+            true
+          rescue SystemCallError, IOError
+            false
+          end
+        })
+        @block.call(out)
+      rescue StreamClosed
+        nil
+      end
+    end
+  end
+
   # Decodes "+" and "%XX" (query and form encoding) into a UTF-8 String.
   def self.unescape(str)
     return utf8(str) unless str.include?("%") || str.include?("+")
@@ -760,13 +819,17 @@ end
 
   class Response
     attr_accessor :status, :upgrade
-    attr_reader :headers, :body, :file_path
+    attr_reader :headers, :body, :file_path, :stream_block, :events_block, :events_keep_alive, :events_last_id
 
     def initialize
       @headers = {}
       @cookies = []
       @file_path = nil
       @file_size = 0
+      @stream_block = nil
+      @events_block = nil
+      @events_keep_alive = 15.0
+      @events_last_id = nil
       reset
     end
 
@@ -776,6 +839,10 @@ end
       @body = ""
       @file_path = nil
       @file_size = 0
+      @stream_block = nil
+      @events_block = nil
+      @events_keep_alive = 15.0
+      @events_last_id = nil
       @headers.clear
       @cookies.clear unless @cookies.empty?
       self
@@ -835,33 +902,85 @@ end
       @body = ""
       @file_path = path
       @file_size = File.size(path)
+      @stream_block = nil
+      @events_block = nil
+      nil
+    end
+
+    def stream(content_type = nil, &block)
+      raise ArgumentError, "stream requires a block" unless block
+      @headers["content-type"] = Response.header_safe(content_type) if content_type
+      @headers["x-accel-buffering"] ||= "no"
+      @body = ""
+      @file_path = nil
+      @upgrade = nil
+      @events_block = nil
+      @stream_block = block
+      nil
+    end
+
+    def events(keep_alive: 15.0, last_event_id: nil, &block)
+      raise ArgumentError, "events requires a block" unless block
+      @body = ""
+      @file_path = nil
+      @upgrade = nil
+      @stream_block = nil
+      @events_block = block
+      @events_keep_alive = keep_alive
+      @events_last_id = last_event_id
+      nil
+    end
+
+    def clear_stream
+      @stream_block = nil
+      @events_block = nil
       nil
     end
 
     def body=(value)
       @file_path = nil
+      @stream_block = nil
+      @events_block = nil
       @body = value
     end
 
     def write(str)
       @file_path = nil
+      @stream_block = nil
+      @events_block = nil
       @body = @body.frozen? ? @body + str : @body << str
       nil
     end
 
     def redirect(location, status = 302)
       @status = status
+      @stream_block = nil
+      @events_block = nil
       self["location"] = location
       nil
     end
 
     # Appends the HTTP/1.1 response to out. A HEAD response keeps its content-length
-    # and sends no body.
-    def write_to(out, head = false)
+    # and sends no body. Streaming and SSE responses omit content-length and use
+    # transfer-encoding: chunked on HTTP/1.1 (connection: close on HTTP/1.0).
+    def write_to(out, head = false, http10 = false)
       out << STATUS_LINES.fetch(@status) { "HTTP/1.1 #{@status} Unknown\r\n" }
-      @headers.each { |name, value| out << name << ": " << value << "\r\n" }
+      streaming = !@stream_block.nil? || !@events_block.nil?
+      @headers.each do |name, value|
+        next if streaming && name == "content-length"
+        out << name << ": " << value << "\r\n"
+      end
       @cookies.each { |line| out << "set-cookie: " << line << "\r\n" } unless @cookies.empty?
       return out << "\r\n" if NO_BODY.include?(@status)
+      if streaming
+        return out << "\r\n" if head
+        if http10
+          out << "connection: close\r\n" unless @headers.key?("connection")
+        else
+          out << "transfer-encoding: chunked\r\n" unless @headers.key?("transfer-encoding")
+        end
+        return out << "\r\n"
+      end
       size = @file_path ? @file_size : @body.bytesize
       out << "content-length: " << size.to_s << "\r\n" unless @headers.key?("content-length")
       return out << "\r\n" if head || @file_path # a file follows: the server streams it
@@ -874,6 +993,16 @@ end
       headers = @headers.dup
       headers["set-cookie"] = @cookies.join("\n") unless @cookies.empty?
       return [@status, headers, []] if NO_BODY.include?(@status)
+      if RUBY_ENGINE != "spinel" && @stream_block
+        headers.delete("content-length")
+        headers.delete("transfer-encoding")
+        return [@status, headers, head ? [] : StreamBody.new(@stream_block)]
+      end
+      if RUBY_ENGINE != "spinel" && @events_block
+        headers.delete("content-length")
+        headers.delete("transfer-encoding")
+        return [@status, headers, head ? [] : Road::Events::RackBody.new(@events_block, @events_keep_alive, @events_last_id)]
+      end
       path = @file_path
       if path
         headers["content-length"] ||= @file_size.to_s
@@ -888,6 +1017,8 @@ end
     def respond_with(content_type, body)
       @headers["content-type"] = content_type
       @file_path = nil
+      @stream_block = nil
+      @events_block = nil
       @body = body
       nil
     end
@@ -908,7 +1039,10 @@ end
     # A String body is sent as text (unless a content type is set); a Hash or Array
     # is encoded as JSON, as Roda's json plugin does for r.halt(404, {error: ...}).
     def apply(res)
-      res.status = @status if @status
+      if @status
+        res.status = @status
+        res.clear_stream
+      end
       body = @body
       return unless body
       if body.is_a?(String)
@@ -1003,19 +1137,31 @@ end
   # An action and the names of the path parameters it receives, in order. method and
   # pattern are kept so mount can add the route to another app.
   class Route
-    attr_reader :method, :pattern, :param_names, :action, :max_body
+    attr_reader :method, :pattern, :param_names, :action, :max_body, :name, :slots, :ints, :source_pattern
 
-    def initialize(method, pattern, param_names, action, ints = [], max_body = -1)
+    def initialize(method, pattern, param_names, action, ints = [], max_body = -1, name = nil, slots = nil,
+                   source_pattern = nil)
       @method = method
       @pattern = pattern
       @param_names = param_names
       @action = action
       @ints = ints # positions of :name(int) values, passed to the block as Integers
       @max_body = max_body # bytes; -1: the server's default (MAX_BODY natively)
+      @name = name
+      @slots = slots # nil for plain routes; else maps block arg index -> values index (-1 => nil)
+      @source_pattern = source_pattern
     end
+
+    def declared_pattern = @source_pattern || @pattern
 
     def call(req, values)
       req.route_params(@param_names, values)
+      slots = @slots
+      if slots
+        args = slots.map { |i| i < 0 ? nil : values[i] }
+        @ints.each { |i| args[i] = args[i].to_i unless args[i].nil? }
+        return @action.call(*args)
+      end
       return @action.call(*values) if @ints.empty?
       args = values.dup # params keeps the matched Strings
       @ints.each { |i| args[i] = args[i].to_i }
@@ -1025,7 +1171,7 @@ end
 
   class Node
     attr_reader :children, :routes
-    attr_accessor :param_child, :int_child, :splat_child
+    attr_accessor :param_child, :int_child, :splat_child, :ext_node
 
     def initialize
       @children = {}
@@ -1033,6 +1179,7 @@ end
       @param_child = nil
       @int_child = nil
       @splat_child = nil
+      @ext_node = nil
     end
 
     def child(segment)
@@ -1058,6 +1205,28 @@ end
       DISPATCHING[0]
     else
       !Thread.current[:road_context].nil?
+    end
+  end
+
+  # stream and events blocks run after dispatch has returned. Natively the one shared
+  # context still holds their request then; on CRuby the block gets its request's
+  # context back, so params, header and session read the same on both runtimes.
+  def self.in_request(block)
+    if RUBY_ENGINE == "spinel"
+      block
+    else
+      ctx = Thread.current[:road_context]
+      return block if block.nil? || ctx.nil?
+      ->(arg) {
+        local = Thread.current
+        outer = local[:road_context]
+        local[:road_context] = ctx
+        begin
+          block.call(arg)
+        ensure
+          local[:road_context] = outer
+        end
+      }
     end
   end
 
@@ -1093,6 +1262,10 @@ end
       @error = []
       @store = NO_SESSIONS # replaced by sessions
       @file_to_send = nil
+      @stream_to_send = nil
+      @events_to_send = nil
+      @events_keep_alive = 15.0
+      @events_last_id = nil
       @upgrade_to = nil
       @default_headers = {} # lowercase name => value, set on every response first
       @log_requests = false
@@ -1154,13 +1327,48 @@ end
       end
     end
 
-    def add(method, pattern, action, max_body = -1)
+    def add(method, pattern, action, max_body = -1, name = nil, slots = nil, slot_ints = nil, source_pattern = nil)
+      route_name = nil
+      unless name.nil?
+        route_name = name.to_s
+        unless route_name.match?(/\A[a-z][a-z0-9_]*\z/)
+          raise ArgumentError, "invalid route name #{name.inspect}: use lowercase letters, digits and _"
+        end
+      end
+      if slots.nil? && (expanded = Road.expand_route_patterns(pattern))
+        last = nil
+        expanded.each do |item|
+          last = add_plain(method, item.pattern, action, max_body, route_name, item.slots, item.ints, pattern)
+        end
+        return last
+      end
+      add_plain(method, pattern, action, max_body, route_name, slots, slot_ints, source_pattern)
+    end
+
+    def add_plain(method, pattern, action, max_body, route_name, slots, slot_ints, source_pattern = nil)
       segments = pattern.delete_prefix("/").split("/", -1)
       segments = [] if pattern == "/" || pattern.empty?
       names = []
       ints = []
       node = segments.each_with_index.reduce(@root) do |parent, (segment, i)|
-        if segment.start_with?(":") && segment.end_with?("(int)") && segment.length > 6
+        ext_at = segment.rindex(".:")
+        if ext_at && ext_at > 0 && ext_at < segment.length - 2
+          stem = segment[0, ext_at]
+          ext_name = segment[ext_at + 2, segment.length - ext_at - 2]
+          ext = parent.ext_node ||= Node.new
+          child = if stem.start_with?(":") && stem.end_with?("(int)") && stem.length > 6
+                    ints << names.length
+                    names << stem[1...-5]
+                    ext.int_child ||= Node.new
+                  elsif stem.start_with?(":") && stem.length > 1
+                    names << stem[1..]
+                    ext.param_child ||= Node.new
+                  else
+                    ext.child(stem)
+                  end
+          names << ext_name
+          child
+        elsif segment.start_with?(":") && segment.end_with?("(int)") && segment.length > 6
           ints << names.length
           names << segment[1...-5]
           parent.int_child ||= Node.new
@@ -1175,14 +1383,15 @@ end
           parent.child(segment)
         end
       end
-      route = Route.new(method, pattern, names, action, ints, max_body)
+      route = Route.new(method, pattern, names, action, slot_ints || ints, max_body, route_name, slots, source_pattern)
       @table << route
       node.routes[method] = route
     end
 
-    # The native entry: one request in, the HTTP response appended to out. A file
-    # response appends only its head; file_to_send then names the file to stream.
-    def serve(method, path, query, head, body, out, body_path = nil)
+    # The native entry: one request in, the HTTP response appended to out. A file,
+    # stream, or SSE response appends only its head; file_to_send / stream_to_send /
+    # events_to_send then tell the server what to send next.
+    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1")
       reentered = RUBY_ENGINE == "spinel" ? DISPATCHING[0] : (!@observer.nil? && Road.observing?)
       if reentered
         req = Request.new.reset(method, path, query, head, body, nil, body_path)
@@ -1191,12 +1400,15 @@ end
         req = @req.reset(method, path, query, head, body, nil, body_path)
         res = dispatch(req, @res.reset)
       end
-      res.write_to(out, method == "HEAD")
+      res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
       unless reentered
-        @upgrade_to = res.upgrade if res.status == 101
-        @upgrade_to = nil unless res.status == 101
-        file = res.file_path
-        @file_to_send = method == "HEAD" || NO_BODY.include?(res.status) ? nil : file
+        no_body = method == "HEAD" || NO_BODY.include?(res.status)
+        @upgrade_to = res.status == 101 ? res.upgrade : nil
+        @file_to_send = no_body ? nil : res.file_path
+        @stream_to_send = no_body ? nil : res.stream_block
+        @events_to_send = no_body ? nil : res.events_block
+        @events_keep_alive = res.events_keep_alive
+        @events_last_id = res.events_last_id
       end
       req.cleanup
       out
@@ -1204,48 +1416,63 @@ end
 
     # Result of an isolated request dispatch (no shared router state mutated).
     class DispatchResult
-      attr_reader :out, :file_to_send, :upgrade_to
+      attr_reader :out, :file_to_send, :upgrade_to, :stream_to_send, :events_to_send,
+                  :events_keep_alive, :events_last_id
 
-      def initialize(out, file_to_send, upgrade_to)
+      def initialize(out, file_to_send, upgrade_to, stream_to_send = nil, events_to_send = nil,
+                     events_keep_alive = 15.0, events_last_id = nil)
         @out = out
         @file_to_send = file_to_send
         @upgrade_to = upgrade_to
+        @stream_to_send = stream_to_send
+        @events_to_send = events_to_send
+        @events_keep_alive = events_keep_alive
+        @events_last_id = events_last_id
       end
     end
 
     # Road::Server's handler interface (lib/road/server.rb); head is the raw header block.
-    def respond(method, target, head, body, out, body_path = nil)
+    def respond(method, target, head, body, out, body_path = nil, http_version = "HTTP/1.1")
       path, query = target.split("?", 2)
-      serve(method, path, query || "", head, body, out, body_path)
+      serve(method, path, query || "", head, body, out, body_path, http_version)
     end
 
     # Thread-safe dispatch returning a self-contained DispatchResult without touching
-    # @req, @res, @file_to_send or @upgrade_to on this Router.
-    def respond_isolated(method, target, head, body, body_path = nil)
+    # @req, @res, @file_to_send, @stream_to_send, @events_to_send or @upgrade_to on this Router.
+    def respond_isolated(method, target, head, body, body_path = nil, http_version = "HTTP/1.1")
       path, query = target.split("?", 2)
       req = Request.new.reset(method, path, query || "", head, body, nil, body_path)
       res = dispatch(req, Response.new)
       out = +""
-      res.write_to(out, method == "HEAD")
+      res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
+      no_body = method == "HEAD" || NO_BODY.include?(res.status)
       upgrade = res.status == 101 ? res.upgrade : nil
-      file = method == "HEAD" || NO_BODY.include?(res.status) ? nil : res.file_path
+      file = no_body ? nil : res.file_path
+      stream = no_body ? nil : res.stream_block
+      events = no_body ? nil : res.events_block
       req.cleanup
-      DispatchResult.new(out, file, upgrade)
+      DispatchResult.new(out, file, upgrade, stream, events, res.events_keep_alive, res.events_last_id)
     end
 
     # The body limit of the route that would serve method and target, in bytes, or -1
     # when that route sets none (or no route matches): the server's default applies.
     # Both servers ask before reading the body, so a body over it never reaches a route.
     def body_limit(method, target)
-      q = target.index("?")
-      path = q ? target[0, q] : target
-      values = []
-      route = route_for(find(path, values), method)
+      route = match_route(method, target)
       route ? route.max_body : -1
     end
 
-    # After respond: the file the server must stream after the head, or nil.
+    # True when a route matches method and target (used before answering 100-continue).
+    def route_exists?(method, target)
+      !match_route(method, target).nil?
+    end
+
+    # After respond: the file, stream, events or WebSocket upgrade to handle next, or nil.
     def file_to_send = @file_to_send
+    def stream_to_send = @stream_to_send
+    def events_to_send = @events_to_send
+    def events_keep_alive = @events_keep_alive
+    def events_last_id = @events_last_id
     def upgrade_to = @upgrade_to
 
     # The Rack entry, for CRuby servers.
@@ -1268,6 +1495,9 @@ end
       # through rack.hijack, or refuses loudly where the server has none.
       if RUBY_ENGINE != "spinel" && res.status == 101 && res.upgrade
         return Road::WebSocket.rack(env, res)
+      end
+      if RUBY_ENGINE != "spinel" && res.events_block && req.method != "HEAD" && !NO_BODY.include?(res.status)
+        return Road::Events.rack(env, res)
       end
       res.to_rack(req.method == "HEAD")
     end
@@ -1292,6 +1522,8 @@ end
           s_obs = ctx.observer
           s_router = ctx.observer_router
           s_out = ctx.request_outcome
+          s_flash = ctx.flash
+          s_locale = ctx.locale
           begin
             run(req, res)
           ensure
@@ -1305,6 +1537,8 @@ end
             ctx.observer = s_obs
             ctx.observer_router = s_router
             ctx.request_outcome = s_out
+            ctx.flash = s_flash
+            ctx.locale = s_locale
           end
         else
           DISPATCHING[0] = true
@@ -1339,6 +1573,8 @@ end
       ctx.session = nil
       ctx.session_id = ""
       ctx.session_account = ""
+      ctx.flash = nil
+      ctx.locale = nil
       defaults(res) unless @default_headers.empty?
       node = find(req.path, values)
       route = route_for(node, req.method)
@@ -1351,14 +1587,20 @@ end
           ctx.observer_router = nil
           begin
             wrapped(0, req, res, node, route, values)
-            protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+            if ctx.session && res.status < 500
+              Road.commit_flash(ctx) if ctx.flash
+              protect(req, res) { store.save_session(ctx) }
+            end
           ensure
             ctx.observer = prev_observer
             ctx.observer_router = prev_router
           end
         else
           wrapped(0, req, res, node, route, values)
-          protect(req, res) { store.save_session(ctx) } if ctx.session && res.status < 500
+          if ctx.session && res.status < 500
+            Road.commit_flash(ctx) if ctx.flash
+            protect(req, res) { store.save_session(ctx) }
+          end
         end
       else
         run_observed(sink, ctx, req, res, node, route, values, store)
@@ -1383,6 +1625,7 @@ end
       begin
         wrapped(0, req, res, node, route, values)
         if ctx.session && res.status < 500
+          Road.commit_flash(ctx) if ctx.flash
           protect(req, res) do
             observe_phase(sink, "session.save") { store.save_session(ctx) }
           end
@@ -1610,6 +1853,13 @@ end
       node.routes["GET"]
     end
 
+    def match_route(method, target)
+      q = target.index("?")
+      path = q ? target[0, q] : target
+      values = []
+      route_for(find(path, values), method)
+    end
+
     def missing(res)
       res.status = 404
       return if @not_found.empty?
@@ -1625,7 +1875,9 @@ end
     # answers it as JSON, like Roda's json plugin. Other return values are ignored.
     def returned(res, value)
       return unless value.is_a?(Hash) || value.is_a?(Array)
-      res.json(JSON.generate(value)) if res.body.empty?
+      if res.body.empty? && res.file_path.nil? && res.stream_block.nil? && res.events_block.nil?
+        res.json(JSON.generate(value))
+      end
     end
 
     # Runs a handler or after filter: halt applies, an error goes to failed.
@@ -1690,6 +1942,10 @@ end
         return found if found
         values.pop
       end
+      if (ext = node.ext_node) && segment.include?(".")
+        found = match_ext(ext, segment, segments, i, values)
+        return found if found
+      end
       if node.param_child && !segment.empty?
         values << Road.unescape_path(segment)
         found = match(node.param_child, segments, i + 1, values)
@@ -1697,6 +1953,37 @@ end
         values.pop
       end
       splat(node, segments, i, values)
+    end
+
+    def match_ext(ext, segment, segments, i, values)
+      dot = segment.rindex(".")
+      return nil if dot.nil? || dot == 0 || dot == segment.length - 1
+      stem = segment[0, dot]
+      suffix = Road.unescape_path(segment[dot + 1, segment.length - dot - 1])
+      return nil if suffix.empty?
+      if (static = ext.children[stem])
+        values << suffix
+        found = match(static, segments, i + 1, values)
+        return found if found
+        values.pop
+      end
+      if ext.int_child && Road.digits?(stem)
+        values << stem
+        values << suffix
+        found = match(ext.int_child, segments, i + 1, values)
+        return found if found
+        values.pop
+        values.pop
+      end
+      if ext.param_child && !stem.empty?
+        values << Road.unescape_path(stem)
+        values << suffix
+        found = match(ext.param_child, segments, i + 1, values)
+        return found if found
+        values.pop
+        values.pop
+      end
+      nil
     end
 
     def splat(node, segments, i, values)
@@ -1725,6 +2012,10 @@ end
 
   NO_SESSIONS = SessionStore.new
 
+  def self.commit_flash(_ctx) = nil
+  def self.current_csrf_token = nil
+  def self.expand_route_patterns(_pattern) = nil
+
   # The request in flight and its response; the helpers below reach it through
   # CURRENT without a receiver. A native worker is a single-threaded event loop that
   # serves one request at a time, so there CURRENT is one context per process.
@@ -1732,7 +2023,7 @@ end
     # session_id and session_account belong to server-side stores (road/server_sessions):
     # the cookie's identifier and the account the session was logged in to, "" for none.
     attr_accessor :req, :res, :store, :session, :session_json, :session_id, :session_account,
-                  :observer, :observer_router, :request_outcome, :outer
+                  :observer, :observer_router, :request_outcome, :outer, :flash, :locale
 
     def initialize
       @req = Request.new
@@ -1746,6 +2037,8 @@ end
       @observer_router = nil
       @request_outcome = "ok"
       @outer = nil
+      @flash = nil
+      @locale = nil
     end
   end
 
@@ -1817,6 +2110,16 @@ end
     def outer=(value)
       current.outer = value
     end
+
+    def flash = current.flash
+    def flash=(value)
+      current.flash = value
+    end
+
+    def locale = current.locale
+    def locale=(value)
+      current.locale = value
+    end
   end
 
   CURRENT = ThreadContext.new
@@ -1831,13 +2134,13 @@ end
     # accepts in a request body, instead of the server's default (MAX_BODY natively,
     # none under Rack): post "/upload", max_body: 3 * 1024 * 1024 do ... end. A larger
     # body is answered 413 before any filter or the route runs, on both runtimes.
-    def get(pattern = "", max_body: nil, &action) = router.add("GET", scoped(pattern), action, Road.body_limit(max_body))
-    def post(pattern = "", max_body: nil, &action) = router.add("POST", scoped(pattern), action, Road.body_limit(max_body))
-    def put(pattern = "", max_body: nil, &action) = router.add("PUT", scoped(pattern), action, Road.body_limit(max_body))
-    def patch(pattern = "", max_body: nil, &action) = router.add("PATCH", scoped(pattern), action, Road.body_limit(max_body))
-    def delete(pattern = "", max_body: nil, &action) = router.add("DELETE", scoped(pattern), action, Road.body_limit(max_body))
-    def head(pattern = "", max_body: nil, &action) = router.add("HEAD", scoped(pattern), action, Road.body_limit(max_body))
-    def options(pattern = "", max_body: nil, &action) = router.add("OPTIONS", scoped(pattern), action, Road.body_limit(max_body))
+    def get(pattern = "", max_body: nil, as: nil, &action) = router.add("GET", scoped(pattern), action, Road.body_limit(max_body), as)
+    def post(pattern = "", max_body: nil, as: nil, &action) = router.add("POST", scoped(pattern), action, Road.body_limit(max_body), as)
+    def put(pattern = "", max_body: nil, as: nil, &action) = router.add("PUT", scoped(pattern), action, Road.body_limit(max_body), as)
+    def patch(pattern = "", max_body: nil, as: nil, &action) = router.add("PATCH", scoped(pattern), action, Road.body_limit(max_body), as)
+    def delete(pattern = "", max_body: nil, as: nil, &action) = router.add("DELETE", scoped(pattern), action, Road.body_limit(max_body), as)
+    def head(pattern = "", max_body: nil, as: nil, &action) = router.add("HEAD", scoped(pattern), action, Road.body_limit(max_body), as)
+    def options(pattern = "", max_body: nil, as: nil, &action) = router.add("OPTIONS", scoped(pattern), action, Road.body_limit(max_body), as)
 
     # Nesting, resolved at boot into plain patterns:
     #   on "/posts" do
@@ -1857,7 +2160,9 @@ end
     def mount(prefix, app)
       base = scoped(prefix).delete_suffix("/")
       app.router.table.each do |route|
-        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action, route.max_body)
+        src = route.source_pattern ? Road.join(base, route.source_pattern == "/" ? "" : route.source_pattern) : nil
+        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action,
+                   route.max_body, route.name, route.slots, route.slots ? route.ints : nil, src)
       end
       app.router.around.each { |filter| router.around << filter.under(base) }
       app.router.before.each { |filter| router.before << filter.under(base) }
@@ -1994,6 +2299,7 @@ end
     def status(code) = CURRENT.res.status = code
     def content_type(type) = CURRENT.res["content-type"] = type
     def set_header(name, value) = CURRENT.res[name] = value
+    def stream(content_type = nil, &block) = CURRENT.res.stream(content_type, &Road.in_request(block))
 
     def set_cookie(name, value, path: "/", domain: nil, max_age: nil, http_only: true, same_site: "Lax", secure: false)
       CURRENT.res.set_cookie(name, value, path: path, domain: domain, max_age: max_age,

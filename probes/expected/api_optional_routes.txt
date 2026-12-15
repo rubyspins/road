@@ -1,0 +1,28 @@
+/posts: 200 posts fmt=nil p=nil
+/posts.json: 200 {"posts":[1,2]}
+/posts.xml: 200 posts fmt="xml" p="xml"
+/posts.: 404 
+/.json: 404 
+/posts/42: 200 post id=42(Integer) fmt=nil
+/posts/42.json: 200 post id=42(Integer) fmt="json"
+/posts/abc.json: 404 
+/feed: 200 feed path=/feed
+/feed.json: 200 feed path=/feed.json
+/feed.xml: 404 
+/archive: 200 archive y=nil m=nil fmt=nil
+/archive.json: 200 archive y=nil m=nil fmt="json"
+/archive/2026: 200 archive y=2026 m=nil fmt=nil
+/archive/2026.json: 200 archive y=2026 m=nil fmt="json"
+/archive/2026/12: 200 archive y=2026 m=12 fmt=nil
+/archive/2026/12.json: 200 archive y=2026 m=12 fmt="json"
+/archive/nope: 404 
+/docs/hello: 200 doc slug=hello fmt=nil
+/docs/hello.md: 200 doc slug=hello fmt="md"
+/docs/a.b.json: 200 doc slug=a.b fmt="json"
+/docs/hello.json%2F..: 200 doc slug=hello.json/.. fmt=nil
+/v1/items: 200 sub format=nil
+/v1/items.json: 200 sub format="json"
+bad unclosed: unclosed '(' in route pattern "/posts(.:format"
+bad extra close: unbalanced ')' in route pattern "/posts.:format)"
+bad empty group: empty optional group '()' in "/posts()"
+bad too many groups: too many optional groups in "/a(/:b)(/:c)(/:d)(/:e)(/:f)(/:g)(/:h)" (max 6)

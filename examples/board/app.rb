@@ -1,6 +1,9 @@
 # Board: the server PoC app (docs/server-poc.md). Boot and routes; every require is literal.
 # The HTML comes from views/*.erb, compiled into views.rb by bin/road-views.
 require_relative "../../lib/road"
+require_relative "../../lib/road/forms"
+require_relative "../../lib/road/paths"
+require_relative "paths"
 require_relative "repos/posts"
 require_relative "view_helpers"
 require_relative "views"
@@ -13,11 +16,12 @@ class Board < Road
     text "ok"
   end
 
-  get "/" do
-    html Views.layout(title: "Board") { Views.index(posts: POSTS.latest(LATEST)) }
+  get "/", as: :home do
+    f = form_for()
+    html Views.layout(title: "Board") { Views.index(posts: POSTS.latest(LATEST), form: f) }
   end
 
-  get "/posts/:id(int)" do |id|
+  get "/posts/:id(int)", as: :post do |id|
     post = POSTS.find(id)
     not_found! unless post
     html Views.layout(title: post.title) { Views.show(post: post) }
@@ -33,16 +37,16 @@ class Board < Road
     end
   end
 
-  post "/posts" do
+  post "/posts", as: :posts do
     title = (form["title"] || "").strip
     content = (form["body"] || "").strip
     if title.empty? || content.empty?
       status 422
-      error = "Title and body are required."
-      html Views.layout(title: "Board") { Views.index(posts: POSTS.latest(LATEST), error: error, title: title, body: content) }
+      f = form_for(values: {"title" => title, "body" => content}, errors: ["Title and body are required."])
+      html Views.layout(title: "Board") { Views.index(posts: POSTS.latest(LATEST), form: f) }
     else
       id = POSTS.create(title, content)
-      redirect "/posts/#{id}", 303
+      redirect BoardPaths.post_path(id), 303
     end
   end
 
