@@ -22,9 +22,14 @@ def snapshot(dir)
   end
 end
 
+# The scratch app's bundle resolves against the gems this probe runs with: CI installs
+# them under vendor/bundle, which the environment from before any bundle does not name.
+GEM_PATHS = (Gem.path + [Gem.default_dir]).uniq.join(File::PATH_SEPARATOR)
+
 def app_env(app)
   base = defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h
-  base.merge("BUNDLE_GEMFILE" => File.join(app, "Gemfile"), "SPINEL_ROOT" => nil, "INVENTORY_DB" => nil)
+  base.merge("BUNDLE_GEMFILE" => File.join(app, "Gemfile"), "GEM_PATH" => GEM_PATHS,
+             "SPINEL_ROOT" => nil, "INVENTORY_DB" => nil)
 end
 
 def run_road(app, label, *args)

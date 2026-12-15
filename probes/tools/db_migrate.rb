@@ -11,12 +11,19 @@ ROOT = File.expand_path("../..", __dir__)
 ROAD = File.join(ROOT, "bin/road")
 SPINOFF = Gem.loaded_specs.fetch("spin-off").full_gem_path
 
+# road runs outside this probe's bundle, as from a shell, and the scratch app's bundle
+# resolves against the gems this probe runs with (CI installs them under vendor/bundle).
+GEM_PATHS = (Gem.path + [Gem.default_dir]).uniq.join(File::PATH_SEPARATOR)
+
 def road(app, label, *args, env: {})
-  out, err, status = Open3.capture3({"INVENTORY_DB" => nil}.merge(env), RbConfig.ruby, ROAD, *args, chdir: app)
+  base = defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h
+  env = base.merge("GEM_PATH" => GEM_PATHS, "INVENTORY_DB" => nil).merge(env)
+  out, err, status = Open3.capture3(env, RbConfig.ruby, ROAD, *args, chdir: app, unsetenv_others: true)
   puts "#{label}: exit #{status.exitstatus}"
   (out + err).gsub($tmp, "<tmp>").each_line do |line|
     next if line.match?(/^\s+from /) # a backtrace's paths vary by machine
-    puts "  #{line.rstrip.gsub(%r{/\S+/(gems|lib/ruby)/\S+?:\d+:in }, "<gem>:in ")}"
+    # Ruby 3.3 labels frames `rescue in exec', 3.4 'Spinoff::SQLite#exec': keep the message.
+    puts "  #{line.rstrip.gsub(%r{/\S+/(gems|lib/ruby)/\S+?:\d+:in [`'][^']*': }, "<gem>: ")}"
   end
 end
 

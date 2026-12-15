@@ -22,8 +22,8 @@ another database: exit 0
   inventory: other db.sqlite3 at schema version 1
   other db.sqlite3 exists: true
 a failing migration: exit 1
-  <gem>:in 'Spinoff::SQLite#exec': no such table: nowhere (Spinoff::SQLiteError)
-  <gem>:in 'SQLite3::Statement#prepare': no such table: nowhere: (SQLite3::SQLException)
+  <gem>: no such table: nowhere (Spinoff::SQLiteError)
+  <gem>: no such table: nowhere: (SQLite3::SQLException)
   ALTER TABLE "nowhere" ADD COLUMN "x" varchar(255)
 the app's exit status: exit 7
   migrate called with ["migrate"]
