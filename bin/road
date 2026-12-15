@@ -7,9 +7,10 @@
 #   road new NAME [--path DIR] [--dry-run]    a new app from the starter, in DIR/NAME
 #   road generate migration NAME [--dry-run]  the next db/migrations/NNN_NAME.rb, listed in db/migrations.rb
 #   road generate resource NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]  migration, model, routes and tests
+#   road generate model NAME --table TABLE [--db PATH] [--dry-run]  emit or update literal model columns from SQLite
 #   road views [--check] [VIEWS_DIR] [OUT.rb]  views/**/*.erb into views.rb, as road-views does
 #   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
-#   road db migrate                           the app's server.rb migrate, in its bundle
+#   road db migrate | check [--db PATH]       migrate the app database, or check models read-only for schema drift
 #   road test                                 the app's bin/check (CRuby, then native with SPINEL_ROOT)
 #   road doctor                               Ruby, gems, the compiler pin and tools: ok, or what is missing
 #   road help [COMMAND]
@@ -27,6 +28,7 @@ require_relative "../lib/road/dev_server"
 require_relative "../lib/road/migration_plan"
 require_relative "../lib/road/file_batch"
 require_relative "../lib/road/db_command"
+require_relative "../lib/road/model_command"
 require_relative "../lib/road/resource_command"
 
 module RoadCommand
@@ -63,6 +65,8 @@ module RoadCommand
         every file or none.
 
       #{Road::ResourceCommand.help("road generate resource").rstrip}
+
+      #{Road::ModelCommand.help("road generate model").rstrip}
     TEXT
     "views" => Road::ViewsCommand.help("road views"),
     "paths" => Road::PathsCommand.help("road paths"),
@@ -226,6 +230,9 @@ module RoadCommand
   def generate(argv)
     if argv.first == "resource"
       return Road::ResourceCommand.run(argv[1..], "road generate resource")
+    end
+    if argv.first == "model"
+      return Road::ModelCommand.run(argv[1..], "road generate model")
     end
     if argv == ["-h"] || argv == ["--help"]
       print HELP["generate"]

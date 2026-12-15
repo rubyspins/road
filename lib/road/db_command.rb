@@ -2,6 +2,7 @@
 # bundle, so a generated app migrates the same way on CRuby as its native binary does.
 # CRuby only, never required by an app. road spin-up shares Road::DbCommand.migrate.
 require "rbconfig"
+require_relative "model_command"
 
 class Road
   module DbCommand
@@ -14,6 +15,8 @@ class Road
           `ruby server.rb migrate` in the app's bundle and exits with its status. The app's
           database variable (APP_DB) chooses the database, as for the binary's migrate. Refuses,
           saying what to do, without server.rb, its migrate command or a Gemfile.
+
+        #{ModelCommand.check_help("#{program} check").rstrip}
       TEXT
     end
 
@@ -22,11 +25,19 @@ class Road
         out.print help(program)
         return 0
       end
-      unless argv == ["migrate"]
-        err.puts "road: usage: #{help(program).lines.first.strip}"
-        return 2
+      case argv.first
+      when "migrate"
+        unless argv.length == 1
+          err.puts "road: usage: #{program} migrate"
+          return 2
+        end
+        migrate(Dir.pwd, err)
+      when "check"
+        ModelCommand.check(argv[1..], "#{program} check", out, err)
+      else
+        err.puts "road: usage: #{program} migrate | #{program} check [--db PATH]"
+        2
       end
-      migrate(Dir.pwd, err)
     end
 
     # Runs dir's server.rb migrate; its output goes straight through. Returns its exit
