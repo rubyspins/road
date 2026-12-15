@@ -28,6 +28,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 - Every PR adds its lines under `## [Unreleased]`.
 - To release, on a branch: `bin/release 0.3.0`. It moves Unreleased under `## [0.3.0] - date`,
   bumps `Road::VERSION`, updates the compare links and commits `chore: Release 0.3.0`.
+- A prerelease is `bin/release 0.3.0.pre1`, with the same steps. It sorts below 0.3.0.
 - After that PR merges, on main: `bin/release --tag` tags `v0.3.0` and pushes the tag.
 - `bin/probe` fails its `meta/version` check when `Road::VERSION` is not the newest release
   in CHANGELOG.md.

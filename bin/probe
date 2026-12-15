@@ -268,12 +268,12 @@ end
 def version_check
   version = (ROOT / "lib/road/version.rb").read[/VERSION = "([^"]+)"/, 1].to_s
   log = (ROOT / "CHANGELOG.md").read
-  newest = log[/^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d\d-\d\d$/, 1].to_s
+  newest = log[/^## \[(\d+\.\d+\.\d+(?:\.pre\d+)?)\] - \d{4}-\d\d-\d\d$/, 1].to_s
   unreleased = log.index("\n## [Unreleased]\n")
   release = log.index(/^## \[\d/)
   # Between releases main carries the next version with .dev (bin/package stamps it).
   dev = version.end_with?(".dev")
-  problem = if !version.match?(/\A\d+\.\d+\.\d+(\.dev)?\z/) then "Road::VERSION #{version.inspect} is not X.Y.Z or X.Y.Z.dev"
+  problem = if !version.match?(/\A\d+\.\d+\.\d+(\.dev|\.pre\d+)?\z/) then "Road::VERSION #{version.inspect} is not X.Y.Z, X.Y.Z.preN or X.Y.Z.dev"
             elsif newest.empty? || unreleased.nil? || release.nil? || unreleased > release then "CHANGELOG needs Unreleased above a dated release"
             elsif dev && Gem::Version.new(version) <= Gem::Version.new(newest) then "Road::VERSION #{version} is not above the newest release #{newest}"
             elsif dev then nil

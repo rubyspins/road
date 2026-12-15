@@ -10,6 +10,13 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+First package for RubyGems, as an experimental prerelease. The code is 0.7.1's.
+
+### Changed
+
+- `road new` no longer says the gems are missing from rubygems.org.
+- `bin/release` and the version check accept prereleases such as `0.7.2.pre1`.
+
 ## [0.7.1] - 2026-12-15
 
 ### Fixed

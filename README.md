@@ -15,7 +15,8 @@ to read like Sinatra, cover what Roda apps use, and stay plain enough for an age
 
 ## Install
 
-Add the gem (Ruby 3.3+):
+Road is experimental: before 1.0 a minor release may change the API, and RubyGems has only
+prereleases so far. Add the gem (Ruby 3.3+):
 
 ```sh
 bundle add spin-road  # then require "road"
