@@ -80,8 +80,10 @@ class Road
           return refuse(err, "--type needs COL:TYPE (for example --type tags:json)", 2) unless spec && spec.include?(":")
           col, kind = spec.split(":", 2)
           type_overrides[col] = kind.to_sym
-        when /\A--type=(.+):(.+)\z/
-          type_overrides[Regexp.last_match(1)] = Regexp.last_match(2).to_sym
+        when /\A--type=/
+          col, kind = arg.delete_prefix("--type=").split(":", 2)
+          return refuse(err, "--type needs COL:TYPE (for example --type tags:json)", 2) if col.to_s.empty? || kind.to_s.empty?
+          type_overrides[col] = kind.to_sym
         when /\A-/
           err.puts "road: unknown option #{arg}"
           err.puts "road: usage: #{help(program).lines.first.strip}"
