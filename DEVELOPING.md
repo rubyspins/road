@@ -61,7 +61,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 
 - Ruby 4.0.10 and Bundler 4.1.0, which run the whole toolchain (no Python needed)
 - a C toolchain and SQLite development headers
-- Spinel, built from [rubyspins/spinel](https://github.com/rubyspins/spinel) commit [`2cee0d0120746651d799d2841bee69864037b041`](https://github.com/rubyspins/spinel/tree/2cee0d0120) (`Road::SPINEL` in lib/road/version.rb) following its build instructions. Build the compiler and its runtime packages from that checkout, then set `SPINEL_ROOT` to its absolute directory. The default is a sibling checkout named `spinel`.
+- Spinel, built from [rubyspins/spinel](https://github.com/rubyspins/spinel) commit [`befde675d60c2da3b7c79623d037a88dc299922a`](https://github.com/rubyspins/spinel/tree/befde675d6) (`Road::SPINEL` in lib/road/version.rb) following its build instructions. Build the compiler and its runtime packages from that checkout, then set `SPINEL_ROOT` to its absolute directory. The default is a sibling checkout named `spinel`.
 - optional: `k6` for load tests (`brew install k6`)
 
 ## Verify
@@ -71,7 +71,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 
 `bin/probe` checks the pinned compiler and the version, then runs each parity probe (`probes/road`, `probes/api/*`, `probes/server`, `probes/views`, `probes/road_sqlite.rb`, `examples/board/probe.rb`) on CRuby, compiles it natively within a 30-second budget (60 seconds on hosted GitHub Linux runners), and requires the native output to equal the CRuby output byte for byte. It exits nonzero when any check fails. Raw logs and binaries live in `build/`.
 
-`bin/probe --edge` is the canary: it moves a separate Spinel checkout (`SPINEL_EDGE_ROOT`, default `../spinel-edge`) to upstream `master`, rebuilds it, and runs the same probes into `build/edge/`. It is advisory. A failure there means master broke something Road relies on (reduce it and report upstream before the next Spinel release), and a new pass can mean a workaround is no longer needed. Road releases pin a Spinel release tag; pin a master commit only when Road needs an unreleased fix, and say why here. Road pins rubyspins/spinel at `2cee0d012` for the compiler fixes needed by native Jibiki. These cover late Enumerable lowering, destructured array rows, Time formatting beside Net::HTTP, Method defaults, and record `super`. A fix Road or an app needs goes on the fork first, with upstream `master` merged in; the upstream patches follow.
+`bin/probe --edge` is the canary: it moves a separate Spinel checkout (`SPINEL_EDGE_ROOT`, default `../spinel-edge`) to upstream `master`, rebuilds it, and runs the same probes into `build/edge/`. It is advisory. A failure there means master broke something Road relies on (reduce it and report upstream before the next Spinel release), and a new pass can mean a workaround is no longer needed. Road releases pin a Spinel release tag; pin a master commit only when Road needs an unreleased fix, and say why here. Road pins rubyspins/spinel at `befde675d` for the compiler fixes needed by native Jibiki. These cover late Enumerable lowering, destructured array rows, Time formatting beside Net::HTTP, Method defaults, and record `super`, plus PBKDF2 through libcrypto. A fix Road or an app needs goes on the fork first, with upstream `master` merged in; the upstream patches follow.
 
     git -C /path/to/spinel worktree add --detach ../spinel-edge   # once
     bin/probe --edge > build/edge/matrix.json

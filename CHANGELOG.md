@@ -10,6 +10,16 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-15
+
+### Fixed
+
+- Native password hashing (`road/password`) is as fast as OpenSSL's own. The new Spinel pin derives PBKDF2 in one libcrypto call instead of a Ruby loop ([rubyspins/spinel#14](https://github.com/rubyspins/spinel/pull/14)). On a 2 vCPU server, one worker went from 1.5 to 4.3 logins per second. Stored digests are unchanged.
+
+### Changed
+
+- The Spinel pin moves from `2cee0d012` to `befde675d`. Rebuild the compiler from [rubyspins/spinel](https://github.com/rubyspins/spinel) before you build an app.
+
 ## [0.7.0] - 2026-12-15
 
 ### Changed
@@ -287,7 +297,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/rubyspins/spin-road/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/rubyspins/spin-road/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/rubyspins/spin-road/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/rubyspins/spin-road/compare/v0.5.1...v0.5.2

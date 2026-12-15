@@ -5,8 +5,8 @@
 # compatible features, PATCH for fixes. Before 1.0.0, MINOR may break. Record each
 # release in CHANGELOG.md and cut it with bin/release, which tags vX.Y.Z.
 class Road
-  VERSION = "0.7.0"
+  VERSION = "0.7.1"
   # The Spinel revision this release is verified on: bin/probe tests against it and
   # bin/road-build refuses any other.
-  SPINEL = "2cee0d0120746651d799d2841bee69864037b041"
+  SPINEL = "befde675d60c2da3b7c79623d037a88dc299922a"
 end
