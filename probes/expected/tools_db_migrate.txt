@@ -1,0 +1,29 @@
+help: exit 0
+  road db migrate
+    In an app made by road new (run it in the app's directory): runs the app's own
+    `ruby server.rb migrate` in the app's bundle and exits with its status. The app's
+    database variable (APP_DB) chooses the database, as for the binary's migrate. Refuses,
+    saying what to do, without server.rb, its migrate command or a Gemfile.
+no subcommand: exit 2
+  road: usage: road db migrate
+unknown subcommand: exit 2
+  road: usage: road db migrate
+migrate: exit 0
+  inventory: inventory.sqlite3 at schema version 1
+again: nothing to apply: exit 0
+  inventory: inventory.sqlite3 at schema version 1
+another database: exit 0
+  inventory: other db.sqlite3 at schema version 1
+  other db.sqlite3 exists: true
+a failing migration: exit 1
+  <gem>: no such table: nowhere (Spinoff::SQLiteError)
+  <gem>: no such table: nowhere: (SQLite3::SQLException)
+  ALTER TABLE "nowhere" ADD COLUMN "x" varchar(255)
+the app's exit status: exit 7
+  migrate called with ["migrate"]
+no server.rb: exit 1
+  road: no server.rb here: run road db migrate in the directory of an app made by road new
+server.rb without migrate: exit 1
+  road: server.rb has no migrate command: add one as road new's server.rb does (cli.command("migrate", ...) calling Spinoff::Migrator.run), then run this again
+no Gemfile: exit 1
+  road: no Gemfile beside server.rb: road db migrate runs the app in its own bundle

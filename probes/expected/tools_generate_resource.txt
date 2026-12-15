@@ -1,0 +1,145 @@
+help: exit 0, nothing changed
+  road generate resource NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]
+    In an app made by road new (run it in the app's directory): adds a numbered Spinoff
+    migration, a Spinoff::Model under models/, mounted routes under routes/, and tests
+    under test/ (run by road test on CRuby and natively), and mounts the routes in app.rb.
+    NAME is singular snake_case (for example article -> articles; pass --plural for
+    irregular names such as person --plural people). Supported types:
+    string, text, integer, float, boolean, date, datetime, json (add :optional for nullable, for example summary:text:optional).
+    --html generates HTML forms using Road views (views/ and views.rb) and CSRF protection
+    instead of JSON routes. --dry-run lists every change and writes nothing. Generated write
+    routes have no authorization: add an app filter before exposing them.
+missing name: exit 2, nothing changed
+  road: usage: road generate resource NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]
+bad name: exit 2, nothing changed
+  road: a resource name is singular lowercase letters, digits and _, starting with a letter, up to 40 (got "Blog-Post")
+reserved name: exit 2, nothing changed
+  road: resource name "model" is reserved: choose another
+no fields: exit 2, nothing changed
+  road: at least one FIELD:TYPE is required (for example title:string body:text)
+bad field spec: exit 2, nothing changed
+  road: expected FIELD:TYPE or FIELD:TYPE:optional (got "title"); supported types: string, text, integer, float, boolean, date, datetime, json
+bad field name: exit 2, nothing changed
+  road: a field name is lowercase letters, digits and _, starting with a letter, up to 40 (got "Title")
+reserved field: exit 2, nothing changed
+  road: field name "id" is reserved by Spinoff::Model or the table key: choose another
+unknown type: exit 2, nothing changed
+  road: unknown field type "varchar" for title: supported types are string, text, integer, float, boolean, date, datetime, json (add :optional for nullable)
+unknown modifier: exit 2, nothing changed
+  road: unknown modifier "weird" for title: use :optional for nullable fields
+duplicate field: exit 2, nothing changed
+  road: duplicate field name "title"
+unknown flag: exit 2, nothing changed
+  road: unknown option --bogus
+  road: usage: road generate resource NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]
+plural missing value: exit 2, nothing changed
+  road: --plural needs a plural name (for example --plural people)
+plural invalid: exit 2, nothing changed
+  road: --plural must be lowercase letters, digits and _, starting with a letter, up to 40 (got "People-List")
+plural reserved: exit 2, nothing changed
+  road: --plural "routes" is reserved: choose another
+dry run: exit 0, nothing changed
+  would create models/
+  would create routes/
+  would create db/migrations/002_create_articles.rb
+  would create models/article.rb
+  would create routes/articles.rb
+  would create test/articles_test.rb
+  would update db/migrations.rb: require_relative "migrations/002_create_articles"
+  would update app.rb: mount "/articles", ArticlesRoutes
+create article: exit 0, files changed
+  create models/
+  create routes/
+  create db/migrations/002_create_articles.rb
+  create models/article.rb
+  create routes/articles.rb
+  create test/articles_test.rb
+  update db/migrations.rb: require_relative "migrations/002_create_articles"
+  update app.rb: mount "/articles", ArticlesRoutes
+  next: road db migrate && road test
+user edit kept: true
+repeat article: exit 1, nothing changed
+  road: a migration named create_articles exists already: db/migrations/002_create_articles.rb
+starter table collision: exit 1, nothing changed
+  road: a migration named create_items exists already: db/migrations/001_create_items.rb
+app module collision: exit 1, nothing changed
+  road: resource class Inventory clashes with Inventory/InventoryApp/Views: choose another name
+existing destination: exit 1, nothing changed
+  road: destination already exists: models/tag.rb. Remove or rename it before running again
+second json resource (all types): exit 0, files changed
+  create db/migrations/003_create_notes.rb
+  create models/note.rb
+  create routes/notes.rb
+  create test/notes_test.rb
+  update db/migrations.rb: require_relative "migrations/003_create_notes"
+  update app.rb: mount "/notes", NotesRoutes
+  next: road db migrate && road test
+html resource: exit 0, files changed
+  create views/
+  create views/comments/
+  create db/migrations/004_create_comments.rb
+  create models/comment.rb
+  create routes/comments.rb
+  create test/comments_test.rb
+  create views/comments/form.erb
+  create views/comments/index.erb
+  create views/comments/show.erb
+  create views/layout.erb
+  create views.rb
+  update db/migrations.rb: require_relative "migrations/004_create_comments"
+  update app.rb: mount "/comments", CommentsRoutes
+  next: road db migrate && road test
+views check after html: exit 0, nothing changed
+  views.rb is current
+second html resource (plural -ies): exit 0, files changed
+  create views/categories/
+  create db/migrations/005_create_categories.rb
+  create models/category.rb
+  create routes/categories.rb
+  create test/categories_test.rb
+  create views/categories/form.erb
+  create views/categories/index.erb
+  create views/categories/show.erb
+  update db/migrations.rb: require_relative "migrations/005_create_categories"
+  update app.rb: mount "/categories", CategoriesRoutes
+  update views.rb
+  next: road db migrate && road test
+layout edit kept: true
+views check after second html: exit 0, nothing changed
+  views.rb is current
+irregular plural (--plural): exit 0, files changed
+  create db/migrations/006_create_people.rb
+  create models/person.rb
+  create routes/people.rb
+  create test/people_test.rb
+  update db/migrations.rb: require_relative "migrations/006_create_people"
+  update app.rb: mount "/people", PeopleRoutes
+  next: road db migrate && road test
+migrate all: exit 0, nothing changed
+  inventory: inventory.sqlite3 at schema version 6
+road test passes: exit 0, nothing changed
+  ruby:   app_test: all checks pass
+  ruby:   articles_test: all checks pass
+  ruby:   categories_test: all checks pass
+  ruby:   comments_test: all checks pass
+  ruby:   notes_test: all checks pass
+  ruby:   people_test: all checks pass
+  native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)
+broken generated assertion: exit 1, nothing changed
+  ruby:   app_test: all checks pass
+  ruby:   articles_test: 1 checks failed
+  ruby:   categories_test: all checks pass
+  ruby:   comments_test: all checks pass
+  ruby:   notes_test: all checks pass
+  ruby:   people_test: all checks pass
+  native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)
+unwritable routes dir rolls back: exit 1, nothing changed
+  road: could not write resource (Permission denied @ rb_sysopen - routes/boxes.rb); nothing changed. Check file permissions, then run this again
+unsupported app.rb: exit 1, nothing changed
+  road: app.rb must define an app module with `def self.db` (as road new writes it)
+batch changed rollback clean: true
+batch multi-replace rollback clean: true
+descriptor required+limit: column :code, :string, null: false, limit: 16
+descriptor default+bool: column :published, :boolean, null: false, default: false
+descriptor default string limit omitted: column :title, :string
+descriptor migration default: t.integer :qty, null: false, default: 0

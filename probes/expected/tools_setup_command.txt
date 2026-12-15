@@ -29,7 +29,7 @@ mismatched SPINEL_ROOT dry run: exit 1
   road: unset SPINEL_ROOT to install into the managed cache, or update and rebuild that checkout
 wrong checkout untouched: true
 road test before setup (CRuby only): exit 0
-  ruby:   all checks pass
+  ruby:   app_test: all checks pass
   native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)
 road test with mismatched SPINEL_ROOT: exit 1
   road: SPINEL_ROOT is at <wrong-sha12>, not the pinned <spinel-pin12> (Road <road-version> needs <spinel-pin12>)
