@@ -117,10 +117,16 @@ end
 
 def check_refusal(port, label, raw, expect_status)
   # Append a valid smuggled request after the malformed one; connection must close
-  # without ever executing /smuggled.
+  # with a Connection: close header without ever executing /smuggled.
   payload = raw + SMUGGLED
-  whole = summarize(exchange(port, payload, by_byte: false, close_write: false))
-  by_one = summarize(exchange(port, payload, by_byte: true, close_write: false))
+  raw_whole = exchange(port, payload, by_byte: false, close_write: false)
+  raw_one = exchange(port, payload, by_byte: true, close_write: false)
+  head_whole = raw_whole.split("\r\n\r\n", 2).first.to_s
+  head_one = raw_one.split("\r\n\r\n", 2).first.to_s
+  raise "#{label}: missing connection: close (whole)" unless head_whole.match?(/^connection:[ \t]*close[ \t]*$/i)
+  raise "#{label}: missing connection: close (by_one)" unless head_one.match?(/^connection:[ \t]*close[ \t]*$/i)
+  whole = summarize(raw_whole)
+  by_one = summarize(raw_one)
   raise "#{label}: whole=#{whole.inspect} != by_one=#{by_one.inspect}" unless whole == by_one
   unless whole == "HTTP/1.1 #{expect_status} " || whole.start_with?("HTTP/1.1 #{expect_status} ")
     raise "#{label}: expected #{expect_status}, got #{whole.inspect}"

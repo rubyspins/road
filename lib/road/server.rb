@@ -148,6 +148,15 @@ class Road
       headers.match?(CONNECTION_CLOSE)
     end
 
+    # Returns response with "connection: close" added to its headers when absent.
+    def self.with_close_header(response)
+      sep = response.index("\r\n\r\n")
+      return response if sep.nil?
+      head = response.byteslice(0, sep)
+      return response if head.match?(/^connection:/i)
+      head + "\r\nconnection: close" + response.byteslice(sep, response.bytesize - sep)
+    end
+
     SHUTDOWN_TIMEOUT = 5.0
     WRITE_STALL = 5.0 # seconds a pending write may make no progress before closing the socket
 
@@ -611,15 +620,16 @@ class Road
 
     # A complete parsed HTTP request ready to dispatch (inline or on a pool thread).
     class ParsedRequest
-      attr_reader :method, :target, :headers, :body, :body_path, :close_conn
+      attr_reader :method, :target, :headers, :body, :body_path, :close_conn, :close_header
 
-      def initialize(method, target, headers, body, body_path, close_conn)
+      def initialize(method, target, headers, body, body_path, close_conn, close_header = false)
         @method = method
         @target = target
         @headers = headers
         @body = body
         @body_path = body_path
         @close_conn = close_conn
+        @close_header = close_header
       end
     end
 
@@ -676,7 +686,7 @@ class Road
         if framing.expect_continue && version == "HTTP/1.1" && (framing.chunked || framing.length > 0)
           if @handler.respond_to?(:route_exists?) && !@handler.route_exists?(method, target)
             @continued.delete(fd)
-            @parsed = ParsedRequest.new(method, target, headers, "", nil, true)
+            @parsed = ParsedRequest.new(method, target, headers, "", nil, true, true)
             return ""
           end
           unless @continued.key?(fd)
@@ -717,7 +727,13 @@ class Road
         req = @parsed
         return buf if req.nil?
         @parsed = nil
-        @handler.respond(req.method, req.target, req.headers, req.body, out, req.body_path)
+        if req.close_header
+          single = +""
+          @handler.respond(req.method, req.target, req.headers, req.body, single, req.body_path)
+          out << Server.with_close_header(single)
+        else
+          @handler.respond(req.method, req.target, req.headers, req.body, out, req.body_path)
+        end
         File.delete(req.body_path) if req.body_path && File.exist?(req.body_path)
         @file = @handler.file_to_send
         @upgrade = @handler.upgrade_to if @handler.respond_to?(:upgrade_to)

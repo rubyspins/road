@@ -283,7 +283,7 @@ class Road
         failed = false
         begin
           res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path)
-          out = res.out
+          out = req.close_header ? Server.with_close_header(res.out) : res.out
           file = res.file_to_send
           upgrade = res.upgrade_to
         rescue Exception => e # NotImplementedError, exit, ...: this thread serves the next request too
