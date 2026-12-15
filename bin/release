@@ -1,7 +1,7 @@
 #!/usr/bin/env ruby
 # Cuts a Road release, so versions move with the changes instead of piling up on one.
 #
-#   bin/release 0.3.0     # on a release branch: Unreleased -> [0.3.0] - today, bumps
+#   bin/release 0.3.0     # or 0.3.0.pre1. On a release branch: Unreleased -> [0.3.0] - today, bumps
 #                         # Road::VERSION, adds the compare links and commits
 #   bin/release --tag     # on main after the release PR merged: tags vVERSION and pushes it
 #
@@ -13,7 +13,7 @@ ROOT = Pathname(__dir__).parent.expand_path
 VERSION_FILE = ROOT / "lib/road/version.rb"
 CHANGELOG = ROOT / "CHANGELOG.md"
 REPO = "https://github.com/rubyspins/spin-road"
-SEMVER = /\A(\d+)\.(\d+)\.(\d+)\z/
+SEMVER = /\A(\d+)\.(\d+)\.(\d+)(?:\.pre\d+)?\z/
 
 def git(*args) = IO.popen(["git", "-C", ROOT.to_s, *args], err: File::NULL, &:read).to_s.strip
 def current = VERSION_FILE.read[/VERSION = "([^"]+)"/, 1] or abort "no VERSION in #{VERSION_FILE}"
@@ -21,12 +21,12 @@ def parts(version) = version.match(SEMVER)&.captures&.map(&:to_i)
 def clean! = (abort "Commit or stash your changes first" unless git("status", "--porcelain").empty?)
 
 def cut(version)
-  abort "#{version} is not MAJOR.MINOR.PATCH" unless parts(version)
+  abort "#{version} is not MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH.preN" unless parts(version)
   # main carries X.Y.Z.dev between releases, which sorts below X.Y.Z.
   abort "#{version} must be above the current #{current}" unless Gem::Version.new(version) > Gem::Version.new(current)
   clean!
   log = CHANGELOG.read
-  previous = log[/^## \[(\d+\.\d+\.\d+)\] - /, 1] or abort "missing previous release"
+  previous = log[/^## \[(\d+\.\d+\.\d+(?:\.pre\d+)?)\] - /, 1] or abort "missing previous release"
   head = log.index("## [Unreleased]\n") or abort "CHANGELOG.md has no ## [Unreleased] heading"
   body_start = head + "## [Unreleased]\n".length
   next_release = log.index(/^## \[\d/, body_start) || log.index(/^\[Unreleased\]:/, body_start) || log.length
@@ -59,5 +59,5 @@ end
 case ARGV
 in ["--tag"] then tag
 in [version] then cut(version)
-else abort "usage: bin/release X.Y.Z | bin/release --tag"
+else abort "usage: bin/release X.Y.Z[.preN] | bin/release --tag"
 end
