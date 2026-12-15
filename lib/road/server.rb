@@ -186,6 +186,9 @@ class Road
         take == bytes.bytesize ? "" : bytes.byteslice(take, bytes.bytesize - take)
       end
 
+      def done? = @remaining == 0
+      def error = nil
+      def body = ""
       def close = @io.close
 
       def discard
@@ -306,10 +309,15 @@ class Road
         spool = @spools[fd]
         if spool
           buf = spool.feed(buf)
-          return buf if spool.remaining > 0
+          if (err = spool.error)
+            @spools.delete(fd)
+            spool.discard
+            return reject(out, err)
+          end
+          return buf unless spool.done?
           @spools.delete(fd)
           spool.close
-          @parsed = ParsedRequest.new(spool.method, spool.target, spool.headers, "", spool.path,
+          @parsed = ParsedRequest.new(spool.method, spool.target, spool.headers, spool.body, spool.path,
                                       Server.close_requested?(spool.headers))
           return buf
         end

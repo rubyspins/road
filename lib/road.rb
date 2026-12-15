@@ -1189,6 +1189,14 @@ end
       route ? route.max_body : -1
     end
 
+    # True when a route matches method and target (used before answering 100-continue).
+    def route_exists?(method, target)
+      q = target.index("?")
+      path = q ? target[0, q] : target
+      values = []
+      !route_for(find(path, values), method).nil?
+    end
+
     # After respond: the file the server must stream after the head, or nil.
     def file_to_send = @file_to_send
     def upgrade_to = @upgrade_to
