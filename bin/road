@@ -8,6 +8,7 @@
 #   road generate migration NAME [--dry-run]  the next db/migrations/NNN_NAME.rb, listed in db/migrations.rb
 #   road views [--check] [VIEWS_DIR] [OUT.rb]  views/**/*.erb into views.rb, as road-views does
 #   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
+#   road db migrate                           the app's server.rb migrate, in its bundle
 #   road test                                 the app's bin/check (CRuby, then native with SPINEL_ROOT)
 #   road doctor                               Ruby, gems, the compiler pin and tools: ok, or what is missing
 #   road help [COMMAND]
@@ -24,6 +25,7 @@ require_relative "../lib/road/i18n_command"
 require_relative "../lib/road/dev_server"
 require_relative "../lib/road/migration_plan"
 require_relative "../lib/road/file_batch"
+require_relative "../lib/road/db_command"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -62,6 +64,7 @@ module RoadCommand
     "paths" => Road::PathsCommand.help("road paths"),
     "i18n" => Road::I18nCommand.help("road i18n"),
     "server" => Road::DevServer.help("road server"),
+    "db" => Road::DbCommand.help("road db"),
     "build" => <<~TEXT,
       road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]
         Runs road-build with these arguments and exits with its status. It refuses (exit 1,
@@ -96,6 +99,7 @@ module RoadCommand
     when "paths" then Road::PathsCommand.run(argv, "road paths")
     when "i18n" then Road::I18nCommand.run(argv, "road i18n")
     when "server" then Road::DevServer.run_cli(argv, "road server")
+    when "db" then Road::DbCommand.run(argv, "road db")
     when "build" then build(argv)
     when "test" then test_app(argv)
     when "doctor" then doctor(argv)
