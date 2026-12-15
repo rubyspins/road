@@ -948,15 +948,16 @@ end
   # An action and the names of the path parameters it receives, in order. method and
   # pattern are kept so mount can add the route to another app.
   class Route
-    attr_reader :method, :pattern, :param_names, :action, :max_body
+    attr_reader :method, :pattern, :param_names, :action, :max_body, :name
 
-    def initialize(method, pattern, param_names, action, ints = [], max_body = -1)
+    def initialize(method, pattern, param_names, action, ints = [], max_body = -1, name = nil)
       @method = method
       @pattern = pattern
       @param_names = param_names
       @action = action
       @ints = ints # positions of :name(int) values, passed to the block as Integers
       @max_body = max_body # bytes; -1: the server's default (MAX_BODY natively)
+      @name = name
     end
 
     def call(req, values)
@@ -1099,7 +1100,14 @@ end
       end
     end
 
-    def add(method, pattern, action, max_body = -1)
+    def add(method, pattern, action, max_body = -1, name = nil)
+      route_name = nil
+      unless name.nil?
+        route_name = name.to_s
+        unless route_name.match?(/\A[a-z][a-z0-9_]*\z/)
+          raise ArgumentError, "invalid route name #{name.inspect}: use lowercase letters, digits and _"
+        end
+      end
       segments = pattern.delete_prefix("/").split("/", -1)
       segments = [] if pattern == "/" || pattern.empty?
       names = []
@@ -1120,7 +1128,7 @@ end
           parent.child(segment)
         end
       end
-      route = Route.new(method, pattern, names, action, ints, max_body)
+      route = Route.new(method, pattern, names, action, ints, max_body, route_name)
       @table << route
       node.routes[method] = route
     end
@@ -1794,13 +1802,13 @@ end
     # accepts in a request body, instead of the server's default (MAX_BODY natively,
     # none under Rack): post "/upload", max_body: 3 * 1024 * 1024 do ... end. A larger
     # body is answered 413 before any filter or the route runs, on both runtimes.
-    def get(pattern = "", max_body: nil, &action) = router.add("GET", scoped(pattern), action, Road.body_limit(max_body))
-    def post(pattern = "", max_body: nil, &action) = router.add("POST", scoped(pattern), action, Road.body_limit(max_body))
-    def put(pattern = "", max_body: nil, &action) = router.add("PUT", scoped(pattern), action, Road.body_limit(max_body))
-    def patch(pattern = "", max_body: nil, &action) = router.add("PATCH", scoped(pattern), action, Road.body_limit(max_body))
-    def delete(pattern = "", max_body: nil, &action) = router.add("DELETE", scoped(pattern), action, Road.body_limit(max_body))
-    def head(pattern = "", max_body: nil, &action) = router.add("HEAD", scoped(pattern), action, Road.body_limit(max_body))
-    def options(pattern = "", max_body: nil, &action) = router.add("OPTIONS", scoped(pattern), action, Road.body_limit(max_body))
+    def get(pattern = "", max_body: nil, as: nil, &action) = router.add("GET", scoped(pattern), action, Road.body_limit(max_body), as)
+    def post(pattern = "", max_body: nil, as: nil, &action) = router.add("POST", scoped(pattern), action, Road.body_limit(max_body), as)
+    def put(pattern = "", max_body: nil, as: nil, &action) = router.add("PUT", scoped(pattern), action, Road.body_limit(max_body), as)
+    def patch(pattern = "", max_body: nil, as: nil, &action) = router.add("PATCH", scoped(pattern), action, Road.body_limit(max_body), as)
+    def delete(pattern = "", max_body: nil, as: nil, &action) = router.add("DELETE", scoped(pattern), action, Road.body_limit(max_body), as)
+    def head(pattern = "", max_body: nil, as: nil, &action) = router.add("HEAD", scoped(pattern), action, Road.body_limit(max_body), as)
+    def options(pattern = "", max_body: nil, as: nil, &action) = router.add("OPTIONS", scoped(pattern), action, Road.body_limit(max_body), as)
 
     # Nesting, resolved at boot into plain patterns:
     #   on "/posts" do
@@ -1820,7 +1828,7 @@ end
     def mount(prefix, app)
       base = scoped(prefix).delete_suffix("/")
       app.router.table.each do |route|
-        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action, route.max_body)
+        router.add(route.method, Road.join(base, route.pattern == "/" ? "" : route.pattern), route.action, route.max_body, route.name)
       end
       app.router.around.each { |filter| router.around << filter.under(base) }
       app.router.before.each { |filter| router.before << filter.under(base) }

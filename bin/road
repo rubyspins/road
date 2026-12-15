@@ -18,6 +18,7 @@ require "rbconfig"
 require_relative "../lib/road/version"
 require_relative "../lib/road/rack_middleware"
 require_relative "../lib/road/views_command"
+require_relative "../lib/road/paths_command"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -55,6 +56,7 @@ module RoadCommand
         every file or none.
     TEXT
     "views" => Road::ViewsCommand.help("road views"),
+    "paths" => Road::PathsCommand.help("road paths"),
     "build" => <<~TEXT,
       road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]
         Runs road-build with these arguments and exits with its status. It refuses (exit 1,
@@ -85,6 +87,7 @@ module RoadCommand
     when "new" then new_app(argv)
     when "generate", "g" then generate(argv)
     when "views" then Road::ViewsCommand.run(argv, "road views")
+    when "paths" then Road::PathsCommand.run(argv, "road paths")
     when "build" then build(argv)
     when "test" then test_app(argv)
     when "doctor" then doctor(argv)

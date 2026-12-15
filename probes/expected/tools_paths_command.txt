@@ -1,0 +1,6 @@
+missing check: code=1 err=true
+generate: code=0 out=true exists=true
+current check: code=0 out=true
+stale check: code=1 err=true
+bad module: code=2 err=true
+bad flag: code=2 err=true
