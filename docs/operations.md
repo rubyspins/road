@@ -201,3 +201,7 @@ Argon2id (`Road::Password.use(:argon2id)`, OWASP `m=19456` KiB / 19 MiB, `t=2`, 
     RSS) / **21.8 ms** CRuby, vs **71.4 ms** native / **68.1 ms** CRuby for PBKDF2 600k.
   - 8 concurrent native threads (`road/threads`): **65.4 MB** peak RSS (91.3 ms total)
     with default `max_concurrent: 2`, vs **177.3 MB** peak RSS uncapped (`max_concurrent: 8`).
+- **Measured (Linux Debian 13, 2 vCPU container, OpenSSL 3.5.9, CRuby 4.0.10):**
+  - Single OWASP Argon2id verify (`m=19456, t=2, p=1`): **39.8 ms** (25.1/s, 42.1 MB
+    VmHWM), vs **131.2 ms** (7.6/s) for PBKDF2 600k; 8 concurrent threads with
+    `max_concurrent: 2` completed in **220.6 ms** (36.3/s).
