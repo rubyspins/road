@@ -1,4 +1,4 @@
-# Developing Ruby on Road
+# Developing Spin Road
 
 How the repository is laid out, what it needs, how every change is verified on both
 runtimes, and how releases are cut. [AGENTS.md](AGENTS.md) has the short version for agents.
@@ -13,7 +13,7 @@ runtimes, and how releases are cut. [AGENTS.md](AGENTS.md) has the short version
 | `lib/road/cors.rb`, `lib/road/session.rb`, `lib/road/template.rb` | Opt-in parts: CORS, signed cookie sessions with CSRF, precompiled ERB views |
 | `lib/road/version.rb`, `CHANGELOG.md` | `Road::VERSION` (semver), `Road::SPINEL` (the verified compiler) and the release notes |
 | `bin/road-build`, `bin/release`, `bin/membench` | One app to one native executable; cutting and tagging releases; peak RSS of big transfers |
-| `lib/road/sqlite.rb` | `Road::SQLite`: the [spin-off](https://github.com/shogi-dojo/spinoff) gem's SQLite connection, FFI to libsqlite3 natively and the sqlite3 gem on CRuby |
+| `lib/road/sqlite.rb` | `Road::SQLite`: the [spin-off](https://github.com/rubyspins/spinoff) gem's SQLite connection, FFI to libsqlite3 natively and the sqlite3 gem on CRuby |
 | `examples/board/` | The server PoC app ([docs/server-poc.md](docs/server-poc.md)): Road + SQLite, one source for CRuby and the native binary |
 | `bin/board-load`, `bin/board-deploy`, `bin/board-vps`, `bin/board-mummy` | Stepped k6 load with a verdict for each step, the guarded staging deploy, the temporary load-test VPS and the MummyNG comparison run |
 | `probes/`, `examples/board/probe.rb` | Requests whose CRuby and native outputs must match byte for byte |
@@ -31,8 +31,8 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 - After that PR merges, on main: `bin/release --tag` tags `v0.3.0` and pushes the tag.
 - `bin/probe` fails its `meta/version` check when `Road::VERSION` is not the newest release
   in CHANGELOG.md.
-- Apps depend on a released gem (`gem "road", "~> 0.5"`), never on main.
-- Before tagging, `SPINEL_ROOT=... bin/installed-pair` builds the road and spin-off gems from
+- Apps depend on a released gem (`gem "spin-road", "~> 0.7"`), never on main.
+- Before tagging, `SPINEL_ROOT=... bin/installed-pair` builds the spin-road and spin-off gems from
   clean exports, installs only those packages into a scratch gem home, and runs
   examples/installed on Rack and natively from that bundle (no downloads, no pushes).
   Pass a spinoff checkout and tag to try another spin-off release.
@@ -61,7 +61,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 
 - Ruby 4.0.10 and Bundler 4.1.0, which run the whole toolchain (no Python needed)
 - a C toolchain and SQLite development headers
-- Spinel, built from [shogi-dojo/spinel](https://github.com/shogi-dojo/spinel) commit [`2cee0d0120746651d799d2841bee69864037b041`](https://github.com/shogi-dojo/spinel/tree/2cee0d0120) (`Road::SPINEL` in lib/road/version.rb) following its build instructions. Build the compiler and its runtime packages from that checkout, then set `SPINEL_ROOT` to its absolute directory. The default is a sibling checkout named `spinel`.
+- Spinel, built from [rubyspins/spinel](https://github.com/rubyspins/spinel) commit [`2cee0d0120746651d799d2841bee69864037b041`](https://github.com/rubyspins/spinel/tree/2cee0d0120) (`Road::SPINEL` in lib/road/version.rb) following its build instructions. Build the compiler and its runtime packages from that checkout, then set `SPINEL_ROOT` to its absolute directory. The default is a sibling checkout named `spinel`.
 - optional: `k6` for load tests (`brew install k6`)
 
 ## Verify
@@ -71,7 +71,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 
 `bin/probe` checks the pinned compiler and the version, then runs each parity probe (`probes/road`, `probes/api/*`, `probes/server`, `probes/views`, `probes/road_sqlite.rb`, `examples/board/probe.rb`) on CRuby, compiles it natively within a 30-second budget (60 seconds on hosted GitHub Linux runners), and requires the native output to equal the CRuby output byte for byte. It exits nonzero when any check fails. Raw logs and binaries live in `build/`.
 
-`bin/probe --edge` is the canary: it moves a separate Spinel checkout (`SPINEL_EDGE_ROOT`, default `../spinel-edge`) to upstream `master`, rebuilds it, and runs the same probes into `build/edge/`. It is advisory. A failure there means master broke something Road relies on (reduce it and report upstream before the next Spinel release), and a new pass can mean a workaround is no longer needed. Road releases pin a Spinel release tag; pin a master commit only when Road needs an unreleased fix, and say why here. Road pins shogi-dojo/spinel at `2cee0d012` for the compiler fixes needed by native Jibiki. These cover late Enumerable lowering, destructured array rows, Time formatting beside Net::HTTP, Method defaults, and record `super`. A fix Road or an app needs goes on the fork first, with upstream `master` merged in; the upstream patches follow.
+`bin/probe --edge` is the canary: it moves a separate Spinel checkout (`SPINEL_EDGE_ROOT`, default `../spinel-edge`) to upstream `master`, rebuilds it, and runs the same probes into `build/edge/`. It is advisory. A failure there means master broke something Road relies on (reduce it and report upstream before the next Spinel release), and a new pass can mean a workaround is no longer needed. Road releases pin a Spinel release tag; pin a master commit only when Road needs an unreleased fix, and say why here. Road pins rubyspins/spinel at `2cee0d012` for the compiler fixes needed by native Jibiki. These cover late Enumerable lowering, destructured array rows, Time formatting beside Net::HTTP, Method defaults, and record `super`. A fix Road or an app needs goes on the fork first, with upstream `master` merged in; the upstream patches follow.
 
     git -C /path/to/spinel worktree add --detach ../spinel-edge   # once
     bin/probe --edge > build/edge/matrix.json

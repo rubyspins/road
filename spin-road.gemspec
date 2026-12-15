@@ -1,18 +1,18 @@
 require_relative "lib/road/version"
 
-# Ruby on Road ships as the gem "road", the way Rails ships as "rails".
+# The gem is spin-road. The class (Road), the require ("road") and the commands stay road.
 Gem::Specification.new do |s|
-  s.name = "road"
+  s.name = "spin-road"
   s.version = Road::VERSION
-  s.summary = "Ruby on Road: a small web framework that runs on CRuby and compiles to a native binary with Spinel"
+  s.summary = "Spin Road: a small web framework that runs on CRuby and compiles to a native binary with Spinel"
   s.description = "Routes, filters, JSON, cookies, sessions, CORS, uploads and an HTTP/1.1 server, written " \
                   "without metaprogramming so one app runs on Rack under CRuby and builds into one native " \
                   "executable with Spinel (bin/road-build). Road::SQLite needs the spin-off gem."
-  s.authors = ["Ruby on Road contributors"]
+  s.authors = ["Spin Road contributors"]
   s.license = "MIT"
-  s.homepage = "https://github.com/shogi-dojo/road"
-  s.metadata = {"changelog_uri" => "https://github.com/shogi-dojo/road/blob/main/CHANGELOG.md",
-                "source_code_uri" => "https://github.com/shogi-dojo/road"}
+  s.homepage = "https://github.com/rubyspins/spin-road"
+  s.metadata = {"changelog_uri" => "https://github.com/rubyspins/spin-road/blob/main/CHANGELOG.md",
+                "source_code_uri" => "https://github.com/rubyspins/spin-road"}
   # road new copies the starter's files, as its FILES list names them.
   starter = File.readlines(File.join(__dir__, "examples/starter/FILES"), chomp: true)
                 .reject { |line| line.empty? || line.start_with?("#") }.map { |file| "examples/starter/#{file}" }

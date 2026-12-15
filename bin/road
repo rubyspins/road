@@ -185,7 +185,7 @@ module RoadCommand
     module_name = camel(name)
     out = text.gsub("InventoryApp", "#{module_name}App").gsub("INVENTORY_DB", "#{name.upcase}_DB")
               .gsub("Inventory", module_name).gsub("inventory", name)
-    out = out.sub(/^# road new writes.*\n(?:#.*\n)*gem "road",.*\ngem "spin-off",.*\n/) { gem_lines(source) } if rel == "Gemfile"
+    out = out.sub(/^# road new writes.*\n(?:#.*\n)*gem "spin-road",.*\ngem "spin-off",.*\n/) { gem_lines(source) } if rel == "Gemfile"
     out
   end
 
@@ -194,9 +194,9 @@ module RoadCommand
   # checkout (VERSION ends in .dev) points at that checkout.
   def gem_lines(source)
     road = if Road::VERSION.end_with?(".dev")
-             %(# road new ran from a source checkout.\ngem "road", path: #{ROOT.inspect}\n)
+             %(# road new ran from a source checkout.\ngem "spin-road", path: #{ROOT.inspect}\n)
            else
-             %(gem "road", "#{Road::VERSION}"\n)
+             %(gem "spin-road", "#{Road::VERSION}"\n)
            end
     spinoff = %(gem "spin-off", #{SPINOFF_REQUIREMENT}\n)
     return "#{road}#{spinoff}" unless source

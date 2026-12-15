@@ -221,7 +221,7 @@ Report a bug on the repository's issue tracker with the smallest probe that show
 the CRuby output, the native output, and `road doctor`.
 
 Do not report security problems in public issues. Report them privately through
-GitHub's private vulnerability reporting on shogi-dojo/road, which the maintainers must
+GitHub's private vulnerability reporting on rubyspins/spin-road, which the maintainers must
 turn on before 1.0 (it was off on 2026-12-13). Until then, report them privately to a
 maintainer. Include the affected version and the runtime (Rack or native).
 

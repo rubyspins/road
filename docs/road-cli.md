@@ -1,11 +1,11 @@
 # The road command
 
-`road` is the developer's command and runs on CRuby only. It ships in the road gem with
+`road` is the developer's command and runs on CRuby only. It ships in the spin-road gem with
 `road-build` and `road-views`, and it never goes into a native app: an app's own commands (`serve`,
 `migrate`, `doctor`) are `Road::CLI`, compiled into the app.
 
 ```sh
-gem "road", "0.6.0.dev.188.g0123456789ab"   # in a tools Gemfile: the package's exact version
+gem "spin-road", "0.6.0.dev.188.g0123456789ab"   # in a tools Gemfile: the package's exact version
 bundle exec road new bookstore --source https://gems.example.test   # or file:///path/to/index
 cd bookstore && bundle install && bundle exec road test
 ```

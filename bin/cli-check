@@ -28,7 +28,7 @@
 set -euo pipefail
 export LANG="${LANG:-en_US.UTF-8}"
 ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SPINOFF_SOURCE=${SPINOFF_SOURCE:-https://github.com/shogi-dojo/spinoff.git}
+SPINOFF_SOURCE=${SPINOFF_SOURCE:-https://github.com/rubyspins/spinoff.git}
 SPINOFF_REF=${SPINOFF_REF:-v0.8.3}
 : "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/cli-check.XXXXXX")
@@ -76,8 +76,8 @@ done
 # Its Gemfile asks for exactly the installed road, from the --source gem server.
 ruby -e '
   path, version, registry = ARGV
-  lines = %(source #{registry.inspect} do\n  gem "road", "#{version}"\n  gem "spin-off", ">= 0.8.3", "< 0.9"\nend\n)
-  text = File.read(path).sub(/^# road new writes.*\n(?:#.*\n)*gem "road",.*\ngem "spin-off",.*\n/) { lines }
+  lines = %(source #{registry.inspect} do\n  gem "spin-road", "#{version}"\n  gem "spin-off", ">= 0.8.3", "< 0.9"\nend\n)
+  text = File.read(path).sub(/^# road new writes.*\n(?:#.*\n)*gem "spin-road",.*\ngem "spin-off",.*\n/) { lines }
   File.write(path, text)' "$EXPECTED/Gemfile" "$ROAD_VERSION" "$REGISTRY"
 diff -r "$EXPECTED" "$APP" > "$WORK/new.diff" || { cat "$WORK/new.diff"; fail "road new differs from the starter with its names replaced"; }
 [ -x "$APP/bin/check" ] || fail "bin/check is not executable"
@@ -88,7 +88,7 @@ echo "== 2. road doctor"
 # server, the rest from the installed gems.
 (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle install --prefer-local --quiet) || fail "bundle install with the generated Gemfile"
 grep -q "^  remote: $REGISTRY/\$" "$APP/Gemfile.lock" || fail "Gemfile.lock does not name the --source gem server"
-grep -q "^    road ($ROAD_VERSION)\$" "$APP/Gemfile.lock" || fail "Gemfile.lock does not lock road $ROAD_VERSION"
+grep -q "^    spin-road ($ROAD_VERSION)\$" "$APP/Gemfile.lock" || fail "Gemfile.lock does not lock road $ROAD_VERSION"
 echo "  generated Gemfile resolves road $ROAD_VERSION from the --source gem server"
 road_in_app doctor | tee "$WORK/doctor.txt" | sed 's/^/    /'
 grep -q '^doctor: all checks pass$' "$WORK/doctor.txt" || fail "road doctor found something missing"

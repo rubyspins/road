@@ -1,7 +1,7 @@
 # Ticket: unique SKUs
 
 You have the inventory starter (the files in this directory) and the public docs of the
-road and spin-off gems. Nothing else: no other repositories, no generators.
+spin-road and spin-off gems. Nothing else: no other repositories, no generators.
 
 Every item gets a stock-keeping unit, unique across the inventory.
 

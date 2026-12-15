@@ -12,7 +12,7 @@
 set -euo pipefail
 export LANG="${LANG:-en_US.UTF-8}"
 ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SPINOFF_SOURCE=${SPINOFF_SOURCE:-https://github.com/shogi-dojo/spinoff.git}
+SPINOFF_SOURCE=${SPINOFF_SOURCE:-https://github.com/rubyspins/spinoff.git}
 SPINOFF_REF=${SPINOFF_REF:-main}
 : "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/guide-check.XXXXXX")

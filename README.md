@@ -1,4 +1,4 @@
-# Ruby on Road
+# Spin Road
 
 Road is a small Ruby web framework that runs on CRuby and compiles, unchanged, into one
 native executable with [Spinel](https://github.com/matz/spinel). Develop and test on Rack
@@ -18,7 +18,7 @@ to read like Sinatra, cover what Roda apps use, and stay plain enough for an age
 Add the gem (Ruby 3.3+):
 
 ```sh
-bundle add road
+bundle add spin-road  # then require "road"
 bundle add spin-off   # only for Road::SQLite (road/sqlite)
 ```
 

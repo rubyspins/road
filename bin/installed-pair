@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves the road and spin-off gems work together once installed, outside both source
+# Proves the spin-road and spin-off gems work together once installed, outside both source
 # trees: builds each gem from a clean export of its committed tree, installs only the
 # .gem files into a scratch GEM_HOME, makes fresh bundles that resolve third-party gems
 # (rack, sqlite3, puma) from what is already installed (--local: nothing is downloaded,
@@ -15,7 +15,7 @@
 #   SPINEL_ROOT=/path/to/spinel bin/installed-pair [SPINOFF_SOURCE] [SPINOFF_REF]
 #
 # SPINOFF_SOURCE is a spinoff git repository (path or URL; default
-# https://github.com/shogi-dojo/spinoff.git) and SPINOFF_REF the tag, branch or commit to
+# https://github.com/rubyspins/spinoff.git) and SPINOFF_REF the tag, branch or commit to
 # build (default v0.8.3). The bundles ask for exactly the built packages;
 # SPINOFF_REQUIREMENT (say '">= 0.8.0", "< 0.9"') replaces the pair app's spin-off
 # requirement to try older releases. Road is this checkout's HEAD, packaged by bin/package. Prints a report and exits non-zero on the first
@@ -23,7 +23,7 @@
 set -euo pipefail
 export LANG="${LANG:-en_US.UTF-8}"
 ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SPINOFF_SOURCE=${1:-https://github.com/shogi-dojo/spinoff.git}
+SPINOFF_SOURCE=${1:-https://github.com/rubyspins/spinoff.git}
 SPINOFF_REF=${2:-v0.8.3}
 : "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/installed-pair.XXXXXX")
@@ -52,9 +52,13 @@ end
 RUBY
 in_bundle "$WORK/road-only" ruby check.rb | tee "$WORK/road-only.txt"
 grep -q '^road alone: 200 {"hello":"Ada"}$' "$WORK/road-only.txt" || fail "road alone"
-grep -q '^road from: \$GEM_HOME/gems/road-' "$WORK/road-only.txt" || fail "road not loaded from the scratch gem home"
+grep -q '^road from: \$GEM_HOME/gems/spin-road-' "$WORK/road-only.txt" || fail "road not loaded from the scratch gem home"
 grep -q 'needs the spin-off gem' "$WORK/road-only.txt" || fail "road/sqlite gave no guidance"
-
+# A bare gem "spin-road" loads Road through Bundler.require, once, whichever comes first.
+for order in 'Bundler.require; again = require "road"' 'require "road"; again = require "spin-road"; again = require "road"'; do
+  [ "$(in_bundle "$WORK/road-only" ruby -rbundler -e "$order; print Road::VERSION, again")" = "${ROAD_VERSION}false" ] || fail "spin-road entry point: $order"
+done
+echo "spin-road: Bundler.require and require \"road\" load the same Road once"
 # 4. Spinoff alone: datasets, a migration, a restart.
 bundle_for "$WORK/spinoff-only" "$SPINOFF_GEM" 'gem "sqlite3", ">= 2.0"'
 cat > "$WORK/spinoff-only/check.rb" <<'RUBY'
@@ -80,7 +84,7 @@ grep -q '^spin-off from: \$GEM_HOME/gems/spin-off-' "$WORK/spinoff-only.txt" || 
 APP="$WORK/app"
 bundle_for "$APP" "$ROAD_GEM" "${SPINOFF_REQUIREMENT:+gem \"spin-off\", $SPINOFF_REQUIREMENT}${SPINOFF_REQUIREMENT:-$SPINOFF_GEM}" 'gem "rack", "~> 3.2"' 'gem "sqlite3", ">= 2.0"' 'gem "puma"'
 cp "$ROAD_ROOT/examples/installed/app.rb" "$ROAD_ROOT/examples/installed/server.rb" "$ROAD_ROOT/examples/installed/config.ru" "$APP/"
-(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info road --path | sed "s#$GEM_HOME#road: \$GEM_HOME#")
+(cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info spin-road --path | sed "s#$GEM_HOME#road: \$GEM_HOME#")
 (cd "$APP" && BUNDLE_APP_CONFIG="$APP/.bundle" bundle info spin-off --path | sed "s#$GEM_HOME#spin-off: \$GEM_HOME#")
 
 fixtures() { # port

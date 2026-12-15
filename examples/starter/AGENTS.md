@@ -3,7 +3,7 @@
 A Road service on one SQLite database, through Spinoff. The same files run on CRuby
 (Rack, puma) and compile into one native executable with `road-build` (Spinel).
 
-- Use only what the road and spin-off gems document: Road's docs/road-api.md and
+- Use only what the spin-road and spin-off gems document: Road's docs/road-api.md and
   docs/getting-started.md, Spinoff's README and docs/migrations.md. Don't add other gems
   to app code: they won't compile natively.
 - Keep every `require` literal. A new migration is a new numbered file in

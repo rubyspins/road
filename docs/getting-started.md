@@ -11,7 +11,7 @@ or over HTTP):
 source "https://rubygems.org"
 
 source "https://gems.example.test" do
-  gem "road", "0.6.0.dev.188.g0123456789ab"   # the package road new came from
+  gem "spin-road", "0.6.0.dev.188.g0123456789ab"   # the package road new came from
   # only if the app uses Road::SQLite or Spinoff datasets:
   gem "spin-off", ">= 0.8.3", "< 0.9"
 end
@@ -21,11 +21,11 @@ gem "puma"
 
 Each package names its commit: `bin/package` in each repository builds the committed HEAD
 as `VERSION.N.gSHA` (main's VERSION ends in `.dev`), with the same bytes every time, and
-prints its sha256. A release version is built only from its tag. A bare `gem "road"`
+prints its sha256. A release version is built only from its tag. A bare `gem "spin-road"`
 prefers a release to a `.dev` package, so name the version. The release tags still work
-as git sources: `gem "road", git: "https://github.com/shogi-dojo/road.git", tag: "v0.6.0"`.
+as git sources: `gem "spin-road", git: "https://github.com/rubyspins/spin-road.git", tag: "v0.7.0"`.
 
-Once published, the same pair is `gem "road", "~> 0.5"` and
+Once published, the same pair is `gem "spin-road", "~> 0.7"` and
 `gem "spin-off", ">= 0.8.3", "< 0.9"`. Older releases fall short natively: before 0.8.3
 a write refused with "database is locked" could leave the connection unable to write
 after the lock was gone, before 0.8.2 a build that also loads `net/http` or `uri` was
@@ -40,7 +40,7 @@ files into a directory with the Gemfile above, then:
 
 ```sh
 bundle install
-bundle info road
+bundle info spin-road
 bundle info spin-off
 bundle exec ruby server.rb migrate
 bundle exec puma -t 1:1 -b tcp://127.0.0.1:4593 config.ru
