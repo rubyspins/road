@@ -60,6 +60,64 @@ class Road
       end
     end
 
+    class Semaphore
+      INIT_LOCK = Mutex.new
+
+      def initialize(limit = 1)
+        raise ArgumentError, "semaphore limit must be a positive Integer" unless limit.is_a?(Integer) && limit >= 1
+        @limit = limit
+        @in_use = 0
+        @mutex = Mutex.new
+        @cv = ConditionVariable.new
+      end
+
+      def limit
+        m, = ensure_sync
+        m.synchronize { @limit }
+      end
+
+      def limit=(value)
+        raise ArgumentError, "semaphore limit must be a positive Integer" unless value.is_a?(Integer) && value >= 1
+        m, cv = ensure_sync
+        m.synchronize do
+          @limit = value
+          cv.broadcast
+        end
+      end
+
+      def acquire
+        m, cv = ensure_sync
+        m.synchronize do
+          cv.wait(m) while @in_use >= @limit
+          @in_use += 1
+        end
+        begin
+          yield
+        ensure
+          m.synchronize do
+            @in_use -= 1
+            cv.signal
+          end
+        end
+      end
+
+      private
+
+      def ensure_sync
+        m = @mutex
+        cv = @cv
+        if m.nil? || cv.nil?
+          INIT_LOCK.synchronize do
+            @mutex ||= Mutex.new
+            @cv ||= ConditionVariable.new
+            m = @mutex
+            cv = @cv
+          end
+        end
+        [m, cv]
+      end
+    end
+
     class ThreadContext
       def current = Thread.current[:road_context] || @shared
     end

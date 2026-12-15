@@ -77,12 +77,67 @@ class Road
 
       def synchronize = yield
     end
+
+    # No-op counting semaphore in single-threaded native builds; road/threads replaces it.
+    class Semaphore
+      def initialize(limit = 1)
+        raise ArgumentError, "semaphore limit must be a positive Integer" unless limit.is_a?(Integer) && limit >= 1
+        @limit = limit
+        @in_use = 0
+        @mutex = nil
+        @cv = nil
+      end
+
+      def limit = @limit
+
+      def limit=(value)
+        raise ArgumentError, "semaphore limit must be a positive Integer" unless value.is_a?(Integer) && value >= 1
+        @limit = value
+      end
+
+      def acquire = yield
+    end
   else
     def self.thread_id = Thread.current.object_id
 
     class Lock
       def initialize = @mutex = Mutex.new
       def synchronize(&block) = @mutex.synchronize(&block)
+    end
+
+    class Semaphore
+      def initialize(limit = 1)
+        raise ArgumentError, "semaphore limit must be a positive Integer" unless limit.is_a?(Integer) && limit >= 1
+        @limit = limit
+        @in_use = 0
+        @mutex = Mutex.new
+        @cv = ConditionVariable.new
+      end
+
+      def limit = @mutex.synchronize { @limit }
+
+      def limit=(value)
+        raise ArgumentError, "semaphore limit must be a positive Integer" unless value.is_a?(Integer) && value >= 1
+        @mutex.synchronize do
+          @limit = value
+          @cv.broadcast
+        end
+      end
+
+      def acquire
+        @mutex.synchronize do
+          @cv.wait(@mutex) while @in_use >= @limit
+          @in_use += 1
+        end
+        begin
+          yield
+        ensure
+          @mutex.synchronize do
+            @in_use -= 1
+            @cv.signal
+          end
+        end
+      end
     end
   end
 
