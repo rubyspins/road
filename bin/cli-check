@@ -484,11 +484,19 @@ expect_status 0 "dry run offline" bash -c "cd \"$SPINUP_APP\" && PATH=\"$GEM_HOM
 [ ! -e "$SPINUP_DB" ] || fail "dry run created database"
 [ "$(tree_sum "$SPINUP_APP")" = "$before" ] || fail "production refusal or dry run changed files"
 
+wait_ready_log() { # log pattern
+  for _ in $(seq 1 200); do
+    grep -qF "$2" "$1" 2> /dev/null && return 0
+    sleep 0.1
+  done
+  cat "$1" >&2 || true
+  fail "did not see $2 in $1"
+}
+
 su_port=$(free_port)
 (cd "$SPINUP_APP" && PATH="$GEM_HOME/bin:$PATH" HOME="$SPINUP_HOME" XDG_CACHE_HOME= SPINEL_ROOT= SHOP_DB="$SPINUP_DB" BUNDLE_APP_CONFIG="$SPINUP_APP/.bundle" exec road spin-up --port "$su_port" --poll 0.05 > "$WORK/spinup-cold.log" 2>&1) &
 SU_PID=$!
-wait_port "$su_port"
-grep -q "listening on http://127.0.0.1:$su_port" "$WORK/spinup-cold.log" || fail "spin-up did not print readiness URL"
+wait_ready_log "$WORK/spinup-cold.log" "listening on http://127.0.0.1:$su_port"
 su_post=$(request "$su_port" POST /items '{"name":"Compass","quantity":4}')
 su_get=$(request "$su_port" GET /items/1)
 echo "  cold spin-up: $su_post | $su_get"
@@ -499,7 +507,7 @@ wait "$SU_PID" || fail "cold spin-up did not exit 0 on SIGINT"
 su_port2=$(free_port)
 (cd "$SPINUP_APP" && PATH="$GEM_HOME/bin:$PATH" HOME="$SPINUP_HOME" XDG_CACHE_HOME= SPINEL_ROOT= SHOP_DB="$SPINUP_DB" BUNDLE_APP_CONFIG="$SPINUP_APP/.bundle" exec road spin-up --port "$su_port2" --poll 0.05 > "$WORK/spinup-warm.log" 2>&1) &
 SU_PID=$!
-wait_port "$su_port2"
+wait_ready_log "$WORK/spinup-warm.log" "listening on http://127.0.0.1:$su_port2"
 grep -q "spin-up: bundle up to date" "$WORK/spinup-warm.log" || fail "warm spin-up did not reuse bundle"
 if grep -q "installing gems" "$WORK/spinup-warm.log"; then fail "warm spin-up re-ran bundle install"; fi
 su_get2=$(request "$su_port2" GET /items/1)
@@ -511,7 +519,7 @@ wait "$SU_PID" || fail "warm spin-up did not exit 0 on SIGTERM"
 su_port3=$(free_port)
 (cd "$SPINUP_APP" && PATH="$GEM_HOME/bin:$PATH" HOME="$ISO_HOME" XDG_CACHE_HOME= SPINEL_ROOT= SHOP_DB="$SPINUP_DB" BUNDLE_APP_CONFIG="$SPINUP_APP/.bundle" exec road spin-up --check-native --port "$su_port3" --poll 0.05 > "$WORK/spinup-native.log" 2>&1) &
 SU_PID=$!
-wait_port "$su_port3"
+wait_ready_log "$WORK/spinup-native.log" "listening on http://127.0.0.1:$su_port3"
 grep -q "spin-up: native compiler ready" "$WORK/spinup-native.log" || fail "spin-up --check-native did not confirm native compiler"
 kill -TERM "$SU_PID" 2> /dev/null || true
 wait "$SU_PID" || fail "spin-up --check-native did not exit 0 on SIGTERM"
