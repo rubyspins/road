@@ -16,6 +16,12 @@ def fetch(port, path = "/")
   "#{res.code} #{res.body}"
 end
 
+def atomic_write(path, content)
+  tmp = File.join(File.dirname(path), ".#{File.basename(path)}.tmp")
+  File.write(tmp, content)
+  File.rename(tmp, path)
+end
+
 def read_until(io, pattern, timeout: 8)
   buf = +""
   Timeout.timeout(timeout) do
@@ -83,14 +89,14 @@ Dir.mktmpdir do |dir|
 
     # Introduce a Ruby syntax error: previous v1 server must stay up!
     sleep 0.05
-    File.write(File.join(dir, "app.rb"), "class DevProbeApp < Road\n  def broken(\n")
+    atomic_write(File.join(dir, "app.rb"), "class DevProbeApp < Road\n  def broken(\n")
     err_log = read_until(err_r, "keeping previous server running")
     puts "syntax error kept previous: #{err_log.include?("syntax error in app.rb")}"
     puts "during syntax error: #{fetch(port)}"
 
     # Fix app.rb to v2: server must reload and answer v2!
     sleep 0.05
-    File.write(File.join(dir, "app.rb"), <<~RUBY)
+    atomic_write(File.join(dir, "app.rb"), <<~RUBY)
       require "#{ROAD_LIB}/road"
       require "#{ROAD_LIB}/road/i18n"
       require_relative "views"
@@ -106,21 +112,21 @@ Dir.mktmpdir do |dir|
 
     # Broken ERB keeps previous server running; fixing auto-recompiles views.rb and reloads!
     sleep 0.05
-    File.write(File.join(dir, "views/home.erb"), "<% if broken %><p>x</p>\n")
+    atomic_write(File.join(dir, "views/home.erb"), "<% if broken %><p>x</p>\n")
     erb_err = read_until(err_r, "keeping previous server running")
     puts "broken erb kept previous: #{erb_err.include?("not valid Ruby")} body=#{fetch(port)}"
     sleep 0.05
-    File.write(File.join(dir, "views/home.erb"), "<%# locals: (msg:) %><b><%= msg %></b>\n")
+    atomic_write(File.join(dir, "views/home.erb"), "<%# locals: (msg:) %><b><%= msg %></b>\n")
     read_until(out_r, "listening on http://127.0.0.1:#{port}")
     puts "views recompiled: #{fetch(port)}"
 
     # Broken locale JSON keeps previous server running; fixing auto-recompiles locales.rb and reloads!
     sleep 0.05
-    File.write(File.join(dir, "locales/en.json"), "{broken")
+    atomic_write(File.join(dir, "locales/en.json"), "{broken")
     json_err = read_until(err_r, "keeping previous server running")
     puts "broken locale kept previous: #{json_err.include?("invalid JSON")} body=#{fetch(port)}"
     sleep 0.05
-    File.write(File.join(dir, "locales/en.json"), '{"hello":"hi-2"}')
+    atomic_write(File.join(dir, "locales/en.json"), '{"hello":"hi-2"}')
     read_until(out_r, "listening on http://127.0.0.1:#{port}")
     puts "locales recompiled: #{fetch(port)}"
 
