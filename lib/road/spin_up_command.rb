@@ -336,6 +336,9 @@ class Road
 
       out.puts "spin-up: installing gems (bundle install)"
       out.flush
+      local_status, = run_child_status([bundle_cmd, "install", "--local"], chdir: dir, env: child_env, stream: false)
+      return 0 if local_status == 0
+
       status, output = run_child_status([bundle_cmd, "install", "--prefer-local"], chdir: dir, env: child_env, stream: false)
       return 0 if status == 0
 
