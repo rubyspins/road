@@ -22,6 +22,8 @@ require_relative "../lib/road/views_command"
 require_relative "../lib/road/paths_command"
 require_relative "../lib/road/i18n_command"
 require_relative "../lib/road/dev_server"
+require_relative "../lib/road/migration_plan"
+require_relative "../lib/road/file_batch"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -32,8 +34,6 @@ module RoadCommand
   # Names an app cannot take: they clash with a gem, a constant or a directory of the app.
   RESERVED = %w[road spinoff spin_off rack puma sqlite3 json test app bin db build lib config server
                 object kernel class module string].freeze
-  MIGRATION = /\A(\d+)_([a-z][a-z0-9_]*)\.rb\z/
-  INDEX_LINE = %r{\Arequire_relative "migrations/([^"]+)"\z}
 
   HELP = {
     "new" => <<~TEXT,
@@ -238,111 +238,30 @@ module RoadCommand
   end
 
   def generate_migration(name, dry, dir, index, text)
-    return refuse("#{index} must be UTF-8: fix its encoding") unless text.valid_encoding?
-    lines = text.lines.map(&:strip)
-    required = lines.filter_map { |line| line[INDEX_LINE, 1] }
-    others = lines.select { |line| !line.empty? && !line.start_with?("#") && !INDEX_LINE.match?(line) }
-    unless others.empty?
-      return refuse("#{index} has entries that are not migrations/NNN_name: #{others.join("; ")}. " \
-                    "List only require_relative \"migrations/NNN_name\" lines there")
-    end
-    make_dir = false
-    if File.exist?(dir) && !File.directory?(dir)
-      return refuse("#{dir} is a file, not a directory: move it away, then run this again")
-    elsif !File.exist?(dir)
-      unless required.empty?
-        return refuse("#{index} requires #{required.join(", ")}, but #{dir} does not exist: " \
-                      "restore those files, or remove their lines from #{index}")
-      end
-      make_dir = true # an empty index and no migrations yet: the first one creates the directory
-    end
-
-    files = make_dir ? [] : Dir.children(dir).reject { |file| file.start_with?(".") }.sort
-    strays = files.reject { |file| MIGRATION.match?(file) && File.file?(File.join(dir, file)) }
-    return refuse("#{dir} holds files that are not NNN_name.rb: #{strays.join(", ")}") unless strays.empty?
-    found = files.map { |file| m = MIGRATION.match(file); [m[1].to_i, m[2], file.delete_suffix(".rb")] }
-    found.sort_by!(&:first)
-    clashes = found.group_by(&:first).select { |_, group| group.length > 1 }
-    unless clashes.empty?
-      return refuse("version used by more than one migration: #{clashes.values.flatten(1).map(&:last).join(", ")}")
-    end
-    same = found.find { |_, migration, _| migration == name }
-    return refuse("a migration named #{name} exists already: #{dir}/#{same[2]}.rb") if same
-
-    listed = found.map(&:last)
-    if required != listed
-      problems = []
-      problems << "not required: #{(listed - required).join(", ")}" unless (listed - required).empty?
-      problems << "required but missing: #{(required - listed).join(", ")}" unless (required - listed).empty?
-      problems << "not in version order" if problems.empty?
-      return refuse("#{index} disagrees with #{dir} (#{problems.join("; ")}): make each file in #{dir} " \
-                    "one require_relative line, in version order, then run this again")
-    end
-
-    version = (found.map(&:first).max || 0) + 1
-    width = [3, *found.map { |_, _, base| base[/\A\d+/].length }].max
-    base = "#{version.to_s.rjust(width, "0")}_#{name}"
-    path = File.join(dir, "#{base}.rb")
-    line = %(require_relative "migrations/#{base}"\n)
+    plan, problem = Road::MigrationPlan.make(name, text, dir: dir, index: index)
+    return refuse(problem) if problem
     report = lambda do |verb_create, verb_add|
-      puts "#{verb_create} #{dir}/" if make_dir
-      puts "#{verb_create} #{path}"
-      puts "#{verb_add} to #{index}: #{line.strip}"
+      puts "#{verb_create} #{dir}/" if plan.make_dir?
+      puts "#{verb_create} #{plan.path}"
+      puts "#{verb_add} to #{index}: #{plan.line.strip}"
     end
     if dry
       report.call("would create", "would add")
       return 0
     end
 
-    staged = "#{index}.road-#{Process.pid}"
-    created = staged_created = dir_created = false
+    batch = Road::FileBatch.new
+    batch.mkdir(dir) if plan.make_dir?
+    batch.create(plan.path, plan.source)
+    batch.replace(index, text, plan.index_text) # the index changes last, in one step
     begin
-      if make_dir
-        Dir.mkdir(dir)
-        dir_created = true
-      end
-      File.open(staged, "wx") do |out|
-        staged_created = true
-        out.write(text.end_with?("\n") || text.empty? ? text + line : "#{text}\n#{line}")
-      end
-      File.open(path, "wx") do |out|
-        created = true
-        out.write(template(version, name))
-      end
-      File.rename(staged, index) # the index changes last, in one step
+      batch.commit
     rescue SystemCallError, IOError => e
-      File.delete(path) if created && File.exist?(path)
-      Dir.rmdir(dir) if dir_created && File.directory?(dir) && Dir.empty?(dir)
       return refuse("could not write the migration (#{e.message}); nothing changed. " \
                     "Check that db/ and #{dir} are writable, then run this again")
-    ensure
-      File.delete(staged) if staged_created && File.exist?(staged)
     end
     report.call("create", "add") # only once every file is in place
     0
-  end
-
-  def template(version, name)
-    <<~RUBY
-      # #{name}: write the change below. The app applies it once, the next time its migrate
-      # command runs (bundle exec ruby server.rb migrate, or the binary's migrate). Never edit a
-      # migration that has run: add another. The operations: spin-off's docs/migrations.md.
-      Spinoff.migration(#{version}) do |schema|
-      #{skeleton(name).map { |line| "  # #{line}" }.join("\n")}
-      end
-    RUBY
-  end
-
-  # A commented-out start, from the name alone: create_events suggests a table, and
-  # add_stock_to_items a column of items.
-  def skeleton(name)
-    if (m = name.match(/\Acreate_([a-z][a-z0-9_]*)\z/))
-      ["schema.create_table(:#{m[1]}) do |t|", "  t.primary_key :id", "  t.string :name, null: false", "end"]
-    elsif (m = name.match(/\Aadd_([a-z][a-z0-9_]*)_to_([a-z][a-z0-9_]*)\z/))
-      ["schema.add_column(:#{m[2]}, :#{m[1]}, :string)"]
-    else
-      ["schema.add_column(:table_name, :column_name, :string)"]
-    end
   end
 
   # ---- road build / road test --------------------------------------------------
