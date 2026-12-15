@@ -1,0 +1,101 @@
+help spin-up: exit 0
+  road spin-up [--dry-run] [--check-native] [--port PORT] [--bind HOST] [--no-reload] [--poll SECONDS]
+    Prepares and starts an existing Road app in local development (run in the app's
+    directory). Bootstrapping a trusted project may install gems (respecting
+    Gemfile.lock) and apply pending development migrations. Refuses production
+    environments and unsupported or ambiguous layouts before side effects.
+    Defaults to CRuby; --check-native also prepares the pinned Spinel compiler via
+    road setup (honoring SPINEL_ROOT) and verifies native prerequisites. --dry-run
+    shows the plan offline without evaluating app code, writing files, opening the
+    database or starting processes.
+spin-up --help: exit 0
+  road spin-up [--dry-run] [--check-native] [--port PORT] [--bind HOST] [--no-reload] [--poll SECONDS]
+    Prepares and starts an existing Road app in local development (run in the app's
+    directory). Bootstrapping a trusted project may install gems (respecting
+    Gemfile.lock) and apply pending development migrations. Refuses production
+    environments and unsupported or ambiguous layouts before side effects.
+    Defaults to CRuby; --check-native also prepares the pinned Spinel compiler via
+    road setup (honoring SPINEL_ROOT) and verifies native prerequisites. --dry-run
+    shows the plan offline without evaluating app code, writing files, opening the
+    database or starting processes.
+unknown flag: exit 2
+  road: unknown argument "--bogus"
+  road: usage: road spin-up [--dry-run] [--check-native] [--port PORT] [--bind HOST] [--no-reload] [--poll SECONDS]
+bad port: exit 2
+  road: invalid --port "abc" (expected 0..65535)
+  road: usage: road spin-up [--dry-run] [--check-native] [--port PORT] [--bind HOST] [--no-reload] [--poll SECONDS]
+missing Gemfile: exit 1
+  road: no Gemfile in <tmp>/empty dir: run road spin-up in a Road app directory (or create one with road new NAME)
+missing entry: exit 1
+  road: unsupported layout in <tmp>/gemfile only: expected server.rb or config.ru beside Gemfile
+ambiguous migrations without migrate cmd: exit 1
+  road: ambiguous database layout: db/migrations.rb exists, but server.rb has no migrate command; add cli.command("migrate", ...) to server.rb or remove db/migrations.rb
+production APP_ENV: exit 1
+  road: spin-up is for local development only (refusing under APP_ENV=production)
+production RACK_ENV: exit 1
+  road: spin-up is for local development only (refusing under RACK_ENV=production)
+production ROAD_ENV: exit 1
+  road: spin-up is for local development only (refusing under ROAD_ENV=production)
+production RAILS_ENV: exit 1
+  road: spin-up is for local development only (refusing under RAILS_ENV=production)
+ambiguous db both env vars: exit 1
+  road: ambiguous database target: both INVENTORY_DB and DATABASE_URL are set; unset one and retry
+ambiguous db non-sqlite url: exit 1
+  road: ambiguous database target: DATABASE_URL points to a non-SQLite database while this app uses SQLite; unset DATABASE_URL and retry
+ambiguous db points to dir: exit 1
+  road: ambiguous database target: INVENTORY_DB points to a directory, not a database file
+dry-run CRuby: exit 0
+  spin-up: dry run (offline, writes nothing, starts no processes)
+    note:      bootstrapping a trusted project may download gems and apply pending development migrations
+    directory: <tmp>/dry app
+    mode:      CRuby
+    entry:     server.rb
+    bundle:    no Gemfile.lock (would run bundle install)
+    checks:    would verify CRuby development prerequisites
+    migrate:   would run road db migrate (pending migrations only; existing data preserved)
+    server:    would start road server on http://127.0.0.1:4592 (with reload)
+dry-run --check-native: exit 0
+  spin-up: dry run (offline, writes nothing, starts no processes)
+    note:      bootstrapping a trusted project may download gems and apply pending development migrations
+    directory: <tmp>/dry app
+    mode:      CRuby + --check-native
+    entry:     server.rb
+    bundle:    no Gemfile.lock (would run bundle install)
+  setup: dry run (offline, writes nothing)
+    repository: https://github.com/rubyspins/spinel.git
+    revision:   <spinel-pin>
+    cache:      <tmp>/my home/.cache/spin-road/spinel/<plat>-<arch>-<spinel-pin>
+    steps:      clone, checkout <spinel-pin12>, verify HEAD, make deps, make -j<jobs>, smoke compile, atomic publish
+    checks:    would verify CRuby + --check-native development prerequisites
+    migrate:   would run road db migrate (pending migrations only; existing data preserved)
+    server:    would start road server on http://127.0.0.1:4592 (with reload)
+dry-run filesystem unchanged: true
+db-free app: migrate_skipped=true http=200 pong exit=0 port_closed=true err_empty=true
+starter cold: installed=true migrated=true post=201 {"id":1,"name":"Dune","quantity":2} get=200 {"id":1,"name":"Dune","quantity":2} exit=0 port_closed=true err_empty=true
+starter warm: up_to_date=true no_install=true schema_v1=true survived=200 {"id":1,"name":"Dune","quantity":2} exit=0 port_closed=true err_empty=true
+different bundled road handoff: exit 0
+  spin-up: preparing trusted project in <tmp>/alt app (may install gems and apply pending development migrations)
+  spin-up: installing gems (bundle install)
+  bundled-road: version=9.9.9.test spinel=111111111111 reexec=1 args=spin-up --port 4599
+check-native mismatched SPINEL_ROOT: exit 1
+  spin-up: preparing trusted project in <tmp>/my app (may install gems and apply pending development migrations)
+  spin-up: bundle up to date
+  road: SPINEL_ROOT is at <wrong-sha12>, not the pinned <spinel-pin12> (Road <road-version> needs <spinel-pin12>)
+  road: unset SPINEL_ROOT to install into the managed cache, or update and rebuild that checkout
+  road: spin-up failed at step 'road setup' (exit 1); retry with: bundle exec road setup
+after setup failure: checkout_untouched=true db_absent=true
+failed bundle install: exit_nonzero=true step_named=true retry_shown=true db_absent=true
+failed checks (missing spin-off): exit 1
+  spin-up: preparing trusted project in <tmp>/no spinoff app (may install gems and apply pending development migrations)
+  spin-up: installing gems (bundle install)
+  road: missing spin-off gem not in bundle (needed for Road::SQLite and migrations)
+  road: spin-up failed at step 'road doctor' (exit 1); retry with: bundle exec road doctor
+after failed checks: db_absent=true
+failed migration: exit=1 error_shown=true step_named=true retry_shown=true port_closed=true
+occupied port: exit 1
+  spin-up: preparing trusted project in <tmp>/my app (may install gems and apply pending development migrations)
+  spin-up: bundle up to date
+  spin-up: checks pass (CRuby, road <road-version>)
+  inventory: <tmp>/my app db.sqlite3 at schema version 1
+  road: port <occ-port> on 127.0.0.1 is already in use; retry with: road spin-up --port PORT
+shell file untouched: true

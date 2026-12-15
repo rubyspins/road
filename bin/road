@@ -12,6 +12,7 @@
 #   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
 #   road db migrate | check [--db PATH]       migrate the app database, or check models read-only for schema drift
 #   road test                                 the app's bin/check (CRuby, then native with SPINEL_ROOT)
+#   road spin-up [--dry-run] [--check-native] [...]  prepare and start an app in local development
 #   road setup [--dry-run]                    install the pinned Spinel compiler into the user cache
 #   road doctor                               Ruby, gems, the compiler pin and tools: ok, or what is missing
 #   road help [COMMAND]
@@ -33,6 +34,7 @@ require_relative "../lib/road/model_command"
 require_relative "../lib/road/resource_command"
 require_relative "../lib/road/toolchain"
 require_relative "../lib/road/setup_command"
+require_relative "../lib/road/spin_up_command"
 
 module RoadCommand
   ROOT = File.expand_path("..", __dir__)
@@ -74,6 +76,7 @@ module RoadCommand
     "views" => Road::ViewsCommand.help("road views"),
     "paths" => Road::PathsCommand.help("road paths"),
     "i18n" => Road::I18nCommand.help("road i18n"),
+    "spin-up" => Road::SpinUpCommand.help("road spin-up"),
     "server" => Road::DevServer.help("road server"),
     "db" => Road::DbCommand.help("road db"),
     "build" => <<~TEXT,
@@ -110,6 +113,7 @@ module RoadCommand
     when "views" then Road::ViewsCommand.run(argv, "road views")
     when "paths" then Road::PathsCommand.run(argv, "road paths")
     when "i18n" then Road::I18nCommand.run(argv, "road i18n")
+    when "spin-up" then Road::SpinUpCommand.run(argv, "road spin-up")
     when "server" then Road::DevServer.run_cli(argv, "road server")
     when "db" then Road::DbCommand.run(argv, "road db")
     when "build" then build(argv)
@@ -185,7 +189,7 @@ module RoadCommand
       FileUtils.rm_rf(staging)
     end
     shown = dest.include?(" ") ? %("#{dest}") : dest
-    puts "next: cd #{shown} && bundle install && road test"
+    puts "next: cd #{shown} && road spin-up"
     0
   end
 

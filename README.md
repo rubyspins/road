@@ -16,7 +16,16 @@ to read like Sinatra, cover what Roda apps use, and stay plain enough for an age
 ## Install
 
 Road is experimental: before 1.0 a minor release may change the API, and RubyGems has only
-prereleases so far. Add the gem (Ruby 3.3+):
+prereleases so far. Start a new app in local development (Ruby 3.3+):
+
+```sh
+gem install spin-road --pre
+road new bookstore
+cd bookstore
+road spin-up
+```
+
+Or add the gems directly to an existing Gemfile:
 
 ```sh
 bundle add spin-road  # then require "road"
@@ -24,7 +33,7 @@ bundle add spin-off   # only for Road::SQLite (road/sqlite)
 ```
 
 Native builds also need Spinel built from the commit in `Road::SPINEL`
-(see [DEVELOPING.md](DEVELOPING.md#requirements)), with `SPINEL_ROOT` pointing at it.
+(run `road setup` or set `SPINEL_ROOT`; see [DEVELOPING.md](DEVELOPING.md#requirements)).
 
 ## Quick start
 

@@ -133,4 +133,18 @@ cat "$WORK/rack.txt"
 diff -u "$WORK/rack.txt" "$WORK/native.txt" || fail "Rack and native answers differ"
 diff -u "$ROAD_ROOT/exercises/starter/expected/$MODE.txt" "$WORK/rack.txt" || fail "answers differ from exercises/starter/expected/$MODE.txt"
 echo "replay: Rack and native identical ($(wc -l < "$WORK/rack.txt" | tr -d ' ') lines), as expected/$MODE.txt"
+if [ "$MODE" = base ]; then
+  spinup_db="$WORK/spinup.sqlite3"
+  spinup_port=$(free_port)
+  (cd "$APP" && INVENTORY_DB="$spinup_db" BUNDLE_APP_CONFIG="$APP/.bundle" PATH="$GEM_HOME/bin:$PATH" exec c_locale road spin-up --port "$spinup_port" --poll 0.05 > "$WORK/spinup.log" 2>&1) &
+  SERVER=$!
+  wait_port "$spinup_port"
+  grep -q "listening on http://127.0.0.1:$spinup_port" "$WORK/spinup.log" || fail "starter road spin-up did not print readiness URL"
+  su_post=$(json "$spinup_port" POST /items '{"name":"SpinUp","quantity":1}')
+  su_get=$(json "$spinup_port" GET /items/1)
+  stop
+  case "$su_post" in "201 POST /items"*"SpinUp"*) ;; *) fail "starter road spin-up POST failed: $su_post" ;; esac
+  case "$su_get" in "200 GET /items/1"*"SpinUp"*) ;; *) fail "starter road spin-up GET failed: $su_get" ;; esac
+  echo "spin-up: $su_post | $su_get"
+fi
 echo "starter check: all checks pass"
