@@ -217,6 +217,45 @@ slow_bg = Thread.new { get("/slow/250") }
 up_out = exchange(mp_req)
 slow_bg.join
 check "spooled upload under overlap", "#{status_line(up_out)} | #{body_of(up_out)} | expected sum=#{sum}"
+
+# 8b. Chunked bodies and Expect: 100-continue under THREADS=4.
+chunked_mp = +"".b
+off = 0
+while off < mp_body.bytesize
+  part = mp_body.byteslice(off, 1300)
+  chunked_mp << part.bytesize.to_s(16) << "\r\n" << part << "\r\n"
+  off += part.bytesize
+end
+chunked_mp << "0\r\n\r\n"
+chunk_up_req = "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=#{boundary}\r\n" \
+               "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n".b + chunked_mp
+chunk_up_out = exchange(chunk_up_req)
+check "threaded chunked spooled upload", "#{status_line(chunk_up_out)} | #{body_of(chunk_up_out)} | expected sum=#{sum}"
+
+# Interactive Expect: 100-continue with chunked body while a slow request runs.
+slow_100 = Thread.new { get("/slow/250") }
+s100 = TCPSocket.new("127.0.0.1", PORT)
+s100.write("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n")
+interim = +""
+Timeout.timeout(5) { interim << s100.readpartial(1024) until interim.include?("\r\n\r\n") }
+s100.write("5\r\nhello\r\n0\r\n\r\n")
+s100.close_write
+final_100 = Timeout.timeout(5) { s100.read }
+s100.close
+slow_100.join
+check "threaded interactive 100-continue", "interim=#{interim.chomp.strip} final=#{status_line(final_100)} body=#{body_of(final_100)}"
+
+# All-at-once Expect: 100-continue, early 404 rejection with connection: close, and 413 over max_body.
+all_100 = exchange("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n5\r\nworld\r\n0\r\n\r\n")
+parts_100 = all_100.split("\r\n\r\n", 3)
+early_404 = exchange("POST /nowhere HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n")
+early_404_head = early_404.split("\r\n\r\n", 2).first.to_s
+over_413 = exchange("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n401\r\n")
+check "threaded 100-continue all-at-once and refusals",
+      "all=#{parts_100[0]}|#{parts_100[1].lines.first.chomp}|#{parts_100[2]} " \
+      "miss=#{status_line(early_404)}(close=#{early_404_head.match?(/^connection:[ \t]*close[ \t]*$/i)}) " \
+      "over=#{status_line(over_413)}"
+
 check "temp files left", Dir.children(TMP_DIR).size
 
 # 9. Responses larger than any buffer, and clients that closed their sending side.

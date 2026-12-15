@@ -1182,11 +1182,13 @@ end
     # when that route sets none (or no route matches): the server's default applies.
     # Both servers ask before reading the body, so a body over it never reaches a route.
     def body_limit(method, target)
-      q = target.index("?")
-      path = q ? target[0, q] : target
-      values = []
-      route = route_for(find(path, values), method)
+      route = match_route(method, target)
       route ? route.max_body : -1
+    end
+
+    # True when a route matches method and target (used before answering 100-continue).
+    def route_exists?(method, target)
+      !match_route(method, target).nil?
     end
 
     # After respond: the file the server must stream after the head, or nil.
@@ -1553,6 +1555,13 @@ end
       route = node.routes[method]
       return route if route || method != "HEAD"
       node.routes["GET"]
+    end
+
+    def match_route(method, target)
+      q = target.index("?")
+      path = q ? target[0, q] : target
+      values = []
+      route_for(find(path, values), method)
     end
 
     def missing(res)

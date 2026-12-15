@@ -8,6 +8,9 @@ slow reader with pool: ok=20/20 fast=true
 http session and cookie isolation: true
 websocket broadcast from pool: ready=ready pub=broadcast=1 heard=from-pool
 spooled upload under overlap: HTTP/1.1 200 OK | up.bin 50000 bytes sum=6378761 spooled=true | expected sum=6378761
+threaded chunked spooled upload: HTTP/1.1 200 OK | up.bin 50000 bytes sum=6378761 spooled=true | expected sum=6378761
+threaded interactive 100-continue: interim=HTTP/1.1 100 Continue final=HTTP/1.1 200 OK body=5:hello
+threaded 100-continue all-at-once and refusals: all=HTTP/1.1 100 Continue|HTTP/1.1 200 OK|5:world miss=HTTP/1.1 404 Not Found(close=true) over=HTTP/1.1 413 Content Too Large
 temp files left: 0
 9 MB text response: HTTP/1.1 200 OK | 9437184 bytes
 client that closed its sending side: answers=1 bytes=8

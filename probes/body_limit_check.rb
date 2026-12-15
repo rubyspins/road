@@ -56,7 +56,8 @@ Dir.mktmpdir do |tmp|
       ["spooled, 1.5 MiB", post("/big", "a" * (1_536 * 1024))],
       # Decided from the head: the server answers before the 2 MiB would arrive.
       ["spooled route, stated 2 MiB + 1", post("/big", "a" * 10, length: 2 * 1024 * 1024 + 1)],
-      ["chunked", "POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"]
+      ["chunked", "POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"],
+      ["chunked over route limit", "POST /upload HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nbb9\r\n#{"a" * 3001}\r\n0\r\n\r\n"]
     ]
     ["invalid", "1x", "0\r\nContent-Length: 1"].each do |length|
       result = request(port, post("/upload", "a", length: length))
