@@ -1,7 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Builds the road gem from this checkout's committed HEAD, so every package has its own
+# Builds the spin-road gem from this checkout's committed HEAD, so every package has its own
 # version and names its source:
 #
 #   bin/package [--out DIR]      # default DIR: pkg/
@@ -21,7 +21,7 @@ require "open3"
 require "tmpdir"
 
 ROOT = File.expand_path("..", __dir__)
-GEM = "road"
+GEM = "spin-road"
 VERSION_FILE = "lib/road/version.rb"
 
 def git(*args)

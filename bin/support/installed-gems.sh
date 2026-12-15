@@ -1,5 +1,5 @@
 # Shared by bin/installed-pair and bin/starter-check (sourced, not run). Expects
-# ROAD_ROOT, SPINOFF_SOURCE, SPINOFF_REF and WORK. Builds the road gem from a clean
+# ROAD_ROOT, SPINOFF_SOURCE, SPINOFF_REF and WORK. Builds the spin-road gem from a clean
 # export of ROAD_ROOT's HEAD and spin-off from SPINOFF_REF, installs only those two
 # packages into a scratch GEM_HOME (third-party gems resolve from what is already
 # installed; nothing is downloaded or pushed), and defines the helpers below.
@@ -25,16 +25,16 @@ if [ -x "$WORK/src/spinoff-git/bin/package" ]; then
 else
   (cd "$WORK/src/spinoff" && gem build --quiet spinoff.gemspec -o "$WORK/registry/gems/spin-off-$(ruby -e 'load "lib/spinoff/version.rb"; print Spinoff::VERSION').gem" > /dev/null 2>&1)
 fi
-cp "$WORK"/registry/gems/road-*.gem "$WORK/packages/road.gem"
+cp "$WORK"/registry/gems/spin-road-*.gem "$WORK/packages/road.gem"
 cp "$WORK"/registry/gems/spin-off-*.gem "$WORK/packages/spin-off.gem"
 # The two packages as a gem server (file://), for Gemfiles that road new writes with --source.
 gem generate_index --quiet -d "$WORK/registry" > /dev/null 2>&1 || fail "gem generate_index"
 REGISTRY="file://$WORK/registry"
 ROAD_VERSION=$(gem spec "$WORK/packages/road.gem" version 2>/dev/null | sed -n 's/^version: //p')
 SPINOFF_VERSION=$(gem spec "$WORK/packages/spin-off.gem" version 2>/dev/null | sed -n 's/^version: //p')
-# Bundles name the exact packages: a bare gem "road" would take an installed release over
+# Bundles name the exact packages: a bare gem "spin-road" would take an installed release over
 # a .dev package.
-ROAD_GEM="gem \"road\", \"$ROAD_VERSION\""
+ROAD_GEM="gem \"spin-road\", \"$ROAD_VERSION\""
 SPINOFF_GEM="gem \"spin-off\", \"$SPINOFF_VERSION\""
 for gem in road spin-off; do
   files=$(tar -xOf "$WORK/packages/$gem.gem" data.tar.gz | tar -tz | sort)

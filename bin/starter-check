@@ -27,7 +27,7 @@ if [ "${1:-}" = "--exercise" ]; then
   MODE=sku
   SOURCE=$(cd "${2:?usage: bin/starter-check [--exercise DIR]}" && pwd)
 fi
-SPINOFF_SOURCE=${SPINOFF_SOURCE:-https://github.com/shogi-dojo/spinoff.git}
+SPINOFF_SOURCE=${SPINOFF_SOURCE:-https://github.com/rubyspins/spinoff.git}
 SPINOFF_REF=${SPINOFF_REF:-v0.8.3}
 : "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/starter-check.XXXXXX")

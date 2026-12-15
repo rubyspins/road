@@ -92,7 +92,7 @@ build/desk migrate && PORT=8080 build/desk         # GET /up answers once it is 
 
 Rack takes one request at a time per process ([getting-started.md](getting-started.md#run-it-on-cruby));
 limits, the stop deadline and restarts are in [operations.md](operations.md); the
-[driver matrix](https://github.com/shogi-dojo/spinoff/blob/main/docs/contract.md) says what the
+[driver matrix](https://github.com/rubyspins/spinoff/blob/main/docs/contract.md) says what the
 database layer promises on each runtime. Bookings survive a restart: the check books, restarts and
 gets the same 409.
 

@@ -10,7 +10,7 @@
 # a Spinel checkout or bin/spinel that is not at Road::SPINEL, the revision this Road
 # is verified on.
 #
-# Installed as the road gem, run it as `bundle exec road-build`: `require "road"` then
+# Installed as the spin-road gem, run it as `bundle exec road-build`: `require "road"` then
 # resolves to this gem's lib, and `require "spinoff..."` to the spin-off gem's when the
 # bundle has it. --gem NAME adds another gem of the bundle the app requires, and -I a directory.
 require "optparse"

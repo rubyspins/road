@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the gem is now `spin-road` and the repository is [rubyspins/spin-road](https://github.com/rubyspins/spin-road). In a Gemfile, replace `gem "road"` with `gem "spin-road"`. The `Road` class, `require "road"` and the `road`, `road-build` and `road-views` commands are unchanged. Tags up to v0.6.0 keep the old gem name.
+
 ## [0.6.0] - 2026-12-15
 
 ### Changed
@@ -74,7 +78,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Changed
 
-- The documented spin-off requirement is `">= 0.8.3", "< 0.9"`, and Road's own bundle uses spin-off v0.8.3. spin-off 0.8.3 fixes native connections that, after a write refused with "database is locked", stayed unable to write and read an old snapshot once the lock was gone (shogi-dojo/spinoff#16).
+- The documented spin-off requirement is `">= 0.8.3", "< 0.9"`, and Road's own bundle uses spin-off v0.8.3. spin-off 0.8.3 fixes native connections that, after a write refused with "database is locked", stayed unable to write and read an old snapshot once the lock was gone (rubyspins/spinoff#16).
 
 ## [0.5.2] - 2026-12-12
 
@@ -157,14 +161,14 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Changed
 
-- `Road::SPINEL` moves to shogi-dojo/spinel `c12e1d7d8`, the tip of our fork, whose code is now the same as upstream
+- `Road::SPINEL` moves to rubyspins/spinel `c12e1d7d8`, the tip of our fork, whose code is now the same as upstream
   `4c80f438f`: all our fixes are upstream. Build Spinel from that commit; `road-build` refuses another.
 
 ## [0.3.1] - 2026-12-10
 
 ### Changed
 
-- `Road::SPINEL` moves to shogi-dojo/spinel `0cc25cc17`, the tip of our fork: upstream `c37cf0644` plus our fixes. New
+- `Road::SPINEL` moves to rubyspins/spinel `0cc25cc17`, the tip of our fork: upstream `c37cf0644` plus our fixes. New
   there: a braceless keyword hash reaches a method found at run time whose parameter takes a Hash
   of any keys (`Product.where(id: 1).update(stock: 2)` raised NoMethodError in a binary).
   Build Spinel from that commit; `road-build` refuses another.
@@ -190,7 +194,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Changed
 
-- `Road::SPINEL` moves to shogi-dojo/spinel `514effe1f`: upstream `bd5e40b95` plus the openssl
+- `Road::SPINEL` moves to rubyspins/spinel `514effe1f`: upstream `bd5e40b95` plus the openssl
   fixes an id_token verifier needs (EC and RSA verification, the ASN.1 constructor methods,
   Ed25519 public keys). Build Spinel from that commit; `road-build` refuses another.
 
@@ -252,7 +256,7 @@ Apps need `bin/server.rb migrate` before `serve` (the board unit runs it in `Exe
 - `bin/release`: cuts a release from Unreleased and tags it.
 - `Road::SQLite`: `column_count`, `column_name`, `column_type`, `float`, `bind_float`, `bind_null`.
 - [docs/sequel-on-spinel.md](docs/sequel-on-spinel.md): why Road uses
-  [Spinoff](https://github.com/shogi-dojo/spinoff) instead of Sequel.
+  [Spinoff](https://github.com/rubyspins/spinoff) instead of Sequel.
 - `probes/bench`: Road against Rails, Sinatra, Hanami and Roda ([docs/benchmarks.md](docs/benchmarks.md)).
 
 ### Changed
@@ -281,21 +285,21 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/shogi-dojo/road/compare/v0.6.0...HEAD
-[0.6.0]: https://github.com/shogi-dojo/road/compare/v0.5.2...v0.6.0
-[0.5.2]: https://github.com/shogi-dojo/road/compare/v0.5.1...v0.5.2
-[0.5.1]: https://github.com/shogi-dojo/road/compare/v0.5.0...v0.5.1
-[0.5.0]: https://github.com/shogi-dojo/road/compare/v0.4.3...v0.5.0
-[0.4.3]: https://github.com/shogi-dojo/road/compare/v0.4.2...v0.4.3
-[0.4.2]: https://github.com/shogi-dojo/road/compare/v0.4.1...v0.4.2
-[0.4.1]: https://github.com/shogi-dojo/road/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/shogi-dojo/road/compare/v0.3.3...v0.4.0
-[0.3.3]: https://github.com/shogi-dojo/road/compare/v0.3.2...v0.3.3
-[0.3.2]: https://github.com/shogi-dojo/road/compare/v0.3.1...v0.3.2
-[0.3.1]: https://github.com/shogi-dojo/road/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/shogi-dojo/road/compare/v0.2.3...v0.3.0
-[0.2.3]: https://github.com/shogi-dojo/road/compare/v0.2.2...v0.2.3
-[0.2.2]: https://github.com/shogi-dojo/road/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/shogi-dojo/road/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/shogi-dojo/road/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/shogi-dojo/road/releases/tag/v0.1.0
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/rubyspins/spin-road/compare/v0.5.2...v0.6.0
+[0.5.2]: https://github.com/rubyspins/spin-road/compare/v0.5.1...v0.5.2
+[0.5.1]: https://github.com/rubyspins/spin-road/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/rubyspins/spin-road/compare/v0.4.3...v0.5.0
+[0.4.3]: https://github.com/rubyspins/spin-road/compare/v0.4.2...v0.4.3
+[0.4.2]: https://github.com/rubyspins/spin-road/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/rubyspins/spin-road/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/rubyspins/spin-road/compare/v0.3.3...v0.4.0
+[0.3.3]: https://github.com/rubyspins/spin-road/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/rubyspins/spin-road/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/rubyspins/spin-road/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/rubyspins/spin-road/compare/v0.2.3...v0.3.0
+[0.2.3]: https://github.com/rubyspins/spin-road/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/rubyspins/spin-road/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/rubyspins/spin-road/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/rubyspins/spin-road/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/rubyspins/spin-road/releases/tag/v0.1.0

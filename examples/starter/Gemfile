@@ -1,7 +1,7 @@
 source "https://rubygems.org"
 
 # road new writes the road and spin-off lines for the road that ran it.
-gem "road", "0.6.0"
+gem "spin-road", "0.6.0"
 gem "spin-off", ">= 0.8.3", "< 0.9"
 gem "rack", "~> 3.2"
 gem "puma"

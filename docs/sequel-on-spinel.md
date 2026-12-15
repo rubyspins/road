@@ -2,7 +2,7 @@
 
 Can Road apps use Sequel when they are compiled natively? **No, and porting it is not
 worth it.** Road ships its own small Sequel-flavoured layer instead,
-[Spinoff](https://github.com/shogi-dojo/spinoff) (MIT, its own repository), which compiles
+[Spinoff](https://github.com/rubyspins/spinoff) (MIT, its own repository), which compiles
 today and passes its parity probe.
 
 Measured on 2026-12-09 with Sequel 5.110.0, Spinel `300660eb1` (Road's earlier pin) and Spinel
@@ -78,10 +78,10 @@ names on it.
 
 ## Recommendation: Spinoff
 
-[Spinoff](https://github.com/shogi-dojo/spinoff) is a separate MIT gem, influenced by
+[Spinoff](https://github.com/rubyspins/spinoff) is a separate MIT gem, influenced by
 Sequel and sharing no code with it: immutable, chainable datasets over its own SQLite
 connection (`Spinoff::SQLite`, which Road now uses as `Road::SQLite` from the
-`spin-off` gem). Its first version is [shogi-dojo/spinoff#1](https://github.com/shogi-dojo/spinoff/pull/1).
+`spin-off` gem). Its first version is [rubyspins/spinoff#1](https://github.com/rubyspins/spinoff/pull/1).
 
 ```ruby
 DB = Spinoff.sqlite("app.sqlite3")

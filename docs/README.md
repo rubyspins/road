@@ -1,6 +1,6 @@
-# Ruby on Road Documentation
+# Spin Road Documentation
 
-Plain-Markdown documentation for the `road` gem.
+Plain-Markdown documentation for the `spin-road` gem.
 
 - [Getting Started](getting-started.md) — install, a first app, running it on CRuby, building the native binary, and the migrate/serve entry
 - [Guide](guide.md) — one app from `road new` through routes, a migration, views, a booking operation, 401/403/404/409 and a restart
@@ -15,4 +15,4 @@ Plain-Markdown documentation for the `road` gem.
 - [Server PoC](server-poc.md) — milestone M0: a Road + SQLite app load-tested on a 1-vCPU box
 - [Blueprint](blueprint.md) — principles, the planned `road` CLI, the Spinel compiler contract and the milestones
 - [Why Spinoff, not Sequel](sequel-on-spinel.md), [Herb on Spinel](herb-on-spinel.md), [WebSockets plan](websockets-plan.md)
-- [Developing Ruby on Road](../DEVELOPING.md) — layout, toolchain, parity probes, and releases
+- [Developing Spin Road](../DEVELOPING.md) — layout, toolchain, parity probes, and releases
