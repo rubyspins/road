@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-15
+
 ### Changed
 
 - **Breaking:** the gem is now `spin-road` and the repository is [rubyspins/spin-road](https://github.com/rubyspins/spin-road). In a Gemfile, replace `gem "road"` with `gem "spin-road"`. The `Road` class, `require "road"` and the `road`, `road-build` and `road-views` commands are unchanged. Tags up to v0.6.0 keep the old gem name.
@@ -285,7 +287,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/rubyspins/spin-road/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/rubyspins/spin-road/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/rubyspins/spin-road/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/rubyspins/spin-road/compare/v0.5.0...v0.5.1
