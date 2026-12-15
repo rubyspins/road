@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- Brand logo, icon, banner, and social card assets under `docs/assets/`, plus the Spin Road logo and naming story in `README.md`.
+
 ## [0.8.0] - 2026-12-15
 
 Thread pools, streaming and server-sent events, chunked uploads, Argon2id passwords and web helpers.
