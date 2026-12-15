@@ -71,7 +71,10 @@ class Road
 
     # No-op lock in single-threaded native builds; road/threads replaces it with a Mutex.
     class Lock
-      def initialize = nil
+      def initialize
+        @mutex = nil
+      end
+
       def synchronize = yield
     end
   else

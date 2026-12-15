@@ -100,7 +100,7 @@ class Road
       @max_body = max_body
       @spool_at = spool_at
       @threads = threads
-      @queue_limit = queue_limit > 0 ? queue_limit : (threads > 0 ? (threads * 16 > 64 ? threads * 16 : 64) : 0)
+      @queue_limit = queue_limit > 0 ? queue_limit : (threads > 0 ? (threads * 32 > 256 ? threads * 32 : 256) : 0)
       @jobs = []
       @websockets = {}
       @writers = {} # fd => Outbox, for responses and file streams waiting for socket space
@@ -112,6 +112,7 @@ class Road
       @stopping = false # set by SIGTERM
       @stop_at = 0.0    # the deadline, set with @stopping
       @net = nil        # the event loop's transport, woken by SIGTERM
+      @wake_w = -1      # wake-up pipe write fd when road/threads is active
       @parent = 0       # in a forked worker or jobs process, the parent's pid
       @inboxes = []     # Road.broadcast: one inbox per worker, when forked
       @outboxes = []
@@ -676,7 +677,7 @@ class Road
     def run
       server = TCPServer.new(@host, @port)
       server.listen(BACKLOG)
-      $stdout.puts "listening on #{@host}:#{@port} workers=#{@workers} engine=#{RUBY_ENGINE}"
+      $stdout.puts "listening on #{@host}:#{@port} workers=#{@workers}#{@threads > 0 ? " threads=#{@threads}" : ""} engine=#{RUBY_ENGINE}"
       $stdout.flush
       if @workers > 1 || !@jobs.empty?
         pids = []
@@ -790,6 +791,9 @@ class Road
       @stop_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @shutdown_timeout
       @stopping = true
       @net&.wake(@stop_at)
+      wake_loop
     end
+
+    def wake_loop = nil
   end
 end
