@@ -139,3 +139,7 @@ unsupported app.rb: exit 1, nothing changed
   road: app.rb must define an app module with `def self.db` (as road new writes it)
 batch changed rollback clean: true
 batch multi-replace rollback clean: true
+descriptor required+limit: column :code, :string, null: false, limit: 16
+descriptor default+bool: column :published, :boolean, null: false, default: false
+descriptor default string limit omitted: column :title, :string
+descriptor migration default: t.integer :qty, null: false, default: 0

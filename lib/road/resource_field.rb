@@ -16,7 +16,40 @@ class Road
       object_id freeze dup clone
     ].freeze
 
+    STRING_LIMIT = 255
+
     attr_reader :name, :type, :null, :default, :limit
+
+    # Builds a ResourceField from a Hash or any Spinoff::ModelColumn-shaped object
+    # (responding to name, type, null, default, limit) so spin-off's model emitter and
+    # Road's resource generator share one column descriptor.
+    def self.from_descriptor(desc)
+      if desc.is_a?(Hash)
+        name = desc[:name] || desc["name"]
+        type = (desc[:type] || desc["type"]).to_sym
+        null = desc.key?(:null) ? desc[:null] : desc.fetch("null", true)
+        default = desc.key?(:default) ? desc[:default] : desc["default"]
+        limit = desc.key?(:limit) ? desc[:limit] : desc["limit"]
+      else
+        name = desc.name
+        type = desc.type.to_sym
+        null = desc.null
+        default = desc.default
+        limit = desc.limit
+      end
+      new(name: name.to_s, type: type, null: !!null, default: default, limit: limit)
+    end
+
+    # Emits a literal `Spinoff::Model` column macro from any descriptor.
+    def self.column_declaration(desc)
+      field = desc.is_a?(self) ? desc : from_descriptor(desc)
+      opts = []
+      opts << "null: false" unless field.null
+      opts << "default: #{field.default.inspect}" unless field.default.nil?
+      opts << "limit: #{field.limit}" if field.limit && !(field.type == :string && field.limit == STRING_LIMIT)
+      suffix = opts.empty? ? "" : ", #{opts.join(", ")}"
+      "column :#{field.name}, :#{field.type}#{suffix}"
+    end
 
     def self.parse_all(specs)
       return [nil, "at least one FIELD:TYPE is required (for example title:string body:text)"] if specs.empty?
@@ -79,12 +112,14 @@ class Road
 
     def migration_line
       sql_type = @type == :json ? :text : @type
-      "t.#{sql_type} :#{@name}#{@null ? "" : ", null: false"}"
+      opts = []
+      opts << "null: false" unless @null
+      opts << "default: #{@default.inspect}" unless @default.nil?
+      suffix = opts.empty? ? "" : ", #{opts.join(", ")}"
+      "t.#{sql_type} :#{@name}#{suffix}"
     end
 
-    def column_line
-      "column :#{@name}, :#{@type}#{@null ? "" : ", null: false"}"
-    end
+    def column_line = self.class.column_declaration(self)
 
     def api_expr
       case @type

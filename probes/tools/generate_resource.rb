@@ -9,6 +9,7 @@ require "fileutils"
 require "rbconfig"
 require "digest"
 require_relative "../../lib/road/file_batch"
+require_relative "../../lib/road/resource_field"
 
 ROOT = File.expand_path("../..", __dir__)
 ROAD = File.join(ROOT, "bin/road")
@@ -153,4 +154,11 @@ Dir.mktmpdir do |base|
   rescue Road::FileBatch::Changed
     puts "batch multi-replace rollback clean: #{snapshot(rb_dir) == before_int && File.read(existing) == "original\n"}"
   end
+
+  # Column descriptor round-trip (matches Spinoff::ModelColumn attributes).
+  col_struct = Struct.new(:name, :type, :null, :default, :limit)
+  puts "descriptor required+limit: #{Road::ResourceField.column_declaration(col_struct.new("code", :string, false, nil, 16))}"
+  puts "descriptor default+bool: #{Road::ResourceField.column_declaration({name: "published", type: :boolean, null: false, default: false, limit: nil})}"
+  puts "descriptor default string limit omitted: #{Road::ResourceField.column_declaration({name: "title", type: :string, null: true, default: nil, limit: 255})}"
+  puts "descriptor migration default: #{Road::ResourceField.from_descriptor({name: "qty", type: :integer, null: false, default: 0, limit: nil}).migration_line}"
 end
