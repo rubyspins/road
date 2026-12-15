@@ -1,0 +1,4 @@
+rack hijack sse ok: broadcast=1 keep_alive=true closed=true
+rack fallback sse ok: frames=2
+rack sse HEAD and etag 304 ok
+testing client sse refusal ok

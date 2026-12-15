@@ -1,0 +1,5 @@
+rack stream ok: chunks=2 cookie_saved=true
+rack HEAD ok: ran=false
+rack etag 304 ok: ran=false
+rack disconnect ok: chunks=2 ensure=1
+testing client stream refusal ok
