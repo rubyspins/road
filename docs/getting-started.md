@@ -2,31 +2,28 @@
 
 ## Install
 
-Road needs Ruby 3.3 or newer. Neither gem is on rubygems.org yet. `road new` writes a
-Gemfile that asks for exactly the road that ran it, and `--source URL` takes both gems
-from a gem server you run (a directory made by `gem generate_index` works, as `file://`
-or over HTTP):
+Road needs Ruby 3.3 or newer. RubyGems has only prereleases of both gems so far, and Bundler
+picks the newest one until there is a stable release:
 
 ```ruby
 source "https://rubygems.org"
 
-source "https://gems.example.test" do
-  gem "spin-road", "0.6.0.dev.188.g0123456789ab"   # the package road new came from
-  # only if the app uses Road::SQLite or Spinoff datasets:
-  gem "spin-off", ">= 0.8.3", "< 0.9"
-end
-gem "rack", "~> 3.2"   # to run on CRuby, with a server such as puma
+gem "spin-road"
+gem "spin-off", ">= 0.8.3", "< 0.9"   # only for Road::SQLite or Spinoff datasets
+gem "rack", "~> 3.2"                  # to run on CRuby, with a server such as puma
 gem "puma"
 ```
 
-Each package names its commit: `bin/package` in each repository builds the committed HEAD
-as `VERSION.N.gSHA` (main's VERSION ends in `.dev`), with the same bytes every time, and
-prints its sha256. A release version is built only from its tag. A bare `gem "spin-road"`
-prefers a release to a `.dev` package, so name the version. The release tags still work
-as git sources: `gem "spin-road", git: "https://github.com/rubyspins/spin-road.git", tag: "v0.7.1"`.
+`gem install spin-road` needs `--pre`. `road new` writes a Gemfile that asks for exactly the
+road that ran it. Its `--source URL` takes both gems from a gem server you run instead (a
+directory made by `gem generate_index` works, as `file://` or over HTTP).
 
-Once published, the same pair is `gem "spin-road", "~> 0.7"` and
-`gem "spin-off", ">= 0.8.3", "< 0.9"`. Older releases fall short natively: before 0.8.3
+`bin/package` in each repository builds the committed HEAD of main as `VERSION.N.gSHA`, with
+the same bytes every time, and prints its sha256. A release version is built only from its
+tag. The tags also work as git sources:
+`gem "spin-road", git: "https://github.com/rubyspins/spin-road.git", tag: "v0.7.1"`.
+
+Older releases fall short natively: before 0.8.3
 a write refused with "database is locked" could leave the connection unable to write
 after the lock was gone, before 0.8.2 a build that also loads `net/http` or `uri` was
 refused, and 0.2.0, the release Road pinned before, has no migrations. Without spin-off, `require "road/sqlite"` raises a LoadError that names the gem.

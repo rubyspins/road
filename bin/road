@@ -158,9 +158,6 @@ module RoadCommand
     end
     shown = dest.include?(" ") ? %("#{dest}") : dest
     puts "next: cd #{shown} && bundle install && road test"
-    if source.nil? && !Road::VERSION.end_with?(".dev")
-      puts "note: road and spin-off are not on rubygems.org: install both gems first, or pass --source URL"
-    end
     0
   end
 

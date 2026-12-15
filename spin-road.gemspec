@@ -12,7 +12,8 @@ Gem::Specification.new do |s|
   s.license = "MIT"
   s.homepage = "https://github.com/rubyspins/spin-road"
   s.metadata = {"changelog_uri" => "https://github.com/rubyspins/spin-road/blob/main/CHANGELOG.md",
-                "source_code_uri" => "https://github.com/rubyspins/spin-road"}
+                "source_code_uri" => "https://github.com/rubyspins/spin-road",
+                "rubygems_mfa_required" => "true"}
   # road new copies the starter's files, as its FILES list names them.
   starter = File.readlines(File.join(__dir__, "examples/starter/FILES"), chomp: true)
                 .reject { |line| line.empty? || line.start_with?("#") }.map { |file| "examples/starter/#{file}" }
