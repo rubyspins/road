@@ -34,23 +34,69 @@ class Road
           typedef void *(*road_bld_to_fn)(void *);
           typedef void  (*road_err_clear_fn)(void);
 
+          typedef struct {
+            road_kdf_fetch_fn fetch;
+            road_free_fn kfree;
+            road_kdf_ctx_new_fn cnew;
+            road_free_fn cfree;
+            road_kdf_derive_fn derive;
+            road_bld_new_fn bnew;
+            road_free_fn bfree;
+            road_bld_oct_fn boct;
+            road_bld_u32_fn bu32;
+            road_bld_to_fn bto;
+            road_free_fn pfree;
+            road_err_clear_fn clear_err;
+            int ready;
+          } road_argon2_syms_t;
+
+          static road_argon2_syms_t road_a2_syms;
+          static int road_a2_state = 0; /* 0=uninit, 1=loading, 2=ready */
           static _Thread_local unsigned char road_argon2_buf[128];
 
+          static int road_argon2_load_syms(void) {
+            if (__atomic_load_n(&road_a2_state, __ATOMIC_ACQUIRE) == 2)
+              return road_a2_syms.ready;
+            int expected = 0;
+            if (__atomic_compare_exchange_n(&road_a2_state, &expected, 1, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+              road_a2_syms.fetch = (road_kdf_fetch_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_fetch");
+              road_a2_syms.kfree = (road_free_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_free");
+              road_a2_syms.cnew = (road_kdf_ctx_new_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_CTX_new");
+              road_a2_syms.cfree = (road_free_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_CTX_free");
+              road_a2_syms.derive = (road_kdf_derive_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_derive");
+              road_a2_syms.bnew = (road_bld_new_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_new");
+              road_a2_syms.bfree = (road_free_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_free");
+              road_a2_syms.boct = (road_bld_oct_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_push_octet_string");
+              road_a2_syms.bu32 = (road_bld_u32_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_push_uint32");
+              road_a2_syms.bto = (road_bld_to_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_to_param");
+              road_a2_syms.pfree = (road_free_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_free");
+              road_a2_syms.clear_err = (road_err_clear_fn)dlsym(RTLD_DEFAULT, "ERR_clear_error");
+              road_a2_syms.ready = (road_a2_syms.fetch && road_a2_syms.kfree &&
+                                    road_a2_syms.cnew && road_a2_syms.cfree &&
+                                    road_a2_syms.derive && road_a2_syms.bnew &&
+                                    road_a2_syms.bfree && road_a2_syms.boct &&
+                                    road_a2_syms.bu32 && road_a2_syms.bto &&
+                                    road_a2_syms.pfree) ? 1 : 0;
+              __atomic_store_n(&road_a2_state, 2, __ATOMIC_RELEASE);
+              return road_a2_syms.ready;
+            }
+            while (__atomic_load_n(&road_a2_state, __ATOMIC_ACQUIRE) != 2) { }
+            return road_a2_syms.ready;
+          }
+
           static void road_argon2_clear_err(void) {
-            road_err_clear_fn clear_err = (road_err_clear_fn)dlsym(RTLD_DEFAULT, "ERR_clear_error");
-            if (clear_err) clear_err();
+            if (road_a2_syms.clear_err) road_a2_syms.clear_err();
           }
 
           int road_argon2_available(void) {
-            road_kdf_fetch_fn fetch = (road_kdf_fetch_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_fetch");
-            road_free_fn kfree = (road_free_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_free");
-            if (!fetch || !kfree) return 0;
-            void *kdf = fetch(NULL, "ARGON2ID", NULL);
+            if (!road_argon2_load_syms()) return 0;
+            void *kdf = road_a2_syms.fetch(NULL, "ARGON2ID", NULL);
             if (!kdf) {
               road_argon2_clear_err();
               return 0;
             }
-            kfree(kdf);
+            road_a2_syms.kfree(kdf);
             return 1;
           }
 
@@ -59,58 +105,44 @@ class Road
                                          long m_kib, long t_iter, long lanes, long out_len) {
             sp_ffi_bin_len = 0;
             if (out_len <= 0 || out_len > (long)sizeof(road_argon2_buf)) return "";
-            road_kdf_fetch_fn fetch = (road_kdf_fetch_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_fetch");
-            road_free_fn kfree = (road_free_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_free");
-            road_kdf_ctx_new_fn cnew = (road_kdf_ctx_new_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_CTX_new");
-            road_free_fn cfree = (road_free_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_CTX_free");
-            road_kdf_derive_fn derive = (road_kdf_derive_fn)dlsym(RTLD_DEFAULT, "EVP_KDF_derive");
-            road_bld_new_fn bnew = (road_bld_new_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_new");
-            road_free_fn bfree = (road_free_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_free");
-            road_bld_oct_fn boct = (road_bld_oct_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_push_octet_string");
-            road_bld_u32_fn bu32 = (road_bld_u32_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_push_uint32");
-            road_bld_to_fn bto = (road_bld_to_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_BLD_to_param");
-            road_free_fn pfree = (road_free_fn)dlsym(RTLD_DEFAULT, "OSSL_PARAM_free");
-            if (!fetch || !kfree || !cnew || !cfree || !derive ||
-                !bnew || !bfree || !boct || !bu32 || !bto || !pfree) {
-              return "";
-            }
+            if (!road_argon2_load_syms()) return "";
 
-            void *kdf = fetch(NULL, "ARGON2ID", NULL);
+            void *kdf = road_a2_syms.fetch(NULL, "ARGON2ID", NULL);
             if (!kdf) {
               road_argon2_clear_err();
               return "";
             }
-            void *ctx = cnew(kdf);
-            kfree(kdf);
+            void *ctx = road_a2_syms.cnew(kdf);
+            road_a2_syms.kfree(kdf);
             if (!ctx) {
               road_argon2_clear_err();
               return "";
             }
 
-            void *bld = bnew();
+            void *bld = road_a2_syms.bnew();
             if (!bld) {
-              cfree(ctx);
+              road_a2_syms.cfree(ctx);
               road_argon2_clear_err();
               return "";
             }
-            int ok = boct(bld, "pass", pass, (size_t)pass_len) == 1 &&
-                     boct(bld, "salt", salt, (size_t)salt_len) == 1 &&
-                     bu32(bld, "threads", (uint32_t)1) == 1 &&
-                     bu32(bld, "lanes", (uint32_t)lanes) == 1 &&
-                     bu32(bld, "memcost", (uint32_t)m_kib) == 1 &&
-                     bu32(bld, "iter", (uint32_t)t_iter) == 1 &&
-                     bu32(bld, "version", (uint32_t)0x13) == 1;
-            void *params = ok ? bto(bld) : NULL;
-            bfree(bld);
+            int ok = road_a2_syms.boct(bld, "pass", pass, (size_t)pass_len) == 1 &&
+                     road_a2_syms.boct(bld, "salt", salt, (size_t)salt_len) == 1 &&
+                     road_a2_syms.bu32(bld, "threads", (uint32_t)1) == 1 &&
+                     road_a2_syms.bu32(bld, "lanes", (uint32_t)lanes) == 1 &&
+                     road_a2_syms.bu32(bld, "memcost", (uint32_t)m_kib) == 1 &&
+                     road_a2_syms.bu32(bld, "iter", (uint32_t)t_iter) == 1 &&
+                     road_a2_syms.bu32(bld, "version", (uint32_t)0x13) == 1;
+            void *params = ok ? road_a2_syms.bto(bld) : NULL;
+            road_a2_syms.bfree(bld);
             if (!params) {
-              cfree(ctx);
+              road_a2_syms.cfree(ctx);
               road_argon2_clear_err();
               return "";
             }
 
-            ok = derive(ctx, road_argon2_buf, (size_t)out_len, params) == 1;
-            pfree(params);
-            cfree(ctx);
+            ok = road_a2_syms.derive(ctx, road_argon2_buf, (size_t)out_len, params) == 1;
+            road_a2_syms.pfree(params);
+            road_a2_syms.cfree(ctx);
             if (!ok) {
               memset(road_argon2_buf, 0, sizeof(road_argon2_buf));
               road_argon2_clear_err();
