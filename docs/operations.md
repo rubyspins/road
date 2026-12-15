@@ -185,10 +185,12 @@ retries, a terminal failure, crash recovery and an idempotency key for the recei
 
 ## Streaming (`stream`) and Server-Sent Events (`events`)
 
-- **`stream` holds its worker** for as long as the producing block runs. Size `WORKERS` for
-  the expected number of concurrent exports, and use `events` for long-lived push streams.
-  Writes stall at most `WRITE_TIMEOUT` seconds (default 5) before stopping the block via
-  `Road::StreamClosed` (which runs `ensure` blocks) and closing the socket.
+- **`stream` holds its worker** for as long as the producing block runs in single-threaded
+  mode (size `WORKERS` for the expected number of concurrent exports, or opt in to
+  `road/threads` with `THREADS=N` so `stream` runs on a pool thread with per-chunk
+  backpressure while other requests keep serving). Writes stall at most `WRITE_TIMEOUT`
+  seconds (default 5) before stopping the block via `Road::StreamClosed` (which runs
+  `ensure` blocks) and closing the socket.
 - **`events` does not hold the worker.** Open SSE connections live on the worker's event
   loop beside WebSockets, deliver `Road.broadcast` across workers and the jobs process, and
   run `every` ticks. `IDLE_TIMEOUT` does not close them; instead Road sends a `: keep-alive`
