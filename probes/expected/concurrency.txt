@@ -7,6 +7,8 @@ pipelined flood closed: closed=true healthy=true
 slow reader with pool: ok=20/20 fast=true
 http session and cookie isolation: true
 websocket broadcast from pool: ready=ready pub=broadcast=1 heard=from-pool
+sse broadcast from pool: init=true pub=broadcast=1 heard=true after=broadcast=0
+slow stream with pool: fast route unaffected: ok=10/10 fast=true parts=part1,part2,part3, end=true ka=true
 spooled upload under overlap: HTTP/1.1 200 OK | up.bin 50000 bytes sum=6378761 spooled=true | expected sum=6378761
 temp files left: 0
 9 MB text response: HTTP/1.1 200 OK | 9437184 bytes
