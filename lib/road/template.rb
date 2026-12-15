@@ -79,7 +79,7 @@ class Road
         line_only = (kind.nil? || kind == "#") && blank_tail?(literal) &&
                     text[after..].match?(/\A[ \t]*(\n|\z)/)
         if line_only
-          literal = literal.sub(/[ \t]*\z/, "")
+          literal = literal[0, (literal.rindex("\n") || -1) + 1] # drop the tag line's indentation
           after = text.index("\n", after)&.+(1) || text.length
         elsif trim == "-" && text[after] == "\n"
           after += 1
