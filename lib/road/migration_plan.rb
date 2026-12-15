@@ -93,11 +93,23 @@ class Road
     def skeleton
       if (m = name.match(/\Acreate_([a-z][a-z0-9_]*)\z/))
         ["schema.create_table(:#{m[1]}) do |t|", "  t.primary_key :id", "  t.string :name, null: false", "end"]
-      elsif (m = name.match(/\Aadd_([a-z][a-z0-9_]*)_to_([a-z][a-z0-9_]*)\z/))
-        ["schema.add_column(:#{m[2]}, :#{m[1]}, :string)"]
+      elsif (pair = column_and_table)
+        ["schema.add_column(:#{pair[1]}, :#{pair[0]}, :string)"]
       else
         ["schema.add_column(:table_name, :column_name, :string)"]
       end
+    end
+
+    IDENTIFIER = /\A[a-z][a-z0-9_]*\z/
+
+    # add_stock_to_items => ["stock", "items"], split at the last _to_ (no backtracking).
+    def column_and_table
+      return nil unless name.start_with?("add_")
+      cut = name.rindex("_to_")
+      return nil if cut.nil? || cut <= 4
+      column = name[4...cut]
+      table = name[(cut + 4)..]
+      column.match?(IDENTIFIER) && table.match?(IDENTIFIER) ? [column, table] : nil
     end
   end
 end
