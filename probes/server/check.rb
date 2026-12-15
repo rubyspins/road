@@ -85,6 +85,16 @@ def run_checks(command)
   stop(pid, "sigterm with 2 workers")
   big_files(command)
   jobs(command)
+  threads_requires_opt_in(command)
+end
+
+# Setting THREADS > 0 without requiring road/threads fails at boot with a clear message.
+def threads_requires_opt_in(command)
+  err_log = File.join(SAVE_DIR, "threads-err.log")
+  pid = Process.spawn(ENV_VARS.merge("WORKERS" => "1", "THREADS" => "4"), *command, out: File::NULL, err: err_log, pgroup: true)
+  _, status = Process.wait2(pid)
+  err = File.read(err_log)
+  check "threads without road/threads fails at boot", "failed=#{!status.success?} mentions_require=#{err.include?('require "road/threads"')}"
 end
 
 # Jobs run in one process of their own: again after an error, beside requests, and in a

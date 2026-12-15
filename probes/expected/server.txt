@@ -27,3 +27,4 @@ requests do not wait for a job: true
 killed jobs process is replaced: true
 sigterm with jobs: exit=0 signaled=false
 no job after sigterm: true
+threads without road/threads fails at boot: failed=true mentions_require=true
