@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
+Thread pools, streaming and server-sent events, chunked uploads, Argon2id passwords and web helpers.
+
 ### Added
 
 - `Road::Server` now decodes `Transfer-Encoding: chunked` request bodies (hex sizes, extensions, trailers dropped without merging into headers) and answers `Expect: 100-continue` on HTTP/1.1 only after headers pass framing, size (`max_body:`/`MAX_BODY`) and route checks. Decoded bodies buffer in memory up to `SPOOL_AT`, spill to an owner-only temporary file past it (cleaned up on completion, 413 or disconnect), and answer 413 as soon as the limit is passed. Conflicting or repeated `Transfer-Encoding`/`Content-Length`, non-`chunked` codings, chunked on HTTP/1.0, malformed sizes, missing CRLF, bare CR/LF and trailers over `MAX_HEAD` answer 400 and close the connection without reading further bytes; unsupported `Expect` values answer 417. Probes: `probes/chunked.rb`, `probes/api/chunked_decoder.rb`, `probes/body_limit.rb`.
@@ -28,6 +32,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Changed
 
+- A route segment with `.:` is now a stem and an extension: `get "/files/:name.:ext"` passes two values (`name`, `ext`) instead of one named `name.:ext`. Rename such parameters before upgrading.
 - `Road::Server` writes and `send_file` streaming are now non-blocking on both CRuby and Spinel native: unsent bytes stay in per-connection write queues watched for socket writability (`EPOLLOUT`/`EVFILT_WRITE`/`IO.select`) with a 5 s write-stall timeout, so a slow reader never delays other clients and stalled downloads cut cleanly at `SHUTDOWN_TIMEOUT` even with one worker. A client that closes its sending side after a request still gets the whole answer. Probe: `probes/server/check.rb`.
 
 ## [0.7.2.pre1] - 2026-12-15
@@ -326,7 +331,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.7.2.pre1...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/rubyspins/spin-road/compare/v0.7.2.pre1...v0.8.0
 [0.7.2.pre1]: https://github.com/rubyspins/spin-road/compare/v0.7.1...v0.7.2.pre1
 [0.7.1]: https://github.com/rubyspins/spin-road/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/rubyspins/spin-road/compare/v0.6.0...v0.7.0
