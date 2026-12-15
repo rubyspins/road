@@ -1,0 +1,195 @@
+# Parity check for Road::Server with road/threads (THREADS=4, QUEUE_LIMIT=2, WORKERS=1).
+# Runs against CRuby and the native binary; outputs must match byte for byte.
+require "fileutils"
+require "socket"
+require "timeout"
+
+PORT = TCPServer.open("127.0.0.1", 0) { |server| server.addr[1] }
+TMP_DIR = File.expand_path("../build/concurrency-tmp", __dir__)
+SAVE_DIR = File.expand_path("../build/concurrency-saved", __dir__)
+MARK_DIR = File.expand_path("../build/concurrency-marks", __dir__)
+SPAWNED = []
+at_exit { SPAWNED.each { |pid| Process.kill("KILL", -pid) rescue nil } }
+
+def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+def check(label, value) = puts("#{label}: #{value}")
+
+def wait_until(timeout)
+  deadline = now + timeout
+  until (res = yield)
+    return false if now > deadline
+    sleep 0.01
+  end
+  true
+end
+
+def start(command, env = {})
+  base = {
+    "BIND" => "127.0.0.1",
+    "PORT" => PORT.to_s,
+    "WORKERS" => "1",
+    "THREADS" => "4",
+    "QUEUE_LIMIT" => "2",
+    "IDLE_TIMEOUT" => "2",
+    "SPOOL_AT" => "4096",
+    "MAX_BODY" => (8 * 1024 * 1024).to_s,
+    "SHUTDOWN_TIMEOUT" => "2",
+    "TMPDIR" => TMP_DIR,
+    "SAVE_DIR" => SAVE_DIR,
+    "MARK_DIR" => MARK_DIR
+  }.merge(env)
+  pid = Process.spawn(base, *command, out: File::NULL, err: File::NULL, pgroup: true)
+  SPAWNED << pid
+  ok = wait_until(10) do
+    abort "server exited at start" if Process.wait(pid, Process::WNOHANG)
+    TCPSocket.new("127.0.0.1", PORT).close
+    true
+  rescue Errno::ECONNREFUSED, Errno::ECONNRESET
+    false
+  end
+  abort "server did not start" unless ok
+  pid
+end
+
+def stop(pid, label)
+  Process.kill("TERM", pid)
+  status = nil
+  wait_until(5) { status = Process.wait2(pid, Process::WNOHANG)&.last }
+  if status.nil?
+    Process.kill("KILL", pid)
+    Process.wait(pid)
+  end
+  check label, status ? "exit=#{status.exitstatus.inspect} signaled=#{status.signaled?}" : "timeout"
+end
+
+def exchange(raw, timeout: 5)
+  sock = TCPSocket.new("127.0.0.1", PORT)
+  sock.write(raw)
+  out = +"".b
+  deadline = now + timeout
+  while (left = deadline - now) > 0 && IO.select([sock], nil, nil, left)
+    chunk = sock.readpartial(65536) rescue break
+    out << chunk
+  end
+  out
+ensure
+  sock&.close
+end
+
+def get(path) = exchange("GET #{path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+def status_line(out) = out[%r{\AHTTP/1\.1 \d{3}[^\r]*}] || "none"
+def body_of(out) = out.split("\r\n\r\n", 2)[1].to_s
+
+def ws_text(sock)
+  opcode, length = sock.read(2).unpack("CC")
+  length = sock.read(2).unpack1("n") if length == 126
+  payload = sock.read(length)
+  opcode == 129 ? payload : ws_text(sock)
+end
+
+[TMP_DIR, SAVE_DIR, MARK_DIR].each { |dir| FileUtils.rm_rf(dir) && FileUtils.mkdir_p(dir) }
+File.binwrite(File.join(SAVE_DIR, "big.bin"), Random.new(42).bytes(3 * 1024 * 1024))
+
+pid = start(ARGV)
+
+# 1. One slow request (800 ms) does not block fast requests.
+slow1 = Thread.new { get("/slow/800?mark=s1") }
+wait_until(3) { File.exist?(File.join(MARK_DIR, "s1")) }
+t0 = now
+fast1 = 10.times.count { body_of(get("/fast/one")) == "fast one" }
+elapsed1 = now - t0
+check "1 slow request: fast route unaffected", "ok=#{fast1}/10 fast=#{elapsed1 < 0.4} slow=#{body_of(slow1.value)}"
+
+# 2. N-1 (3 of 4) slow requests do not block fast requests.
+slow3 = (1..3).map { |i| Thread.new { get("/slow/800?mark=s3_#{i}") } }
+wait_until(3) { (1..3).all? { |i| File.exist?(File.join(MARK_DIR, "s3_#{i}")) } }
+t0 = now
+fast3 = 10.times.count { body_of(get("/fast/three")) == "fast three" }
+elapsed3 = now - t0
+slow3_ok = slow3.count { |t| body_of(t.value) == "slow 800" }
+check "N-1 slow requests: fast route unaffected", "ok=#{fast3}/10 fast=#{elapsed3 < 0.4} slow=#{slow3_ok}/3"
+
+# 3. Bounded queue (THREADS=4, QUEUE_LIMIT=2): 4 active + 2 queued -> 7th gets 503 immediately.
+fill_active = (1..4).map { |i| Thread.new { get("/slow/700?mark=q_#{i}") } }
+wait_until(3) { (1..4).all? { |i| File.exist?(File.join(MARK_DIR, "q_#{i}")) } }
+fill_queued = (1..2).map do
+  s = TCPSocket.new("127.0.0.1", PORT)
+  s.write("GET /slow/300 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+  s
+end
+sleep 0.1 # ensure both queued requests are accepted and enqueued
+overflow = get("/fast/overflow")
+check "full queue answers 503", status_line(overflow)
+fill_active.each(&:join)
+fill_queued.each { |s| s.read; s.close }
+check "recovers after queue drains", "#{status_line(get("/fast/after"))} | #{body_of(get("/fast/after"))}"
+
+# 4. Pipelined response order: slow first, then two fast on one keep-alive connection.
+pipelined = "GET /slow/150 HTTP/1.1\r\nHost: x\r\n\r\n" \
+            "GET /fast/second HTTP/1.1\r\nHost: x\r\n\r\n" \
+            "GET /fast/third HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+pipe_out = exchange(pipelined)
+bodies = pipe_out.scan(/(?:slow 150|fast second|fast third)/)
+check "pipelined response order", bodies.join(", ")
+
+# 5. Slow reader downloading 3 MB does not delay others.
+slow_r = TCPSocket.new("127.0.0.1", PORT)
+slow_r.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 16_384)
+slow_r.write("GET /files/big.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+slow_r.readpartial(4096)
+t0 = now
+sr_fast = 20.times.count { body_of(get("/fast/sr")) == "fast sr" }
+sr_elapsed = now - t0
+slow_r.close
+check "slow reader with pool", "ok=#{sr_fast}/20 fast=#{sr_elapsed < 0.5}"
+
+# 6. Overlapping HTTP sessions, headers, and cookies never cross.
+names = %w[ada grace linus alan]
+iso_threads = names.map do |name|
+  Thread.new do
+    raw = get("/session/#{name}?ms=150&q=q#{name}")
+    head, body = raw.split("\r\n\r\n", 2)
+    x_user = head[/^x-user:\s*(\S+)/i, 1]
+    seen_cookie = head[/^set-cookie:\s*seen=([^;\r\n]+)/i, 1]
+    has_session = head.match?(/^set-cookie:\s*conc\.session=/i)
+    [name, body, x_user, seen_cookie, has_session]
+  end
+end
+iso_ok = iso_threads.map(&:value).all? do |name, body, x_user, seen_cookie, has_session|
+  body == "user=#{name} q=q#{name} session=#{name}" && x_user == name && seen_cookie == name && has_session
+end
+check "http session and cookie isolation", iso_ok
+
+# 7. WebSocket receives Road.broadcast triggered from a pool thread.
+ws = TCPSocket.new("127.0.0.1", PORT)
+ws.write("GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" \
+         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+Timeout.timeout(5) do
+  nil while (line = ws.gets) && line != "\r\n"
+  ready_msg = ws_text(ws)
+  pub = exchange("POST /say?msg=from-pool HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+  heard = ws_text(ws)
+  check "websocket broadcast from pool", "ready=#{ready_msg} pub=#{body_of(pub)} heard=#{heard}"
+end
+ws.close
+
+# 8. Spooled upload alongside a slow request leaves zero temp files.
+data = Random.new(99).bytes(50_000)
+sum = 0
+data.each_byte { |b| sum = (sum + b) % 4294967296 }
+boundary = "ConcBoundary"
+mp_body = "--#{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"up.bin\"\r\n" \
+          "Content-Type: application/octet-stream\r\n\r\n".b + data + "\r\n--#{boundary}--\r\n".b
+mp_req = "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=#{boundary}\r\n" \
+         "Content-Length: #{mp_body.bytesize}\r\nConnection: close\r\n\r\n".b + mp_body
+slow_bg = Thread.new { get("/slow/250") }
+up_out = exchange(mp_req)
+slow_bg.join
+check "spooled upload under overlap", "#{status_line(up_out)} | #{body_of(up_out)} | expected sum=#{sum}"
+check "temp files left", Dir.children(TMP_DIR).size
+
+# 9. Graceful SIGTERM waits for an in-flight pooled request.
+in_flight = Thread.new { get("/slow/400?mark=term") }
+wait_until(3) { File.exist?(File.join(MARK_DIR, "term")) }
+stop(pid, "sigterm with in-flight pool request")
+check "in-flight request completed before exit", "#{status_line(in_flight.value)} | #{body_of(in_flight.value)}"
