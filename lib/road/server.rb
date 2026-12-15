@@ -45,6 +45,7 @@ class Road
     LENGTH_REQUIRED = "HTTP/1.1 411 Length Required\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     HEAD_TOO_LARGE = "HTTP/1.1 431 Request Header Fields Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     BODY_TOO_LARGE = "HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+    SERVICE_UNAVAILABLE = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     MAX_HEAD = 8192
     MAX_BODY = 65536
     BACKLOG = 1024     # the kernel caps it (somaxconn: 128 on macOS, 4096 on recent Linux)
@@ -73,17 +74,24 @@ class Road
     SHUTDOWN_TIMEOUT = 5.0
     WRITE_STALL = 5.0 # seconds a pending write may make no progress before closing the socket
 
-    # Builds a server from BIND, PORT, WORKERS, IDLE_TIMEOUT, MAX_BODY, SPOOL_AT and
-    # SHUTDOWN_TIMEOUT in ENV.
+    def self.threaded_supported? = false
+
+    # Builds a server from BIND, PORT, WORKERS, IDLE_TIMEOUT, MAX_BODY, SPOOL_AT,
+    # SHUTDOWN_TIMEOUT, THREADS and QUEUE_LIMIT in ENV.
     def self.from_env(handler)
       new(handler, ENV.fetch("BIND", "127.0.0.1"), ENV.fetch("PORT", "4592").to_i,
           ENV.fetch("WORKERS", "1").to_i, ENV.fetch("IDLE_TIMEOUT", "10").to_f,
           ENV.fetch("MAX_BODY", MAX_BODY.to_s).to_i, Road::SPOOL_AT,
-          ENV.fetch("SHUTDOWN_TIMEOUT", SHUTDOWN_TIMEOUT.to_s).to_f)
+          ENV.fetch("SHUTDOWN_TIMEOUT", SHUTDOWN_TIMEOUT.to_s).to_f,
+          ENV.fetch("THREADS", "0").to_i, ENV.fetch("QUEUE_LIMIT", "0").to_i)
     end
 
     def initialize(handler, host, port, workers, idle_timeout = 10.0, max_body = MAX_BODY, spool_at = Road::SPOOL_AT,
-                   shutdown_timeout = SHUTDOWN_TIMEOUT)
+                   shutdown_timeout = SHUTDOWN_TIMEOUT, threads = 0, queue_limit = 0)
+      raise ArgumentError, "THREADS must be a non-negative Integer" unless threads.is_a?(Integer) && threads >= 0
+      if threads > 0 && !Server.threaded_supported?
+        raise ArgumentError, "THREADS=#{threads} requires `require \"road/threads\"`"
+      end
       @handler = handler
       @host = host
       @port = port
@@ -91,10 +99,13 @@ class Road
       @idle_timeout = idle_timeout
       @max_body = max_body
       @spool_at = spool_at
+      @threads = threads
+      @queue_limit = queue_limit > 0 ? queue_limit : (threads > 0 ? (threads * 16 > 64 ? threads * 16 : 64) : 0)
       @jobs = []
       @websockets = {}
       @writers = {} # fd => Outbox, for responses and file streams waiting for socket space
       @upgrade = nil
+      @parsed = nil
       @spools = {} # fd => Spool, for bodies still arriving
       @file = nil  # set by drain when a response's file must be streamed next
       @shutdown_timeout = shutdown_timeout
@@ -247,11 +258,26 @@ class Road
       def write(fd, str) = @server.write_nonblock(@net, fd, str)
     end
 
-    # Serves every complete request (head plus Content-Length body) in buf, appending
-    # the responses to out. Returns the bytes of an unfinished request, or nil when
-    # the connection must close. It stops after a response whose file must be streamed
-    # (@file), returning the bytes after it.
-    def drain(fd, buf, out)
+    # A complete parsed HTTP request ready to dispatch (inline or on a pool thread).
+    class ParsedRequest
+      attr_reader :method, :target, :headers, :body, :body_path, :close_conn
+
+      def initialize(method, target, headers, body, body_path, close_conn)
+        @method = method
+        @target = target
+        @headers = headers
+        @body = body
+        @body_path = body_path
+        @close_conn = close_conn
+      end
+    end
+
+    # Parses the next complete request (head plus Content-Length body or finished spool)
+    # from buf. Sets @parsed and returns remaining bytes; returns remaining bytes with
+    # @parsed = nil when more data is needed; appends an error response to out and returns
+    # nil when the request is rejected and the connection must close.
+    def parse_one(fd, buf, out)
+      @parsed = nil
       loop do
         spool = @spools[fd]
         if spool
@@ -259,12 +285,9 @@ class Road
           return buf if spool.remaining > 0
           @spools.delete(fd)
           spool.close
-          @handler.respond(spool.method, spool.target, spool.headers, "", out, spool.path)
-          File.delete(spool.path) if File.exist?(spool.path)
-          @file = @handler.file_to_send
-          return nil if Server.close_requested?(spool.headers)
-          return buf if @file
-          next
+          @parsed = ParsedRequest.new(spool.method, spool.target, spool.headers, "", spool.path,
+                                      Server.close_requested?(spool.headers))
+          return buf
         end
         head_end = buf.index("\r\n\r\n")
         return buf.bytesize > MAX_HEAD ? reject(out, HEAD_TOO_LARGE) : buf if head_end.nil?
@@ -295,12 +318,28 @@ class Road
         return reject(out, BAD_REQUEST) if version.nil?
 
         body = buf.byteslice(body_start, length)
-        buf = buf.byteslice(body_start + length, buf.bytesize)
-        @handler.respond(method, target, headers, body, out, nil)
+        rest = buf.byteslice(body_start + length, buf.bytesize)
+        @parsed = ParsedRequest.new(method, target, headers, body, nil, Server.close_requested?(headers))
+        return rest
+      end
+    end
+
+    # Serves every complete request (head plus Content-Length body) in buf, appending
+    # the responses to out. Returns the bytes of an unfinished request, or nil when
+    # the connection must close. It stops after a response whose file must be streamed
+    # (@file), returning the bytes after it.
+    def drain(fd, buf, out)
+      loop do
+        buf = parse_one(fd, buf, out)
+        req = @parsed
+        return buf if req.nil?
+        @parsed = nil
+        @handler.respond(req.method, req.target, req.headers, req.body, out, req.body_path)
+        File.delete(req.body_path) if req.body_path && File.exist?(req.body_path)
         @file = @handler.file_to_send
         @upgrade = @handler.upgrade_to if @handler.respond_to?(:upgrade_to)
         return buf if @upgrade
-        return nil if Server.close_requested?(headers)
+        return nil if req.close_conn
         return buf if @file
       end
     end
@@ -726,7 +765,15 @@ class Road
         @inbox = @inboxes[index]
         Road::BROADCAST.join(@outboxes, index)
       end
-      event_loop(server)
+      if @threads > 0
+        threaded_event_loop(server)
+      else
+        event_loop(server)
+      end
+    end
+
+    def threaded_event_loop(_server)
+      raise ArgumentError, "THREADS=#{@threads} requires `require \"road/threads\"`"
     end
 
     # True in a forked process whose parent has died (SIGKILL, an OOM kill): it would

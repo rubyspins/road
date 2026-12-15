@@ -60,11 +60,33 @@ class Road
     0
   end
 
+  # Monotonic counter for temporary file paths. Overridden with locking by road/threads.
+  def self.next_temp_id
+    TEMP_SEQ[0] += 1
+  end
+
+  # Current thread identifier (0 in single-threaded native builds; overridden by road/threads).
+  if RUBY_ENGINE == "spinel"
+    def self.thread_id = 0
+
+    # No-op lock in single-threaded native builds; road/threads replaces it with a Mutex.
+    class Lock
+      def initialize = nil
+      def synchronize = yield
+    end
+  else
+    def self.thread_id = Thread.current.object_id
+
+    class Lock
+      def initialize = @mutex = Mutex.new
+      def synchronize(&block) = @mutex.synchronize(&block)
+    end
+  end
+
   # A fresh path for a temporary file: TMPDIR (or /tmp), this process and a counter.
   def self.temp_path(tag)
-    TEMP_SEQ[0] += 1
     dir = (ENV["TMPDIR"] || "/tmp").delete_suffix("/")
-    "#{dir}/road-#{Process.pid}-#{TEMP_SEQ[0]}-#{tag}"
+    "#{dir}/road-#{Process.pid}-#{next_temp_id}-#{tag}"
   end
 
   # Creates path for writing, readable by this user only; fails if it exists.
@@ -1114,10 +1136,35 @@ end
       out
     end
 
+    # Result of an isolated request dispatch (no shared router state mutated).
+    class DispatchResult
+      attr_reader :out, :file_to_send, :upgrade_to
+
+      def initialize(out, file_to_send, upgrade_to)
+        @out = out
+        @file_to_send = file_to_send
+        @upgrade_to = upgrade_to
+      end
+    end
+
     # Road::Server's handler interface (lib/road/server.rb); head is the raw header block.
     def respond(method, target, head, body, out, body_path = nil)
       path, query = target.split("?", 2)
       serve(method, path, query || "", head, body, out, body_path)
+    end
+
+    # Thread-safe dispatch returning a self-contained DispatchResult without touching
+    # @req, @res, @file_to_send or @upgrade_to on this Router.
+    def respond_isolated(method, target, head, body, body_path = nil)
+      path, query = target.split("?", 2)
+      req = Request.new.reset(method, path, query || "", head, body, nil, body_path)
+      res = dispatch(req, Response.new)
+      out = +""
+      res.write_to(out, method == "HEAD")
+      upgrade = res.status == 101 ? res.upgrade : nil
+      file = method == "HEAD" || NO_BODY.include?(res.status) ? nil : res.file_path
+      req.cleanup
+      DispatchResult.new(out, file, upgrade)
     end
 
     # The body limit of the route that would serve method and target, in bytes, or -1
@@ -1623,77 +1670,77 @@ end
     end
   end
 
-  if RUBY_ENGINE == "spinel"
-    CURRENT = Context.new
-  else
-    # CRuby: CURRENT reads and writes the context of the calling thread (set by the
-    # router for each request), so a threaded Rack server cannot mix up requests.
-    # Outside a request it falls back to one shared context, as before.
-    class ThreadContext
-      def initialize
-        @shared = Context.new
-      end
-
-      def current = Thread.current[:road_context] || @shared
-
-      def req = current.req
-      def req=(value)
-        current.req = value
-      end
-
-      def res = current.res
-      def res=(value)
-        current.res = value
-      end
-
-      def store = current.store
-      def store=(value)
-        current.store = value
-      end
-
-      def session = current.session
-      def session=(value)
-        current.session = value
-      end
-
-      def session_json = current.session_json
-      def session_json=(value)
-        current.session_json = value
-      end
-
-      def session_id = current.session_id
-      def session_id=(value)
-        current.session_id = value
-      end
-
-      def session_account = current.session_account
-      def session_account=(value)
-        current.session_account = value
-      end
-
-      def observer = current.observer
-      def observer=(value)
-        current.observer = value
-      end
-
-      def observer_router = current.observer_router
-      def observer_router=(value)
-        current.observer_router = value
-      end
-
-      def request_outcome = current.request_outcome
-      def request_outcome=(value)
-        current.request_outcome = value
-      end
-
-      def outer = current.outer
-      def outer=(value)
-        current.outer = value
-      end
+  # CURRENT delegates to the active request's Context. In single-threaded native builds
+  # current returns @shared with no Thread reference; on CRuby (and natively when
+  # road/threads is required) current reads Thread.current[:road_context].
+  class ThreadContext
+    def initialize
+      @shared = Context.new
     end
 
-    CURRENT = ThreadContext.new
+    if RUBY_ENGINE == "spinel"
+      def current = @shared
+    else
+      def current = Thread.current[:road_context] || @shared
+    end
+
+    def req = current.req
+    def req=(value)
+      current.req = value
+    end
+
+    def res = current.res
+    def res=(value)
+      current.res = value
+    end
+
+    def store = current.store
+    def store=(value)
+      current.store = value
+    end
+
+    def session = current.session
+    def session=(value)
+      current.session = value
+    end
+
+    def session_json = current.session_json
+    def session_json=(value)
+      current.session_json = value
+    end
+
+    def session_id = current.session_id
+    def session_id=(value)
+      current.session_id = value
+    end
+
+    def session_account = current.session_account
+    def session_account=(value)
+      current.session_account = value
+    end
+
+    def observer = current.observer
+    def observer=(value)
+      current.observer = value
+    end
+
+    def observer_router = current.observer_router
+    def observer_router=(value)
+      current.observer_router = value
+    end
+
+    def request_outcome = current.request_outcome
+    def request_outcome=(value)
+      current.request_outcome = value
+    end
+
+    def outer = current.outer
+    def outer=(value)
+      current.outer = value
+    end
   end
+
+  CURRENT = ThreadContext.new
 
   # Route blocks are written in the app's class body, so self in them is the app
   # class: these class methods are what a block calls as params, json, halt...

@@ -281,7 +281,7 @@ class Road
   # the outboxes of every worker's inbox when the server runs forked workers.
   class Broadcast
     def initialize
-      @lock = Mutex.new if RUBY_ENGINE != "spinel"
+      @lock = Road::Lock.new
       @channels = {}
       @outboxes = []
       @own = -1
@@ -298,11 +298,7 @@ class Road
     # Rack callbacks and request threads share this registry. Take snapshots
     # under the lock, but never hold it across a write to a client.
     def subscribe(channel, connection)
-      if RUBY_ENGINE == "spinel"
-        add_subscriber(channel, connection)
-      else
-        @lock.synchronize { add_subscriber(channel, connection) }
-      end
+      @lock.synchronize { add_subscriber(channel, connection) }
     end
 
     def add_subscriber(channel, connection)
@@ -315,11 +311,7 @@ class Road
     end
 
     def unsubscribe(channel, connection)
-      if RUBY_ENGINE == "spinel"
-        remove_subscriber(channel, connection)
-      else
-        @lock.synchronize { remove_subscriber(channel, connection) }
-      end
+      @lock.synchronize { remove_subscriber(channel, connection) }
     end
 
     def remove_subscriber(channel, connection)
@@ -330,19 +322,11 @@ class Road
     end
 
     def forget(connection)
-      if RUBY_ENGINE == "spinel"
-        @channels.keys.each { |channel| remove_subscriber(channel, connection) }
-      else
-        @lock.synchronize { @channels.keys.each { |channel| remove_subscriber(channel, connection) } }
-      end
+      @lock.synchronize { @channels.keys.each { |channel| remove_subscriber(channel, connection) } }
     end
 
     def deliver(channel, message)
-      list = if RUBY_ENGINE == "spinel"
-               @channels[channel]&.dup
-             else
-               @lock.synchronize { @channels[channel]&.dup }
-             end
+      list = @lock.synchronize { @channels[channel]&.dup }
       return 0 if list.nil?
       sent = 0
       list.each do |connection|
