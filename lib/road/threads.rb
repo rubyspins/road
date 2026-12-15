@@ -306,7 +306,7 @@ class Road
         failed = false
         begin
           res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path, req.version)
-          out = res.out
+          out = req.close_header ? Server.with_close_header(res.out) : res.out
           file = res.file_to_send
           upgrade = res.upgrade_to
           stream = res.stream_to_send
@@ -388,6 +388,10 @@ class Road
           close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if !ok || !@writers.key?(fd)
           bufs[fd] = "" if bufs.key?(fd)
         else
+          if !err_out.empty? && !write_response(net, fd, err_out, nil, false, now)
+            close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
+            return
+          end
           bufs[fd] = rest.empty? ? "" : rest.dup
         end
         return
@@ -398,6 +402,11 @@ class Road
         ok = write_response(net, fd, SERVICE_UNAVAILABLE, nil, true, now)
         close_threaded_conn(net, bufs, seen, conns, in_flight, fd) if !ok || !@writers.key?(fd)
         bufs[fd] = "" if bufs.key?(fd)
+        return
+      end
+      if !err_out.empty? && !write_response(net, fd, err_out, nil, false, now)
+        File.delete(req.body_path) if req.body_path && File.exist?(req.body_path)
+        close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
         return
       end
       cid = conns[fd]

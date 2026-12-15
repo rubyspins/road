@@ -51,6 +51,10 @@ class ConcurrencyApp < Road
     text "user=#{name} q=#{query["q"]} session=#{session["user"]}"
   end
 
+  post "/echo", max_body: 1024 do
+    text "#{body.bytesize}:#{body}"
+  end
+
   post "/upload" do
     file = upload("file")
     halt 400, "no file" unless file
