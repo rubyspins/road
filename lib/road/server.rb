@@ -41,10 +41,12 @@ require_relative "websocket"
 
 class Road
   class Server
+    CONTINUE = "HTTP/1.1 100 Continue\r\n\r\n"
     BAD_REQUEST = "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     LENGTH_REQUIRED = "HTTP/1.1 411 Length Required\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     HEAD_TOO_LARGE = "HTTP/1.1 431 Request Header Fields Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     BODY_TOO_LARGE = "HTTP/1.1 413 Content Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+    EXPECTATION_FAILED = "HTTP/1.1 417 Expectation Failed\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     SERVICE_UNAVAILABLE = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     MAX_HEAD = 8192
     MAX_BODY = 65536
@@ -54,6 +56,96 @@ class Road
     CONTENT_LENGTH = /^content-length:/i
     TRANSFER_ENCODING = /^transfer-encoding:/i
     CONNECTION_CLOSE = /^connection:[^\r\n]*close/i
+
+    # Parsed framing metadata from a request's headers.
+    class Framing
+      attr_reader :chunked, :length, :expect_continue, :error
+
+      def initialize(chunked, length, expect_continue, error)
+        @chunked = chunked
+        @length = length
+        @expect_continue = expect_continue
+        @error = error
+      end
+    end
+
+    # RFC 9110 section 5.6.2 token character (tchar).
+    def self.tchar?(b)
+      return true if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+      b == 33 || b == 35 || b == 36 || b == 37 || b == 38 || b == 39 || b == 42 ||
+        b == 43 || b == 45 || b == 46 || b == 94 || b == 95 || b == 96 || b == 124 || b == 126
+    end
+
+    # True when str contains a LF byte not preceded by CR.
+    def self.bare_lf?(str)
+      pos = 0
+      while (lf = str.index("\n", pos))
+        return true if lf == 0 || str.getbyte(lf - 1) != 13
+        pos = lf + 1
+      end
+      false
+    end
+
+    # Strict HTTP/1.1 header/trailer field-line syntax: 1+ tchar, ":", value without
+    # bare CR/LF or disallowed control bytes (RFC 9110 section 5.5).
+    def self.valid_field_line?(line)
+      colon = line.index(":")
+      return false if colon.nil? || colon == 0
+      i = 0
+      while i < colon
+        return false unless tchar?(line.getbyte(i))
+        i += 1
+      end
+      i = colon + 1
+      len = line.bytesize
+      while i < len
+        b = line.getbyte(i)
+        return false if (b < 32 && b != 9) || b == 127
+        i += 1
+      end
+      true
+    end
+
+    # Parses Transfer-Encoding, Content-Length and Expect strictly to prevent request
+    # smuggling. Returns Framing with error :bad (400), :expect (417), or nil.
+    def self.parse_framing(headers, version)
+      seen_cl = false
+      seen_te = false
+      chunked = false
+      length = 0
+      expect_continue = false
+      expect_bad = false
+      unless headers.empty?
+        headers.split("\r\n", -1).each do |line|
+          return Framing.new(false, 0, false, :bad) if line.include?("\r") || line.include?("\n")
+          return Framing.new(false, 0, false, :bad) unless valid_field_line?(line)
+          colon = line.index(":")
+          name = line.byteslice(0, colon).downcase
+          val = line.byteslice(colon + 1, line.bytesize - colon - 1)
+          if name == "content-length"
+            return Framing.new(false, 0, false, :bad) if seen_cl || seen_te
+            seen_cl = true
+            digits = val[/\A[ \t]*(\d+)[ \t]*\z/, 1]
+            return Framing.new(false, 0, false, :bad) if digits.nil? || digits.bytesize > 18
+            length = digits.to_i
+          elsif name == "transfer-encoding"
+            return Framing.new(false, 0, false, :bad) if seen_te || seen_cl
+            return Framing.new(false, 0, false, :bad) unless version == "HTTP/1.1"
+            return Framing.new(false, 0, false, :bad) unless val.match?(/\A[ \t]*chunked[ \t]*\z/i)
+            seen_te = true
+            chunked = true
+          elsif name == "expect"
+            if val.match?(/\A[ \t]*100-continue[ \t]*\z/i)
+              expect_continue = true
+            else
+              expect_bad = true
+            end
+          end
+        end
+      end
+      return Framing.new(false, 0, false, :expect) if expect_bad
+      Framing.new(chunked, length, expect_continue, nil)
+    end
 
     def self.content_length(headers)
       return 0 unless headers.match?(CONTENT_LENGTH)
@@ -194,6 +286,253 @@ class Road
       def discard
         @io.close rescue nil
         File.delete(@path) if File.exist?(@path)
+      end
+    end
+
+    # Streaming RFC 9112 chunked transfer-coding decoder beside Spool.
+    # Decodes into memory up to spool_at, then spills into an owner-only temporary file,
+    # enforcing the decoded body limit as bytes arrive. Trailers are validated up to
+    # MAX_HEAD and dropped (never merged into request headers).
+    class ChunkedBody
+      MAX_CHUNK_LINE = MAX_HEAD
+      MAX_HEX_DIGITS = 15 # fits comfortably in a signed 64-bit Integer without overflow
+
+      attr_reader :path, :method, :target, :headers, :error
+
+      # Parses "chunk-size [ chunk-ext ]" (without CRLF). Returns size >= 0, or -1 if invalid.
+      def self.parse_size_line(line)
+        len = line.bytesize
+        return -1 if len == 0
+        semi = line.index(";")
+        if semi
+          return -1 unless valid_chunk_ext?(line, semi)
+          end_hex = semi
+          end_hex -= 1 while end_hex > 0 && ((b = line.getbyte(end_hex - 1)) == 32 || b == 9)
+        else
+          end_hex = len
+        end
+        return -1 if end_hex == 0 || end_hex > MAX_HEX_DIGITS
+        val = 0
+        i = 0
+        while i < end_hex
+          b = line.getbyte(i)
+          if b >= 48 && b <= 57
+            digit = b - 48
+          elsif b >= 65 && b <= 70
+            digit = b - 55
+          elsif b >= 97 && b <= 102
+            digit = b - 87
+          else
+            return -1
+          end
+          val = (val << 4) | digit
+          i += 1
+        end
+        val
+      end
+
+      # Validates RFC 9112 section 7.1.1 chunk-ext starting at the first ";".
+      def self.valid_chunk_ext?(line, pos)
+        len = line.bytesize
+        while pos < len
+          pos += 1 while pos < len && ((b = line.getbyte(pos)) == 32 || b == 9)
+          return false if pos >= len || line.getbyte(pos) != 59 # ";"
+          pos += 1
+          pos += 1 while pos < len && ((b = line.getbyte(pos)) == 32 || b == 9)
+          name_start = pos
+          pos += 1 while pos < len && Server.tchar?(line.getbyte(pos))
+          return false if pos == name_start
+          after_name = pos
+          pos += 1 while pos < len && ((b = line.getbyte(pos)) == 32 || b == 9)
+          if pos < len && line.getbyte(pos) == 61 # "="
+            pos += 1
+            pos += 1 while pos < len && ((b = line.getbyte(pos)) == 32 || b == 9)
+            return false if pos >= len
+            if line.getbyte(pos) == 34 # '"'
+              pos += 1
+              closed = false
+              while pos < len
+                b = line.getbyte(pos)
+                pos += 1
+                if b == 34
+                  closed = true
+                  break
+                elsif b == 92 # "\\"
+                  return false if pos >= len
+                  eb = line.getbyte(pos)
+                  return false unless eb == 9 || (eb >= 32 && eb <= 126) || eb >= 128
+                  pos += 1
+                else
+                  return false unless b == 9 || (b >= 32 && b <= 126) || b >= 128
+                end
+              end
+              return false unless closed
+            else
+              val_start = pos
+              pos += 1 while pos < len && Server.tchar?(line.getbyte(pos))
+              return false if pos == val_start
+            end
+          elsif pos < len && line.getbyte(pos) != 59
+            return false
+          elsif pos == len && pos != after_name
+            return false
+          end
+        end
+        true
+      end
+
+      def initialize(method, target, headers, limit, spool_at)
+        @method = method
+        @target = target
+        @headers = headers
+        @limit = limit
+        @spool_at = spool_at
+        @state = 0 # 0:size, 1:data, 2:data_cr, 3:data_lf, 4:trailers, 5:done, 6:error
+        @error = nil
+        @chunk_left = 0
+        @total = 0
+        @buf = +"".b
+        @path = nil
+        @io = nil
+        @moved = 0
+        @line = +"".b
+        @pending_cr = false
+        @trailer_bytes = 0
+      end
+
+      def done? = @state == 5
+      def body = @path ? "" : @buf
+
+      # Consumes chunked bytes and returns any trailing bytes after the terminating CRLF.
+      def feed(bytes)
+        bytes = bytes.b unless bytes.encoding == Encoding::BINARY
+        pos = 0
+        len = bytes.bytesize
+        while pos < len && @state < 5
+          if @state == 0
+            nxt = read_line_step(bytes, pos, len, MAX_CHUNK_LINE)
+            return "" if nxt == -1
+            return fail_with(BAD_REQUEST) if nxt == -2
+            pos = nxt
+            size = ChunkedBody.parse_size_line(@line)
+            @line.clear
+            return fail_with(BAD_REQUEST) if size < 0
+            if size == 0
+              @state = 4
+              @pending_cr = false
+              @trailer_bytes = 0
+            else
+              return fail_with(BODY_TOO_LARGE) if size > @limit - @total
+              @chunk_left = size
+              @state = 1
+            end
+          elsif @state == 1
+            avail = len - pos
+            take = avail < @chunk_left ? avail : @chunk_left
+            slice = pos == 0 && take == len ? bytes : bytes.byteslice(pos, take)
+            append_data(slice, take)
+            @total += take
+            @chunk_left -= take
+            pos += take
+            @state = 2 if @chunk_left == 0
+          elsif @state == 2
+            return fail_with(BAD_REQUEST) unless bytes.getbyte(pos) == 13
+            pos += 1
+            @state = 3
+          elsif @state == 3
+            return fail_with(BAD_REQUEST) unless bytes.getbyte(pos) == 10
+            pos += 1
+            @state = 0
+            @line.clear
+            @pending_cr = false
+          else
+            budget = MAX_HEAD - @trailer_bytes
+            nxt = read_line_step(bytes, pos, len, budget)
+            return "" if nxt == -1
+            return fail_with(BAD_REQUEST) if nxt == -2
+            pos = nxt
+            if @line.empty?
+              @state = 5
+            else
+              @trailer_bytes += @line.bytesize + 2
+              return fail_with(BAD_REQUEST) if @trailer_bytes > MAX_HEAD
+              return fail_with(BAD_REQUEST) unless Server.valid_field_line?(@line)
+              @line.clear
+            end
+          end
+        end
+        return "" if @state != 5 || pos >= len
+        bytes.byteslice(pos, len - pos)
+      end
+
+      def close
+        io = @io
+        if io
+          io.close
+          @io = nil
+        end
+      end
+
+      def discard
+        io = @io
+        if io
+          io.close rescue nil
+          @io = nil
+        end
+        path = @path
+        File.delete(path) if path && File.exist?(path)
+      end
+
+      private
+
+      def fail_with(response)
+        @state = 6
+        @error = response
+        ""
+      end
+
+      def append_data(slice, take)
+        if @io.nil? && @total + take > @spool_at
+          @path = Road.temp_path("body")
+          @io = Road.create_temp(@path)
+          Road.write_all(@io, @buf) unless @buf.empty?
+          @buf.clear
+        end
+        io = @io
+        if io
+          Road.write_all(io, slice)
+          @moved = Road.collect_every(@moved + take)
+        else
+          @buf << slice
+        end
+      end
+
+      # Reads bytes into @line until CRLF. Returns new pos >= 0 when a line finished,
+      # -1 when more bytes are needed, or -2 on bare CR/LF or line > max_len.
+      def read_line_step(bytes, pos, len, max_len)
+        if @pending_cr
+          return -2 unless bytes.getbyte(pos) == 10
+          @pending_cr = false
+          return pos + 1
+        end
+        cr = bytes.index("\r", pos)
+        lf = bytes.index("\n", pos)
+        if cr.nil? && lf.nil?
+          add = len - pos
+          return -2 if @line.bytesize + add > max_len
+          @line << (pos == 0 ? bytes : bytes.byteslice(pos, add))
+          return -1
+        end
+        return -2 if lf && (cr.nil? || lf < cr)
+        add = cr - pos
+        return -2 if @line.bytesize + add > max_len
+        @line << bytes.byteslice(pos, add) if add > 0
+        if cr + 1 == len
+          @pending_cr = true
+          return -1
+        end
+        return -2 unless bytes.getbyte(cr + 1) == 10
+        cr + 2
       end
     end
 

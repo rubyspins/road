@@ -1,0 +1,69 @@
+framing empty headers: len=0
+framing content-length: len=42
+framing chunked: chunked
+framing chunked mixed case and ows: chunked
+framing chunked + expect 100: chunked+100
+framing unknown expect: expect
+framing te + cl: bad
+framing cl + te: bad
+framing repeated te: bad
+framing repeated cl: bad
+framing te gzip: bad
+framing te gzip, chunked: bad
+framing te chunked, chunked: bad
+framing te identity: bad
+framing te empty: bad
+framing te param: bad
+framing chunked on HTTP/1.0: bad
+framing space before colon: bad
+framing leading space obs-fold: bad
+framing bare lf in headers: bad
+framing bare cr in headers: bad
+framing bad framing beats bad expect: bad
+size zero: 0
+size leading zeros: 0
+size hex upper/lower: 431
+size 15 hex digits: 1152921504606846975
+size 16 hex digits: -1
+size 16 zeros: -1
+size empty: -1
+size plus sign: -1
+size minus sign: -1
+size 0x prefix: -1
+size leading space: -1
+size trailing space: -1
+size non-hex: -1
+size ext flag: 5
+size ext kv: 5
+size ext quoted semi: 5
+size ext empty: -1
+size ext missing val: -1
+size ext unclosed quote: -1
+size ext trailing space: -1
+empty chunked: ok:bytes=0:spooled=false:headers_kept=true:rest=0:data=""
+single chunk: ok:bytes=5:spooled=false:headers_kept=true:rest=0:data="hello"
+multi chunk + ext + hex: ok:bytes=23:spooled=false:headers_kept=true:rest=0:data="Wikipedia in\r\n\r\nchunks."
+binary with nul: ok:bytes=4:spooled=false:headers_kept=true:rest=0:data="a\x00\xFFb"
+trailers dropped: ok:bytes=5:spooled=false:headers_kept=true:rest=0:data="hello"
+pipelined after chunked: ok:bytes=5:spooled=false:headers_kept=true:rest=22:data="hello"
+exact limit: ok:bytes=10:spooled=false:headers_kept=true:rest=0:data="helloworld"
+one over limit: err:413
+over limit before data: err:413
+zero limit empty ok: ok:bytes=0:spooled=false:headers_kept=true:rest=0:data=""
+zero limit non-empty 413: err:413
+bad size empty: err:400
+bad size signed: err:400
+bad size too long: err:400
+bad size non-hex: err:400
+bare lf on size: err:400
+bare cr on size: err:400
+bare lf after data: err:400
+missing crlf after data: err:400
+bare lf after last chunk: err:400
+bare lf in trailer: err:400
+smuggled request in trailer: err:400
+trailer over MAX_HEAD: err:400
+size line over MAX_HEAD: err:400
+spooled across threshold: ok:bytes=96:spooled=true:headers_kept=true:rest=0:data="AAAAAAAA"
+spooled then over limit: err:413
+mid-spool disconnect: had_file=true left=0
