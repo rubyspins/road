@@ -27,6 +27,22 @@ class Road
     THREAD_TEMP_LOCK.synchronize { TEMP_SEQ[0] += 1 }
   end
 
+  class Router
+    def serve(method, path, query, head, body, out, body_path = nil)
+      reentered = !@observer.nil? && Road.observing?
+      req = Request.new.reset(method, path, query, head, body, nil, body_path)
+      res = dispatch(req, Response.new)
+      res.write_to(out, method == "HEAD")
+      unless reentered
+        @upgrade_to = res.status == 101 ? res.upgrade : nil
+        file = res.file_path
+        @file_to_send = method == "HEAD" || NO_BODY.include?(res.status) ? nil : file
+      end
+      req.cleanup
+      out
+    end
+  end
+
   if RUBY_ENGINE == "spinel"
     def self.thread_id = Thread.current.object_id
 
@@ -56,20 +72,6 @@ class Road
     end
 
     class Router
-      def serve(method, path, query, head, body, out, body_path = nil)
-        reentered = !@observer.nil? && Road.observing?
-        req = Request.new.reset(method, path, query, head, body, nil, body_path)
-        res = dispatch(req, Response.new)
-        res.write_to(out, method == "HEAD")
-        unless reentered
-          @upgrade_to = res.status == 101 ? res.upgrade : nil
-          file = res.file_path
-          @file_to_send = method == "HEAD" || NO_BODY.include?(res.status) ? nil : file
-        end
-        req.cleanup
-        out
-      end
-
       private
 
       def dispatch(req, res)
@@ -207,7 +209,9 @@ class Road
       conns = {}
       next_id = 0
       in_flight = {}
-      work_q = SizedQueue.new(@queue_limit)
+      pending = [0] # exact count of requests running in pool threads + queued in work_q
+      capacity = @threads + @queue_limit
+      work_q = Queue.new
       done_lock = Mutex.new
       done = []
       ws_writes = []
@@ -239,13 +243,13 @@ class Road
         end
         writable = net.writable
         unless writable.empty?
-          writable.each { |fd| flush_writer_threaded(net, bufs, seen, conns, in_flight, work_q, fd, now) }
+          writable.each { |fd| flush_writer_threaded(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now) }
         end
         ready.each do |fd|
           if fd == wake_r
             Road::WakePipe.drain(wake_r)
             drain_ws_writes(net, bufs, seen, conns, done_lock, ws_writes)
-            drain_done(net, bufs, seen, conns, in_flight, work_q, done_lock, done, ws_writes, wake_w, loop_thread, now)
+            drain_done(net, bufs, seen, conns, in_flight, pending, capacity, work_q, done_lock, done, ws_writes, wake_w, loop_thread, now)
             next
           end
           if fd == @inbox
@@ -278,18 +282,18 @@ class Road
             close_threaded_conn(net, bufs, seen, conns, fd) if rest.nil?
             next
           end
-          pending = bufs[fd]
-          data = pending.empty? ? chunk : pending + chunk
+          cur = bufs[fd]
+          data = cur.empty? ? chunk : cur + chunk
           if in_flight.key?(fd) || @writers.key?(fd)
             # Keep pipelined bytes in bufs[fd] until the active request/response finishes.
             bufs[fd] = data.dup
           else
-            submit_next(net, bufs, seen, conns, in_flight, work_q, fd, data, now)
+            submit_next(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, data, now)
           end
         end
         run_ticks(now) if @tick_at > 0 && now >= @tick_at
       end
-      finish_stop_threaded(net, bufs, seen, conns, in_flight, work_q, pool, wake_r, wake_w)
+      finish_stop_threaded(net, bufs, seen, conns, pending, work_q, pool, wake_r, wake_w)
     end
 
     private
@@ -332,7 +336,7 @@ class Road
 
     # Parses at most one complete request from data and submits it to the thread pool,
     # keeping any pipelined trailing bytes in bufs[fd] so responses stay strictly ordered.
-    def submit_next(net, bufs, seen, conns, in_flight, work_q, fd, data, now)
+    def submit_next(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, data, now)
       err_out = +""
       rest = parse_one(fd, data, err_out)
       req = @parsed
@@ -347,16 +351,18 @@ class Road
         return
       end
       @parsed = nil
-      cid = conns[fd]
-      if work_q.push(WorkItem.new(fd, cid, req), timeout: 0)
-        in_flight[fd] = cid
-        bufs[fd] = rest.empty? ? "" : rest.dup
-      else
+      if pending[0] >= capacity
         File.delete(req.body_path) if req.body_path && File.exist?(req.body_path)
         ok = write_response(net, fd, SERVICE_UNAVAILABLE, nil, true, now)
         close_threaded_conn(net, bufs, seen, conns, fd) if !ok || !@writers.key?(fd)
         bufs[fd] = "" if bufs.key?(fd)
+        return
       end
+      cid = conns[fd]
+      pending[0] += 1
+      in_flight[fd] = cid
+      bufs[fd] = rest.empty? ? "" : rest.dup
+      work_q << WorkItem.new(fd, cid, req)
     end
 
     def drain_ws_writes(net, bufs, seen, conns, done_lock, ws_writes)
@@ -374,7 +380,7 @@ class Road
       end
     end
 
-    def drain_done(net, bufs, seen, conns, in_flight, work_q, done_lock, done, ws_writes, wake_w, loop_thread, now)
+    def drain_done(net, bufs, seen, conns, in_flight, pending, capacity, work_q, done_lock, done, ws_writes, wake_w, loop_thread, now)
       items = done_lock.synchronize do
         next nil if done.empty?
         batch = done.dup
@@ -383,6 +389,7 @@ class Road
       end
       return if items.nil?
       items.each do |item|
+        pending[0] -= 1
         fd = item.fd
         in_flight.delete(fd) if in_flight[fd] == item.conn_id
         next unless conns[fd] == item.conn_id
@@ -416,20 +423,20 @@ class Road
           close_threaded_conn(net, bufs, seen, conns, fd)
           next
         end
-        advance_conn(net, bufs, seen, conns, in_flight, work_q, fd, now)
+        advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
       end
     end
 
-    def advance_conn(net, bufs, seen, conns, in_flight, work_q, fd, now)
-      pending = bufs[fd]
-      if pending && !pending.empty?
-        submit_next(net, bufs, seen, conns, in_flight, work_q, fd, pending, now)
+    def advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
+      cur = bufs[fd]
+      if cur && !cur.empty?
+        submit_next(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, cur, now)
       elsif @stopping && !@spools.key?(fd) && !@writers.key?(fd) && !in_flight.key?(fd) && !@websockets.key?(fd)
         close_threaded_conn(net, bufs, seen, conns, fd)
       end
     end
 
-    def flush_writer_threaded(net, bufs, seen, conns, in_flight, work_q, fd, now)
+    def flush_writer_threaded(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
       writer = @writers[fd]
       return unless writer
       state = writer.flush(net, fd, now)
@@ -450,7 +457,7 @@ class Road
         close_threaded_conn(net, bufs, seen, conns, fd) if socket.closed?
         return
       end
-      advance_conn(net, bufs, seen, conns, in_flight, work_q, fd, now) unless in_flight.key?(fd)
+      advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now) unless in_flight.key?(fd)
     end
 
     def begin_stop_threaded(net, server, bufs, seen, conns, in_flight)
@@ -466,11 +473,11 @@ class Road
       idle.each { |fd| close_threaded_conn(net, bufs, seen, conns, fd) }
     end
 
-    def finish_stop_threaded(net, bufs, seen, conns, in_flight, work_q, pool, wake_r, wake_w)
+    def finish_stop_threaded(net, bufs, seen, conns, pending, work_q, pool, wake_r, wake_w)
       @wake_w = -1
       work_q.close
       bufs.keys.each { |fd| close_threaded_conn(net, bufs, seen, conns, fd) }
-      pool.each(&:join) if in_flight.empty?
+      pool.each(&:join) if pending[0] == 0
       Road::WakePipe.close(wake_r, wake_w)
     end
 
