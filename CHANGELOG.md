@@ -10,10 +10,13 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-15
+
 ### Added
 
 - `road generate resource NAME FIELD:TYPE... [--plural PLURAL] [--html] [--dry-run]`: generates an editable CRUD resource (numbered Spinoff migration, `Spinoff::Model` with literal columns and explicit `PERMITTED` fields, mounted Road routes with typed `/:id(int)` IDs and bound queries, and CRuby + native tests run by `bin/check`/`road test`), updating `db/migrations.rb` and `app.rb` atomically via `Road::FileBatch`. Supports `string`, `text`, `integer`, `float`, `boolean`, `date`, `datetime`, `json` (with `:optional` for nullable) and `--plural` for irregular nouns, rejects unknown fields with 422, preserves existing edits, and adds opt-in `--html` forms using Road views (`views/` and `views.rb`) and `csrf_protection`. Starter `bin/check` now runs every `test/*_test.rb` on CRuby and natively. Probes: `probes/tools/generate_resource.rb`; acceptance in `bin/cli-check`.
 - `road db migrate`: runs the app's own `server.rb migrate` in the app's bundle, keeping its database variable, output and exit status, and refuses an app without `server.rb`, a `migrate` command or a `Gemfile`. `Road::DbCommand.migrate` is the runner `road spin-up` shares. Probe: `probes/tools/db_migrate.rb`.
+- `road generate model NAME --table TABLE [--db PATH] [--type COL:TYPE]... [--dry-run]` writes literal `Spinoff::Model` columns from the app's migrated SQLite database, keeping custom code, and `road db check [--db PATH]` reports schema drift read-only. Both need spin-off 0.8.5.pre3 or later (`spinoff/model_emitter`) and say so when it is missing. Probe: `probes/tools/model_command.rb`.
 - `road setup [--dry-run]` (`Road::SetupCommand`) and unified compiler resolver `Road::Toolchain` (shared by `setup`, `doctor`, `build`, `test` and `road spin-up`), pinning `Road::SPINEL_REPO` alongside `Road::SPINEL` in `lib/road/version.rb`. Checks build tools first, clones and verifies `HEAD == Road::SPINEL` before running `make deps` / `make`, smoke-compiles, and publishes atomically under `${XDG_CACHE_HOME:-~/.cache}/spin-road/spinel/<platform>-<arch>-<rev>` serialized by `flock`. Preserves explicit `SPINEL_ROOT` precedence (failing visibly without modifying mismatched checkouts), leaves `PATH` and shell files untouched, and passes the resolved root only to child processes so `road doctor`, `road build`, and `road test` work without manual `SPINEL_ROOT` exports after setup while keeping CRuby-only development available before setup. Probe: `probes/tools/setup_command.rb`; acceptance in `bin/cli-check`.
 
 ## [0.8.0] - 2026-12-15
@@ -337,7 +340,8 @@ First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/rubyspins/spin-road/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/rubyspins/spin-road/compare/v0.7.2.pre1...v0.8.0
 [0.7.2.pre1]: https://github.com/rubyspins/spin-road/compare/v0.7.1...v0.7.2.pre1
 [0.7.1]: https://github.com/rubyspins/spin-road/compare/v0.7.0...v0.7.1
