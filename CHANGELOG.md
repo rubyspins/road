@@ -12,7 +12,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
-- `road/threads` (opt-in): per-worker thread pool (`THREADS=N`, `QUEUE_LIMIT`) and native per-thread request isolation (`Road::Context`, sessions, cookies, parameters, observers, `Road::Broadcast`, and per-thread `Road::SQLiteSessions` connections). The event loop owns all sockets, preserves pipelined response order per connection, returns results via a wake-up pipe, and answers `503 Service Unavailable` when active plus queued requests reach `THREADS + QUEUE_LIMIT`. Apps that do not require `road/threads` keep Spinel's single-threaded runtime with no overhead; setting `THREADS > 0` without requiring `road/threads` fails at boot. Probes: `probes/isolation.rb`, `probes/concurrency.rb`.
+- `road/threads` (opt-in): per-worker thread pool (`THREADS=N`, `QUEUE_LIMIT`) and native per-thread request isolation (`Road::Context`, sessions, cookies, parameters, observers, `Road::Broadcast`, `Road::SQLitePool`, and per-thread `Road::SQLiteSessions` connections). The event loop owns all sockets, preserves pipelined response order per connection, bounds unread pipelined bytes, returns results via a wake-up pipe, and answers `503 Service Unavailable` when active plus queued requests reach `THREADS + QUEUE_LIMIT`. Apps that do not require `road/threads` keep Spinel's single-threaded runtime with no overhead; setting `THREADS > 0` without requiring `road/threads` fails at boot. Probes: `probes/isolation.rb`, `probes/concurrency.rb`, `probes/server/check.rb`.
 
 ### Changed
 

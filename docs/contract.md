@@ -133,7 +133,7 @@ not undone: use a transaction.
 | `road/typed_params` | stable | both | [api/typed_params](../probes/api/typed_params.rb) |
 | `road/nested_params` (`Road::NestedParams.parse`, `Invalid`) | stable | both | [nested_params](../probes/nested_params.rb) |
 | `road/template` and `bin/road-views` (precompiled ERB) | stable | both | [views](../probes/views/probe.rb); the generated views are checked against their templates |
-| `road/sqlite` (`Road::SQLite`, an alias of `Spinoff::SQLite`; `Road::SQLiteError`) | stable alias; the methods are spin-off's | both | [road_sqlite](../probes/road_sqlite.rb), [board](../examples/board/probe.rb) |
+| `road/sqlite` (`Road::SQLite`, an alias of `Spinoff::SQLite`; `Road::SQLiteError`; `Road::SQLitePool` per-thread helper) | stable alias; `SQLitePool` experimental | both | [road_sqlite](../probes/road_sqlite.rb), [board](../examples/board/probe.rb), [isolation](../probes/isolation.rb) |
 | `road/schema_status` | experimental | both | [cli](../probes/cli/check.rb) |
 | `road/cli` (`Road::CLI`: command, default, task, check, require_env, routes; the built-in help, version and doctor commands; exit 0/1/2) | stable | both | [cli](../probes/cli/check.rb) |
 | `road/websocket` (`websocket(handler)`, `opened`/`received`/`closed`, `send_text`, `send_binary`) | experimental | both. Natively under `Road::Server`. Under Rack through `rack.hijack` (Puma), with one thread per socket; without `rack.hijack` the route answers 501 | [websocket](../probes/websocket_check.rb), [rack/websocket](../probes/rack/websocket.rb) |

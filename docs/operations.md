@@ -153,7 +153,8 @@ Road::Server.from_env(App.handler).run   # THREADS=8 QUEUE_LIMIT=256
   Setting `THREADS > 0` without `require "road/threads"` fails at boot.
 - **Isolation and SQLite:** each thread gets its own `Road::Context` (params, cookies,
   sessions, observers) and its own `Road::SQLiteSessions` connection. App code using
-  `Road::SQLite` or Spinoff directly must keep one connection per thread (keyed by
+  `Road::SQLite` directly can use `Road::SQLitePool.new(path) { |db| ... }` to keep one
+  connection per process and per thread (or key `Spinoff::Database` connections by
   `Road.thread_id`), because a Spinoff connection belongs to one thread.
 
 ## Jobs: once per scheduler, at least once in practice

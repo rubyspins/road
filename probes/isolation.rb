@@ -5,6 +5,7 @@
 require_relative "../lib/road"
 require_relative "../lib/road/session"
 require_relative "../lib/road/server_sessions"
+require_relative "../lib/road/sqlite"
 require_relative "../lib/road/sqlite_sessions"
 require_relative "../lib/road/threads"
 
@@ -289,6 +290,33 @@ sreads = scookies.map { |c| Thread.new { hit(SqliteSite, "/whoami", c) } }.map(&
 check "sqlite sessions read overlap", sreads.map { |r| r.body },
       (1..4).map { |i| "who=s#{i} account=s#{i}" }
 SQLITE_STORE.close
+
+# 7b. Road::SQLitePool hands each thread its own Road::SQLite connection.
+POOL_PATH = "#{SQLITE_PATH}.pool"
+[POOL_PATH, "#{POOL_PATH}-wal", "#{POOL_PATH}-shm"].each { |f| File.delete(f) if File.exist?(f) }
+DB_POOL = Road::SQLitePool.new(POOL_PATH) do |db|
+  db.exec("PRAGMA journal_mode=WAL")
+  db.exec("PRAGMA busy_timeout=5000")
+end
+DB_POOL.connection.exec("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)")
+pool_results = (1..4).map do |i|
+  Thread.new do
+    db = DB_POOL.connection
+    st = db.prepare("INSERT INTO kv (k, v) VALUES (?, ?)")
+    st.bind_text(1, "k#{i}").bind_text(2, "v#{i}")
+    st.step
+    st.close
+    rd = db.prepare("SELECT v FROM kv WHERE k = ?")
+    rd.bind_text(1, "k#{i}")
+    val = rd.step ? rd.text(0) : ""
+    rd.close
+    val
+  end
+end.map(&:value)
+check "sqlite pool concurrent queries", pool_results, %w[v1 v2 v3 v4]
+check "sqlite pool per-thread connections", DB_POOL.size, 5
+DB_POOL.close
+check "sqlite pool closed", DB_POOL.size, 0
 
 # 8. Later request on main thread sees nothing left over.
 later = hit(Accounts, "/users/zed")

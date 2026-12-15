@@ -22,6 +22,8 @@
 # A native build finds it through spinel -I, which bin/road-build adds. For
 # Sequel-style queries on the same connection, require "spinoff" and use
 # Spinoff::Database.
+require_relative "../road"
+
 if RUBY_ENGINE == "spinel"
   require "spinoff/sqlite" # road-build adds the bundle's spin-off to the search path
 else
@@ -36,4 +38,47 @@ end
 class Road
   SQLite = Spinoff::SQLite
   SQLiteError = Spinoff::SQLiteError
+
+  # One Road::SQLite connection per process and per thread (Spinoff connections belong
+  # to one thread). Safe under both single-threaded workers and road/threads:
+  #
+  #   DB = Road::SQLitePool.new("app.sqlite3") do |db|
+  #     db.exec("PRAGMA journal_mode=WAL")
+  #     db.exec("PRAGMA busy_timeout=5000")
+  #   end
+  #   db = DB.connection
+  #   DB.close
+  class SQLitePool
+    def initialize(path, &setup)
+      @path = path.to_s
+      @setup = setup
+      @dbs = {}
+      @pid = 0
+      @lock = Road::Lock.new
+    end
+
+    def connection
+      tid = Road.thread_id
+      @lock.synchronize do
+        if @pid != Process.pid
+          @dbs.clear
+          @pid = Process.pid
+        end
+        db = @dbs[tid]
+        return db if db
+        db = SQLite.new(@path)
+        @setup&.call(db)
+        @dbs[tid] = db
+      end
+    end
+
+    def size = @lock.synchronize { @dbs.size }
+
+    def close
+      @lock.synchronize do
+        @dbs.each_value { |db| db.close }
+        @dbs.clear
+      end
+    end
+  end
 end

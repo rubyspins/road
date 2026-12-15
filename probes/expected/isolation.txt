@@ -19,6 +19,9 @@ ok   eight overlapping requests
 ok   observer balanced under overlap
 ok   sqlite sessions login overlap
 ok   sqlite sessions read overlap
+ok   sqlite pool concurrent queries
+ok   sqlite pool per-thread connections
+ok   sqlite pool closed
 ok   later request: body
 ok   later request: headers
 ok   not dispatching on main thread
