@@ -7,6 +7,8 @@
 # its child process group on SIGINT/SIGTERM. CRuby only.
 require "rbconfig"
 require "socket"
+require_relative "views_command"
+require_relative "i18n_command"
 
 class Road
   class DevServer
@@ -142,6 +144,12 @@ class Road
         bad = first_syntax_error(rb_changed)
         if bad
           @err.puts "#{@program}: syntax error in #{bad[0]}: #{bad[1]} (keeping previous server running)"
+          @err.flush
+          next
+        end
+
+        unless recompile_assets(changed)
+          @err.puts "#{@program}: keeping previous server running"
           @err.flush
           next
         end
@@ -308,6 +316,28 @@ class Road
         end
       end
       nil
+    end
+
+    def recompile_assets(changed)
+      recompiled = false
+      if changed.any? { |rel| rel.start_with?("views/") && rel.end_with?(".erb") }
+        views_dir = File.join(@dir, "views")
+        if File.directory?(views_dir)
+          code = Road::ViewsCommand.run([views_dir, File.join(@dir, "views.rb")], "road views", @out, @err)
+          return false unless code == 0
+          recompiled = true
+        end
+      end
+      if changed.any? { |rel| rel.start_with?("locales/") && rel.end_with?(".json") }
+        loc_dir = File.join(@dir, "locales")
+        if File.directory?(loc_dir)
+          code = Road::I18nCommand.run([loc_dir, File.join(@dir, "locales.rb")], "road i18n", @out, @err)
+          return false unless code == 0
+          recompiled = true
+        end
+      end
+      @snapshot = take_snapshot if recompiled
+      true
     end
   end
 end

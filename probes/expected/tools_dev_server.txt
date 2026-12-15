@@ -2,9 +2,13 @@ missing entry: code=1 err=true
 bad port: code=2 err=true
 bad flag: code=2 err=true
 boot ready: true
-v1: 200 v1
+v1: 200 <p>v1:hi-1</p>
 syntax error kept previous: true
-during syntax error: 200 v1
+during syntax error: 200 <p>v1:hi-1</p>
 reloaded: true
-v2: 200 v2
+v2: 200 <p>v2:hi-1</p>
+broken erb kept previous: true body=200 <p>v2:hi-1</p>
+views recompiled: 200 <b>v2:hi-1</b>
+broken locale kept previous: true body=200 <b>v2:hi-1</b>
+locales recompiled: 200 <b>v2:hi-2</b>
 shutdown: exit=0 port_closed=true

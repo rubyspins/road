@@ -44,12 +44,23 @@ Dir.mktmpdir do |empty_dir|
   puts "bad flag: code=#{c} err=#{err.string.include?("unknown option")}"
 end
 
-# 2. Live reload + syntax-error resilience + clean SIGTERM shutdown
+# 2. Live reload + syntax-error resilience + views/locales auto-recompile + clean SIGTERM shutdown
 Dir.mktmpdir do |dir|
+  Dir.mkdir(File.join(dir, "views"))
+  Dir.mkdir(File.join(dir, "locales"))
+  File.write(File.join(dir, "views/home.erb"), "<%# locals: (msg:) %><p><%= msg %></p>\n")
+  File.write(File.join(dir, "locales/en.json"), '{"hello":"hi-1"}')
+  raise "views precompile" unless Road::ViewsCommand.run([File.join(dir, "views"), File.join(dir, "views.rb")], "road views", StringIO.new, StringIO.new) == 0
+  raise "i18n precompile" unless Road::I18nCommand.run([File.join(dir, "locales"), File.join(dir, "locales.rb")], "road i18n", StringIO.new, StringIO.new) == 0
+
   File.write(File.join(dir, "app.rb"), <<~RUBY)
     require "#{ROAD_LIB}/road"
+    require "#{ROAD_LIB}/road/i18n"
+    require_relative "views"
+    require_relative "locales"
     class DevProbeApp < Road
-      get("/") { text "v1" }
+      translations Locales, default: "en"
+      get("/") { html Views.home(msg: "v1:\#{t("hello")}") }
     end
   RUBY
   File.write(File.join(dir, "server.rb"), <<~RUBY)
@@ -70,24 +81,48 @@ Dir.mktmpdir do |dir|
     puts "boot ready: #{banner.include?("listening on http://127.0.0.1:#{port}")}"
     puts "v1: #{fetch(port)}"
 
-    # Introduce a syntax error: previous v1 server must stay up!
+    # Introduce a Ruby syntax error: previous v1 server must stay up!
     sleep 0.05
     File.write(File.join(dir, "app.rb"), "class DevProbeApp < Road\n  def broken(\n")
     err_log = read_until(err_r, "keeping previous server running")
     puts "syntax error kept previous: #{err_log.include?("syntax error in app.rb")}"
     puts "during syntax error: #{fetch(port)}"
 
-    # Fix the file to v2: server must reload and answer v2!
+    # Fix app.rb to v2: server must reload and answer v2!
     sleep 0.05
     File.write(File.join(dir, "app.rb"), <<~RUBY)
       require "#{ROAD_LIB}/road"
+      require "#{ROAD_LIB}/road/i18n"
+      require_relative "views"
+      require_relative "locales"
       class DevProbeApp < Road
-        get("/") { text "v2" }
+        translations Locales, default: "en"
+        get("/") { html Views.home(msg: "v2:\#{t("hello")}") }
       end
     RUBY
     reloaded = read_until(out_r, "listening on http://127.0.0.1:#{port}")
     puts "reloaded: #{reloaded.include?("reloading (app.rb)")}"
     puts "v2: #{fetch(port)}"
+
+    # Broken ERB keeps previous server running; fixing auto-recompiles views.rb and reloads!
+    sleep 0.05
+    File.write(File.join(dir, "views/home.erb"), "<% if broken %><p>x</p>\n")
+    erb_err = read_until(err_r, "keeping previous server running")
+    puts "broken erb kept previous: #{erb_err.include?("not valid Ruby")} body=#{fetch(port)}"
+    sleep 0.05
+    File.write(File.join(dir, "views/home.erb"), "<%# locals: (msg:) %><b><%= msg %></b>\n")
+    read_until(out_r, "listening on http://127.0.0.1:#{port}")
+    puts "views recompiled: #{fetch(port)}"
+
+    # Broken locale JSON keeps previous server running; fixing auto-recompiles locales.rb and reloads!
+    sleep 0.05
+    File.write(File.join(dir, "locales/en.json"), "{broken")
+    json_err = read_until(err_r, "keeping previous server running")
+    puts "broken locale kept previous: #{json_err.include?("invalid JSON")} body=#{fetch(port)}"
+    sleep 0.05
+    File.write(File.join(dir, "locales/en.json"), '{"hello":"hi-2"}')
+    read_until(out_r, "listening on http://127.0.0.1:#{port}")
+    puts "locales recompiled: #{fetch(port)}"
 
     # Clean SIGTERM stops parent and child with zero orphans
     Process.kill("TERM", pid)
