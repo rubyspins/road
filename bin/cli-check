@@ -24,7 +24,11 @@
 #      without writing and passes after regenerating, invalid ERB and a missing directory
 #      fail without writing, and the generated views render the same on CRuby and natively;
 #   8. road paths, road i18n (with --check and CRuby/native parity) and road server
-#      (readiness, HTTP response and clean SIGTERM shutdown) from the installed gem.
+#      (readiness, HTTP response and clean SIGTERM shutdown) from the installed gem;
+#   9. road db migrate and road generate resource (JSON + --html) in a fresh app:
+#      two resources, refusals and rollback, road test on CRuby and native (including
+#      a broken generated assertion), and live Rack/native HTTP replay covering starter
+#      routes, JSON CRUD (201/404/422/unknown/delete) and HTML escaping + CSRF.
 #
 # Prints a transcript and exits non-zero on the first failure; the scratch directory is kept.
 set -euo pipefail
@@ -293,4 +297,105 @@ echo "  road server response: $dev_res"
 kill -TERM "$DEV_PID" 2> /dev/null || true
 wait "$DEV_PID" || fail "road server did not exit 0 on SIGTERM"
 rm -rf "$APP/named_routes.rb" "$APP/out dir" "$APP/paths_smoke.rb" "$APP/locales" "$APP/locales.rb" "$APP/i18n_smoke.rb"
+
+echo "== 9. road db migrate and road generate resource"
+BLOG="$APPS/blog"
+blog_road() { (cd "$BLOG" && BUNDLE_APP_CONFIG="$BLOG/.bundle" SPINEL_ROOT="$SPINEL_ROOT" bundle exec road "$@"); }
+expect_status 0 "road new blog" road new blog --path "$APPS" --source "$REGISTRY"
+(cd "$BLOG" && BUNDLE_APP_CONFIG="$BLOG/.bundle" bundle install --prefer-local --quiet) || fail "bundle install for blog"
+
+expect_status 0 "road db migrate (v1)" env BLOG_DB="$WORK/blog-scratch.sqlite3" bash -c "cd \"$BLOG\" && BUNDLE_APP_CONFIG=\"$BLOG/.bundle\" bundle exec road db migrate"
+grep -q 'at schema version 1' "$WORK/out.txt" || fail "road db migrate did not reach version 1"
+expect_status 0 "road db migrate (no-op)" env BLOG_DB="$WORK/blog-scratch.sqlite3" bash -c "cd \"$BLOG\" && BUNDLE_APP_CONFIG=\"$BLOG/.bundle\" bundle exec road db migrate"
+expect_status 1 "road db migrate outside an app" bash -c "cd \"$WORK\" && BUNDLE_GEMFILE=\"$TOOLS/Gemfile\" BUNDLE_APP_CONFIG=\"$TOOLS/.bundle\" bundle exec road db migrate"
+
+before=$(tree_sum "$BLOG")
+expect_status 0 "resource dry run" blog_road generate resource article title:string body:text --dry-run
+[ "$(tree_sum "$BLOG")" = "$before" ] || fail "resource dry run changed files"
+expect_status 0 "generate article (JSON)" blog_road generate resource article title:string body:text
+
+before=$(tree_sum "$BLOG")
+expect_status 1 "repeat resource" blog_road generate resource article title:string
+expect_status 1 "starter table collision" blog_road generate resource item name:string
+expect_status 2 "invalid field type" blog_road generate resource tag name:varchar
+chmod 555 "$BLOG/routes"
+expect_status 1 "unwritable routes rollback" blog_road generate resource box label:string
+chmod 755 "$BLOG/routes"
+[ "$(tree_sum "$BLOG")" = "$before" ] || fail "refused or rolled-back resource generate changed files"
+echo "  refusals and rollback left blog unchanged"
+
+expect_status 0 "generate comment (--html)" blog_road generate resource comment author:string body:text --html
+expect_status 0 "road views --check after --html" blog_road views --check
+expect_status 0 "road db migrate (v3)" env BLOG_DB="$WORK/blog-scratch.sqlite3" bash -c "cd \"$BLOG\" && BUNDLE_APP_CONFIG=\"$BLOG/.bundle\" bundle exec road db migrate"
+grep -q 'at schema version 3' "$WORK/out.txt" || fail "road db migrate did not reach version 3"
+
+blog_road test | tee "$WORK/blog-test.txt" | sed 's/^/    /'
+[ "$(grep -c 'all checks pass' "$WORK/blog-test.txt")" = 6 ] || fail "blog road test did not pass all 3 suites on both runtimes"
+
+cp "$BLOG/test/articles_test.rb" "$WORK/articles_test.rb"
+sed -i.bak 's/check "create", created.status, 201/check "create", created.status, 200/' "$BLOG/test/articles_test.rb" && rm "$BLOG/test/articles_test.rb.bak"
+expect_status 1 "broken generated assertion fails on both runtimes" blog_road test
+grep -q 'ruby:   articles_test: 1 checks failed' "$WORK/out.txt" || fail "CRuby did not report broken generated assertion"
+grep -q 'native: articles_test: 1 checks failed' "$WORK/out.txt" || fail "native did not report broken generated assertion"
+cp "$WORK/articles_test.rb" "$BLOG/test/articles_test.rb"
+
+blog_replay() { # port
+  ruby -rnet/http -ruri -e '
+    port = ARGV[0].to_i
+    http = Net::HTTP.new("127.0.0.1", port)
+    req = ->(method, path, body = nil, headers = {}) {
+      r = Net::HTTP.const_get(method.capitalize).new(path, headers)
+      r.body = body if body
+      res = http.request(r)
+      [res.code.to_i, res]
+    }
+    json = {"Content-Type" => "application/json"}
+    form = {"Content-Type" => "application/x-www-form-urlencoded"}
+    # Starter route unchanged
+    c, r = req.call("POST", "/items", "{\"name\":\"Pen\",\"quantity\":3}", json); puts "starter create #{c} #{r.body}"
+    c, r = req.call("GET", "/items/1"); puts "starter show #{c} #{r.body}"
+    # JSON resource CRUD
+    c, r = req.call("POST", "/articles", "{\"title\":\"Hello\",\"body\":\"World\"}", json); puts "article create #{c} #{r.body}"
+    c, r = req.call("GET", "/articles"); puts "article list #{c} #{r.body}"
+    c, r = req.call("GET", "/articles/1"); puts "article show #{c} #{r.body}"
+    c, r = req.call("GET", "/articles/999"); puts "article missing #{c} #{r.body}"
+    c, r = req.call("POST", "/articles", "{\"title\":\" \",\"body\":\"World\"}", json); puts "article invalid #{c} #{r.body}"
+    c, r = req.call("POST", "/articles", "{\"title\":\"Hi\",\"body\":\"World\",\"extra\":1}", json); puts "article unknown #{c} #{r.body}"
+    c, r = req.call("PATCH", "/articles/1", "{\"title\":\"Edited\"}", json); puts "article update #{c} #{r.body}"
+    c, r = req.call("DELETE", "/articles/1"); puts "article delete #{c}"
+    c, r = req.call("GET", "/articles/1"); puts "article gone #{c} #{r.body}"
+    # HTML resource CSRF and escaping
+    c, _ = req.call("POST", "/comments", "author=Ada&body=Hi", form); puts "comment no-csrf #{c}"
+    c, r = req.call("GET", "/comments/new")
+    cookie = r["set-cookie"].split(";", 2).first
+    csrf = r.body[/name="_csrf" value="([^"]+)"/, 1]
+    authed = form.merge("Cookie" => cookie)
+    c, _ = req.call("POST", "/comments", "_csrf=wrong&author=Ada&body=Hi", authed); puts "comment bad-csrf #{c}"
+    enc = URI.encode_www_form("_csrf" => csrf, "author" => "<script>x</script>", "body" => "Nice")
+    c, r = req.call("POST", "/comments", enc, authed); puts "comment create #{c} #{r["location"]}"
+    c, r = req.call("GET", "/comments/1")
+    puts "comment escaped #{c} #{r.body.include?("&lt;script&gt;x&lt;/script&gt;") && !r.body.include?("<script>")}"
+    c, _ = req.call("POST", "/comments/1/delete", "", form); puts "comment delete no-csrf #{c}"
+    c, r = req.call("POST", "/comments/1/delete", URI.encode_www_form("_csrf" => csrf), authed); puts "comment delete #{c} #{r["location"]}"
+    c, _ = req.call("GET", "/comments/1"); puts "comment gone #{c}"
+  ' "$1"
+}
+for runtime in rack native; do
+  db="$WORK/blog-$runtime.sqlite3"
+  rm -f "$db"*
+  port=$(free_port)
+  if [ "$runtime" = rack ]; then
+    (cd "$BLOG" && BLOG_DB="$db" BUNDLE_APP_CONFIG="$BLOG/.bundle" bundle exec road db migrate > /dev/null)
+    (cd "$BLOG" && BLOG_DB="$db" BUNDLE_APP_CONFIG="$BLOG/.bundle" exec bundle exec puma -q -t 1:1 -w 0 -b "tcp://127.0.0.1:$port" config.ru > "$WORK/blog-puma.log" 2>&1) &
+  else
+    (cd "$BLOG" && BLOG_DB="$db" build/blog migrate > /dev/null)
+    (cd "$BLOG" && BLOG_DB="$db" PORT=$port WORKERS=1 exec build/blog > "$WORK/blog-native.log" 2>&1) &
+  fi
+  SERVER=$!; wait_port "$port"
+  blog_replay "$port" > "$WORK/blog-replay-$runtime.txt"
+  stop
+done
+diff "$WORK/blog-replay-rack.txt" "$WORK/blog-replay-native.txt" || fail "blog Rack and native answers differ"
+sed 's/^/    /' "$WORK/blog-replay-rack.txt"
+echo "  blog Rack and native identical"
 echo "cli-check: all checks pass"
