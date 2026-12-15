@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- `road spin-up [--dry-run] [--check-native] [--port PORT] [--bind HOST] [--no-reload] [--poll SECONDS]` (`Road::SpinUpCommand`): prepares and starts an existing Road app in local development without requiring the app bundle beforehand. Refuses production environments, unsupported layouts and ambiguous database targets before side effects; checks the bundle and runs `bundle install` only when needed (respecting `Gemfile.lock`); hands off to the project's bundled Road version and compiler pin without recursive startup or PATH lookups; defaults to CRuby while `--check-native` reuses `road setup` (`Road::SetupCommand.ensure`, honoring `SPINEL_ROOT`) and checks native prerequisites; applies pending development migrations once via `Road::DbCommand.migrate` (skipping database-free apps, never resetting or seeding data); and hands off to `Road::DevServer` in the foreground (with pre-bind port availability check, readiness-gated URL output and child process-group cleanup on Ctrl-C/SIGTERM). `--dry-run` prints the plan offline without evaluating app code, writing files, opening the DB or starting processes. Updated `road new` next-step instructions, starter README and CLI/getting-started docs; added `probes/tools/spin_up_command.rb` and coverage in `bin/cli-check` and `bin/starter-check`.
+
 ## [0.8.1] - 2026-12-15
 
 ### Added
