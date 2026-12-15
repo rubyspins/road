@@ -17,6 +17,7 @@ require "optparse"
 require "pathname"
 require_relative "../lib/road/version"
 require_relative "../lib/road/build"
+require_relative "../lib/road/toolchain"
 
 ROOT = Pathname(__dir__).parent.expand_path
 REV = Road::SPINEL
@@ -39,7 +40,6 @@ rescue Gem::MissingSpecError
   spinoff = false # no spin-off in this bundle: road/sqlite will not resolve, the rest of Road does
 end
 load_roots = []
-spinel = Pathname(ENV.fetch("SPINEL_ROOT", (ROOT.parent / "spinel").to_s)).expand_path
 parser = OptionParser.new do |o|
   o.banner = USAGE
   o.on("-o", "--output PATH", "the executable to write") { |v| out = Pathname(v).expand_path }
@@ -79,15 +79,13 @@ unless findings.empty?
   warn "road-build: building anyway (--allow-rack-middleware)"
 end
 
-head = IO.popen(["git", "-C", spinel.to_s, "rev-parse", "HEAD"], err: File::NULL, &:read).strip
-abort "SPINEL_ROOT #{spinel} is at #{head.empty? ? "no git revision" : head[0, 9]}, not the pinned #{REV[0, 9]}" if head != REV
-version = IO.popen([(spinel / "bin/spinel").to_s, "--version"], err: File::NULL, &:read).to_s.strip
-abort "Rebuild #{spinel}/bin/spinel from the checkout at #{REV[0, 9]} (it reports #{version.inspect})" unless version.include?(REV[0, 8])
+toolchain = Road::Toolchain.resolve
+abort "road-build: #{toolchain.detail}" unless toolchain.ok?
 
 out.dirname.mkpath
 tmp = Pathname("#{out}.new")
 flags = (load_roots + includes).uniq.flat_map { |dir| ["-I", dir] }
-command = [(spinel / "bin/spinel").to_s, "--strict-require", *flags, entry.to_s, "-o", tmp.to_s]
+command = [toolchain.binary, "--strict-require", *flags, entry.to_s, "-o", tmp.to_s]
 result = Road::Build.compile(command, tmp.to_s, out.to_s, timeout)
 kept = out.exist? ? "#{out} is unchanged" : "nothing was written"
 case result.outcome
