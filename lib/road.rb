@@ -1282,6 +1282,7 @@ end
           s_router = ctx.observer_router
           s_out = ctx.request_outcome
           s_flash = ctx.flash
+          s_locale = ctx.locale
           begin
             run(req, res)
           ensure
@@ -1296,6 +1297,7 @@ end
             ctx.observer_router = s_router
             ctx.request_outcome = s_out
             ctx.flash = s_flash
+            ctx.locale = s_locale
           end
         else
           DISPATCHING[0] = true
@@ -1331,6 +1333,7 @@ end
       ctx.session_id = ""
       ctx.session_account = ""
       ctx.flash = nil
+      ctx.locale = nil
       defaults(res) unless @default_headers.empty?
       node = find(req.path, values)
       route = route_for(node, req.method)
@@ -1770,7 +1773,7 @@ end
     # session_id and session_account belong to server-side stores (road/server_sessions):
     # the cookie's identifier and the account the session was logged in to, "" for none.
     attr_accessor :req, :res, :store, :session, :session_json, :session_id, :session_account,
-                  :observer, :observer_router, :request_outcome, :outer, :flash
+                  :observer, :observer_router, :request_outcome, :outer, :flash, :locale
 
     def initialize
       @req = Request.new
@@ -1785,6 +1788,7 @@ end
       @request_outcome = "ok"
       @outer = nil
       @flash = nil
+      @locale = nil
     end
   end
 
@@ -1860,6 +1864,11 @@ end
     def flash = current.flash
     def flash=(value)
       current.flash = value
+    end
+
+    def locale = current.locale
+    def locale=(value)
+      current.locale = value
     end
   end
 
