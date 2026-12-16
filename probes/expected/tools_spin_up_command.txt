@@ -70,7 +70,7 @@ dry-run --check-native: exit 0
     migrate:   would run road db migrate (pending migrations only; existing data preserved)
     server:    would start road server on http://127.0.0.1:4592 (with reload)
 dry-run filesystem unchanged: true
-db-free app: migrate_skipped=true http=200 pong exit=0 port_closed=true err_empty=true
+db-free app: migrate_skipped=true http=200 pong app_sees_reexec_markers=200 false,false exit=0 port_closed=true err_empty=true
 starter cold: installed=true migrated=true post=201 {"id":1,"name":"Dune","quantity":2} get=200 {"id":1,"name":"Dune","quantity":2} exit=0 port_closed=true err_empty=true
 starter warm: up_to_date=true no_install=true schema_v1=true survived=200 {"id":1,"name":"Dune","quantity":2} exit=0 port_closed=true err_empty=true
 different bundled road handoff: exit 0

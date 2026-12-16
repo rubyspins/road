@@ -196,6 +196,7 @@ Dir.mktmpdir do |base|
     require "road"
     class FreeApp < Road
       get("/ping") { text "pong" }
+      get("/markers") { text ENV.key?("ROAD_SPIN_UP_REEXEC").to_s + "," + ENV.key?("ROAD_SPIN_UP_DIR").to_s }
     end
   RUBY
   File.write(File.join(dbfree, "server.rb"), <<~RUBY)
@@ -208,9 +209,10 @@ Dir.mktmpdir do |base|
   begin
     banner = read_until(out_r, "listening on http://127.0.0.1:#{port_free}")
     res = http_req(port_free, "GET", "/ping")
+    markers = http_req(port_free, "GET", "/markers")
     code, _, err_s = stop_spin_up(pid, "INT", out_r, err_r)
     pid = nil
-    puts "db-free app: migrate_skipped=#{banner.include?("migrate skipped")} http=#{res} exit=#{code} port_closed=#{port_closed?(port_free)} err_empty=#{err_s.strip.empty?}"
+    puts "db-free app: migrate_skipped=#{banner.include?("migrate skipped")} http=#{res} app_sees_reexec_markers=#{markers} exit=#{code} port_closed=#{port_closed?(port_free)} err_empty=#{err_s.strip.empty?}"
   ensure
     if pid
       Process.kill("KILL", -pid) rescue nil

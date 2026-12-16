@@ -242,13 +242,7 @@ class Road
       err = @err.respond_to?(:fileno) && @err.fileno ? @err : File::NULL
       gemfile = File.join(@dir, "Gemfile")
       if File.file?(gemfile)
-        base = defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h
-        env = base.merge(ENV.to_h.reject { |k, _| k.start_with?("BUNDLE_", "BUNDLER_") || k == "RUBYOPT" || k == "RUBYLIB" })
-        app_cfg = ENV["BUNDLE_APP_CONFIG"]
-        if app_cfg && !app_cfg.empty? && safe_realpath(File.dirname(app_cfg)).start_with?(safe_realpath(@dir))
-          env["BUNDLE_APP_CONFIG"] = app_cfg
-        end
-        env["BUNDLE_GEMFILE"] = gemfile
+        env = DevServer.project_bundle_env(@dir)
         env["BIND"] = @host
         env["PORT"] = @port.to_s
         env["WORKERS"] = "1"
@@ -259,7 +253,26 @@ class Road
       end
     end
 
-    def safe_realpath(path)
+    BUNDLER_KEY = ->(k) { k.start_with?("BUNDLE_", "BUNDLER_") || k == "RUBYOPT" || k == "RUBYLIB" }
+
+    # The environment for a child that runs under dir's own bundle: the current ENV with the
+    # variables Bundler set for this process undone (Bundler.unbundled_env). Other
+    # variables follow ENV, so one removed from ENV stays removed.
+    def self.project_bundle_env(dir, env = ENV)
+      merged = env.to_h.reject { |k, _| BUNDLER_KEY.call(k) }
+      if defined?(Bundler)
+        Bundler.unbundled_env.each { |k, v| merged[k] = v if BUNDLER_KEY.call(k) }
+      end
+      # Keep an explicit BUNDLE_APP_CONFIG only when it belongs to this project.
+      app_cfg = env["BUNDLE_APP_CONFIG"]
+      if app_cfg && !app_cfg.empty? && safe_realpath(File.dirname(app_cfg)).start_with?(safe_realpath(dir))
+        merged["BUNDLE_APP_CONFIG"] = app_cfg
+      end
+      merged["BUNDLE_GEMFILE"] = File.join(dir, "Gemfile")
+      merged
+    end
+
+    def self.safe_realpath(path)
       File.realpath(path)
     rescue SystemCallError
       File.expand_path(path)

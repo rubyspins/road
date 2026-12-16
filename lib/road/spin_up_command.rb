@@ -70,6 +70,10 @@ class Road
       already_reexec = env[REEXEC_ENV] == "1"
       if already_reexec
         expected_dir = env[REEXEC_DIR_ENV].to_s
+        # The markers belong to this one handoff. The app server and anything it starts
+        # inherit ENV, and a road spin-up there must bootstrap its own project.
+        ENV.delete(REEXEC_ENV)
+        ENV.delete(REEXEC_DIR_ENV)
         actual_dir = safe_realpath(app_dir)
         if !expected_dir.empty? && expected_dir != actual_dir
           err.puts "road: spin-up aborted to prevent recursive startup across directories"
@@ -295,17 +299,7 @@ class Road
       0
     end
 
-    def self.project_bundle_env(dir, env)
-      base = defined?(Bundler) ? Bundler.unbundled_env : env.to_h
-      merged = base.merge(env.to_h.reject { |k, _| k.start_with?("BUNDLE_", "BUNDLER_") || k == "RUBYOPT" || k == "RUBYLIB" })
-      # Preserve explicit BUNDLE_APP_CONFIG only when it belongs to this project directory.
-      app_cfg = env["BUNDLE_APP_CONFIG"]
-      if app_cfg && !app_cfg.empty? && safe_realpath(File.dirname(app_cfg)).start_with?(safe_realpath(dir))
-        merged["BUNDLE_APP_CONFIG"] = app_cfg
-      end
-      merged["BUNDLE_GEMFILE"] = File.join(dir, "Gemfile")
-      merged
-    end
+    def self.project_bundle_env(dir, env) = DevServer.project_bundle_env(dir, env)
 
     def self.in_project_bundle?(dir, env)
       return false unless defined?(Bundler)
