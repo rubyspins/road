@@ -5,7 +5,7 @@
 `migrate`, `doctor`) are `Road::CLI`, compiled into the app.
 
 ```sh
-gem install spin-road --pre
+gem install spin-road
 road new bookstore
 cd bookstore
 road spin-up

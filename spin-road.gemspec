@@ -22,5 +22,5 @@ Gem::Specification.new do |s|
   s.bindir = "bin"
   s.executables = ["road", "road-build", "road-views"]
   s.required_ruby_version = ">= 3.3"
-  # Optional: road/sqlite requires "spinoff/sqlite". Apps that use it add gem "spin-off", ">= 0.8.3", "< 0.9".
+  # Optional: road/sqlite requires "spinoff/sqlite". Apps that use it add gem "spin-off", ">= 0.8.3", "< 0.10".
 end

@@ -10,11 +10,17 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-16
+
 ### Added
 
 - `request_ids` gives each request an ID: on `X-Request-Id`, as `request_id`, and in request and error logs. An inbound ID is used only under an explicit `trust_proxy:` (`true`, `:private` or a list of proxy addresses) and when it is 1–128 bytes of `[A-Za-z0-9._:-]`. Off by default.
 - `road spin-up` prepares and starts an app in development: installs gems if needed, applies pending migrations once, then runs `road server`. Refuses production; `--dry-run` shows the plan and changes nothing; `--check-native` also prepares the pinned compiler.
 - `road new NAME --frontend NAME` loads an optional frontend starter gem (`spin-NAME`, such as `spin-solid` for Solid 2 + Civet) to overlay frontend files atomically while keeping default `road new NAME` lightweight with zero Node or frontend dependencies.
+
+### Changed
+
+- Apps may use spin-off 0.9: new apps ask for `">= 0.8.3", "< 0.10"`, and Road is tested with spin-off 0.9.0. An existing app has to raise its own `< 0.9` limit.
 
 ## [0.8.1] - 2026-12-15
 
@@ -347,7 +353,8 @@ First server PoC (milestone M0, `docs/server-poc.md`).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/rubyspins/spin-road/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rubyspins/spin-road/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/rubyspins/spin-road/compare/v0.7.2.pre1...v0.8.0
 [0.7.2.pre1]: https://github.com/rubyspins/spin-road/compare/v0.7.1...v0.7.2.pre1
