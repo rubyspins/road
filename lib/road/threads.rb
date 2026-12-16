@@ -28,9 +28,9 @@ class Road
   end
 
   class Router
-    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1")
+    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1", remote_addr = nil)
       reentered = !@observer.nil? && Road.observing?
-      req = Request.new.reset(method, path, query, head, body, nil, body_path)
+      req = Request.new.reset(method, path, query, head, body, nil, body_path, remote_addr)
       res = dispatch(req, Response.new)
       res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
       unless reentered
