@@ -12,7 +12,7 @@ class Items
     @pid = 0
   end
 
-  # One row as JSON text, or nil. Built from a Hash, as snails' render(json:) does.
+  # One row as JSON text, or nil. Built from a Hash.
   def find_json(id)
     connection
     st = @find.reset.bind_int(1, id)

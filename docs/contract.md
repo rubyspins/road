@@ -100,7 +100,7 @@ The session loads on first use, in any of steps 4 to 8, never before: a request 
 touch it loads nothing. A save writes a cookie only when the session changed.
 
 **Authentication and CSRF.** The filters run in the order they are declared, so the order
-is the app's choice. Declaring the sign-in check first (Workshop Desk):
+is the app's choice. Declaring the sign-in check first:
 
 ```ruby
 before "/api" do
@@ -133,7 +133,7 @@ not undone: use a transaction.
 | `road/typed_params` | stable | both | [api/typed_params](../probes/api/typed_params.rb) |
 | `road/nested_params` (`Road::NestedParams.parse`, `Invalid`) | stable | both | [nested_params](../probes/nested_params.rb) |
 | `road/template` and `bin/road-views` (precompiled ERB) | stable | both | [views](../probes/views/probe.rb); the generated views are checked against their templates |
-| `road/sqlite` (`Road::SQLite`, an alias of `Spinoff::SQLite`; `Road::SQLiteError`; `Road::SQLitePool` per-thread helper) | stable alias; `SQLitePool` experimental | both | [road_sqlite](../probes/road_sqlite.rb), [board](../examples/board/probe.rb), [isolation](../probes/isolation.rb) |
+| `road/sqlite` (`Road::SQLite`, an alias of `Spinoff::SQLite`; `Road::SQLiteError`; `Road::SQLitePool` per-thread helper) | stable alias; `SQLitePool` experimental | both | [road_sqlite](../probes/road_sqlite.rb), [isolation](../probes/isolation.rb) |
 | `road/schema_status` | experimental | both | [cli](../probes/cli/check.rb) |
 | `road/cli` (`Road::CLI`: command, default, task, check, require_env, routes; the built-in help, version and doctor commands; exit 0/1/2) | stable | both | [cli](../probes/cli/check.rb) |
 | `road/websocket` (`websocket(handler)`, `opened`/`received`/`closed`, `send_text`, `send_binary`) | experimental | both. Natively under `Road::Server`. Under Rack through `rack.hijack` (Puma), with one thread per socket; without `rack.hijack` the route answers 501 | [websocket](../probes/websocket_check.rb), [rack/websocket](../probes/rack/websocket.rb) |
@@ -232,8 +232,7 @@ Report a bug on the repository's issue tracker with the smallest probe that show
 the CRuby output, the native output, and `road doctor`.
 
 Do not report security problems in public issues. Report them privately through
-GitHub's private vulnerability reporting on rubyspins/spin-road, which the maintainers must
-turn on before 1.0 (it was off on 2026-12-13). Until then, report them privately to a
-maintainer. Include the affected version and the runtime (Rack or native).
+[GitHub's private vulnerability reporting](https://github.com/rubyspins/spin-road/security).
+Include the affected version and the runtime (Rack or native).
 
 Never attach credentials, session secrets or app databases to a report.

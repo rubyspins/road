@@ -14,9 +14,8 @@ runtimes, and how releases are cut. [AGENTS.md](AGENTS.md) has the short version
 | `lib/road/version.rb`, `CHANGELOG.md` | `Road::VERSION` (semver), `Road::SPINEL` (the verified compiler) and the release notes |
 | `bin/road-build`, `bin/release`, `bin/membench` | One app to one native executable; cutting and tagging releases; peak RSS of big transfers |
 | `lib/road/sqlite.rb` | `Road::SQLite`: the [spin-off](https://github.com/rubyspins/spinoff) gem's SQLite connection, FFI to libsqlite3 natively and the sqlite3 gem on CRuby |
-| `examples/board/` | The server PoC app ([docs/server-poc.md](docs/server-poc.md)): Road + SQLite, one source for CRuby and the native binary |
-| `bin/board-load`, `bin/board-deploy`, `bin/board-vps`, `bin/board-mummy` | Stepped k6 load with a verdict for each step, the guarded staging deploy, the temporary load-test VPS and the MummyNG comparison run |
-| `probes/`, `examples/board/probe.rb` | Requests whose CRuby and native outputs must match byte for byte |
+| `examples/` | The starter `road new` copies, the guide's app, a transactional outbox, and the app the installed-package checks run |
+| `probes/` | Requests whose CRuby and native outputs must match byte for byte |
 
 ## Versioning and releases
 
@@ -39,8 +38,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
   Pass a spinoff checkout and tag to try another spin-off release.
 - `SPINEL_ROOT=... bin/starter-check` does the same for examples/starter: the starter's own
   `bin/check`, then a replay on Rack and natively compared with
-  exercises/starter/expected/base.txt. `bin/starter-check --exercise DIR` grades a
-  submission of the starter exercise (exercises/starter/README.md).
+  probes/starter/replay.txt.
 - `bin/probe --ruby-only > build/ruby-only.json` is the fast CRuby gate: no compiler, every
   probe against probes/expected/. Run it on each supported Ruby (3.3, 3.4, 4.0). When a
   probe's output changes on purpose, `bin/probe --ruby-only --record` rewrites the
@@ -63,16 +61,15 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 - Ruby 4.0.10 and Bundler 4.1.0, which run the whole toolchain (no Python needed)
 - a C toolchain and SQLite development headers
 - Spinel, built from [rubyspins/spinel](https://github.com/rubyspins/spinel) commit [`befde675d60c2da3b7c79623d037a88dc299922a`](https://github.com/rubyspins/spinel/tree/befde675d6) (`Road::SPINEL` in lib/road/version.rb) following its build instructions. Build the compiler and its runtime packages from that checkout, then set `SPINEL_ROOT` to its absolute directory. The default is a sibling checkout named `spinel`.
-- optional: `k6` for load tests (`brew install k6`)
 
 ## Verify
 
     bundle install                # includes the spin-off gem, which Road::SQLite comes from
     SPINEL_ROOT=/path/to/spinel bin/probe > build/matrix.json
 
-`bin/probe` checks the pinned compiler and the version, then runs each parity probe (`probes/road`, `probes/api/*`, `probes/server`, `probes/views`, `probes/road_sqlite.rb`, `examples/board/probe.rb`) on CRuby, compiles it natively within a 30-second budget (60 seconds on hosted GitHub Linux runners; `PROBE_COMPILE_SECONDS` overrides it), and requires the native output to equal the CRuby output byte for byte. It exits nonzero when any check fails. Compiles run `PROBE_JOBS` at a time (default: cores minus two) while the probes themselves run one at a time. Raw logs and binaries live in `build/`.
+`bin/probe` checks the pinned compiler and the version, then runs each parity probe (`probes/road`, `probes/api/*`, `probes/server`, `probes/views`, `probes/road_sqlite.rb`) on CRuby, compiles it natively within a 30-second budget (60 seconds on hosted GitHub Linux runners; `PROBE_COMPILE_SECONDS` overrides it), and requires the native output to equal the CRuby output byte for byte. It exits nonzero when any check fails. Compiles run `PROBE_JOBS` at a time (default: cores minus two) while the probes themselves run one at a time. Raw logs and binaries live in `build/`.
 
-`bin/probe --edge` is the canary: it moves a separate Spinel checkout (`SPINEL_EDGE_ROOT`, default `../spinel-edge`) to upstream `master`, rebuilds it, and runs the same probes into `build/edge/`. It is advisory. A failure there means master broke something Road relies on (reduce it and report upstream before the next Spinel release), and a new pass can mean a workaround is no longer needed. Road releases pin a Spinel release tag; pin a master commit only when Road needs an unreleased fix, and say why here. Road pins rubyspins/spinel at `befde675d` for the compiler fixes needed by native Jibiki. These cover late Enumerable lowering, destructured array rows, Time formatting beside Net::HTTP, Method defaults, and record `super`, plus PBKDF2 through libcrypto. A fix Road or an app needs goes on the fork first, with upstream `master` merged in; the upstream patches follow.
+`bin/probe --edge` is the canary: it moves a separate Spinel checkout (`SPINEL_EDGE_ROOT`, default `../spinel-edge`) to upstream `master`, rebuilds it, and runs the same probes into `build/edge/`. It is advisory. A failure there means master broke something Road relies on (reduce it and report upstream before the next Spinel release), and a new pass can mean a workaround is no longer needed. Road releases pin a Spinel release tag; pin a master commit only when Road needs an unreleased fix, and say why here. Road pins rubyspins/spinel at `befde675d` for the compiler fixes that larger native apps need. They cover late Enumerable lowering, destructured array rows, Time formatting beside Net::HTTP, Method defaults, and record `super`, plus PBKDF2 through libcrypto. A fix Road or an app needs goes on the fork first, with upstream `master` merged in; the upstream patches follow.
 
     git -C /path/to/spinel worktree add --detach ../spinel-edge   # once
     bin/probe --edge > build/edge/matrix.json
@@ -86,5 +83,3 @@ To check one probe directly, for example Road's:
 ## Working in this repository
 
 Add a probe beside each feature, compare its CRuby output with the actual native executable, and record the compiler revision and any refusals.
-
-The earlier spikes (Roda, Sequel, Iodine and other frameworks under Spinel, the static Roda core, the first native HTTP servers and benchmarks, and the compatibility matrix) live in `notes/research/`, which is local and not committed. The conclusions that still matter are in `docs/`.

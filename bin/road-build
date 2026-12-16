@@ -3,7 +3,7 @@
 # bin/probe compiles the probes: --strict-require, and a time budget (180 s unless
 # --timeout SECONDS says otherwise; lib/road/build.rb runs and cleans up the compiler).
 #
-#   SPINEL_ROOT=/path/to/spinel bin/road-build examples/board/bin/server.rb -o build/board/server
+#   SPINEL_ROOT=/path/to/spinel bin/road-build examples/starter/server.rb -o build/inventory
 #
 # The entry file is the app's whole program (docs/deploy-many-apps.md): ARGV[0] is
 # "migrate" (bring the database up to date and exit) or "serve" (the default). Refuses

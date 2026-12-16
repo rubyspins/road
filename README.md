@@ -6,11 +6,11 @@
 
 Road is a small Ruby web framework that runs on CRuby and compiles, unchanged, into one
 native executable with [Spinel](https://github.com/matz/spinel). Develop and test on Rack
-under CRuby; deploy each app as its own binary with its own HTTP server, Go-style. It aims
+under CRuby; deploy each app as its own binary with its own HTTP server. It aims
 to read like Sinatra, cover what Roda apps use, and stay plain enough for an agent to drive.
 
 - **One source, two runtimes:** every feature has a parity probe whose CRuby and native
-  output must match byte for byte (`bin/probe`: 37 checks).
+  output must match byte for byte (`bin/probe`).
 - **The Roda features apps use, without metaprogramming:** routes with typed segments,
   `on`/`mount`, filters, JSON returns, cookies, signed sessions and CSRF, `default_headers`,
   CORS, request logs, multipart uploads, static files and precompiled ERB views.
@@ -103,7 +103,7 @@ serendipity). The character's motto fits the framework a little too well:
 - [App API](docs/road-api.md) (routes, helpers, filters, handlers, uploads, and how they compare with Sinatra and Roda)
 - [Deploying many apps](docs/deploy-many-apps.md) (one binary, unit, port and SQLite file per app)
 - [Benchmarks](docs/benchmarks.md)
-- [Blueprint](docs/blueprint.md) and [Developing](DEVELOPING.md)
+- [Developing](DEVELOPING.md)
 - [Changelog](CHANGELOG.md)
 
 ## License

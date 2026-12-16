@@ -120,7 +120,7 @@ curl http://127.0.0.1:4593/hello/Ada
 Run one thread per process, as the native server does, and scale with processes:
 
 ```sh
-bundle exec puma -t 1:1 -w 4 -p 4593 config.ru   # or iodine -t 1, or any forking server
+bundle exec puma -t 1:1 -w 4 -p 4593 config.ru   # or any forking server
 ```
 
 On CRuby each Rack call keeps its own request context, so overlapping threads or a
@@ -166,5 +166,9 @@ Road follows Spinel's compiler contract, and app code compiled with it must too:
 `require`s, no `define_method`, `method_missing`, `instance_exec` or computed `send`, and
 blocks kept in plain instance variables of concrete classes. Methods with the same name
 are typed together across classes, so give methods that take different kinds of
-arguments different names. [blueprint.md](blueprint.md#compiler-contract-spinel-rules-road-enforces)
-has the full list.
+arguments different names. Also:
+
+- Match strings by byte or index where you can, and never pass a Regexp at a call site that
+  elsewhere gets a String.
+- Don't `yield` inside a `fork` block.
+- In `if RUBY_ENGINE == "spinel" ... else ... end`, the CRuby path goes in the `else`.

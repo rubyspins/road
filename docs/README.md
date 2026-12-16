@@ -12,7 +12,4 @@ Plain-Markdown documentation for the `spin-road` gem.
 - [Running the server](operations.md) — readiness, graceful stop and its deadline, restarts, crashed workers, and jobs
 - [A transactional outbox](../examples/outbox/README.md) — work recorded with the change that needs it and delivered after commit by a worker, at least once, with leases and retries
 - [Benchmarks](benchmarks.md) — Road against Rails, Sinatra, Hanami and Roda
-- [Server PoC](server-poc.md) — milestone M0: a Road + SQLite app load-tested on a 1-vCPU box
-- [Blueprint](blueprint.md) — principles, the planned `road` CLI, the Spinel compiler contract and the milestones
-- [Why Spinoff, not Sequel](sequel-on-spinel.md), [Herb on Spinel](herb-on-spinel.md), [WebSockets plan](websockets-plan.md)
 - [Developing Spin Road](../DEVELOPING.md) — layout, toolchain, parity probes, and releases

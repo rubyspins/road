@@ -5,7 +5,7 @@ require_relative "../../lib/road/cors"
 require_relative "support"
 
 class ListApp < Road
-  cors origins: ["https://dojo-games.web.app", "https://games.japan-dojo.com"],
+  cors origins: ["https://games.example.org", "https://games.example.com"],
        methods: ["get", "post"], headers: ["content-type", "authorization"],
        expose: ["x-total"], max_age: 3600
   default_headers "x-frame-options" => "DENY"
@@ -57,7 +57,7 @@ def show_cors(app, label, method, path, head = "")
   puts "#{label}: #{lines[0]} [#{kept.join(" | ")}] #{raw[sep + 4, raw.bytesize - sep - 4]}"
 end
 
-GAMES = "Origin: https://dojo-games.web.app"
+GAMES = "Origin: https://games.example.org"
 EVIL = "Origin: https://evil.example"
 PREFLIGHT = "\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: content-type, x-custom"
 
@@ -76,6 +76,6 @@ show_cors(AnyApp, "any preflight without headers", "OPTIONS", "/me", EVIL + "\r\
 show_cors(OpenApp, "open GET star", "GET", "/", EVIL)
 show_cors(OpenApp, "open preflight", "OPTIONS", "/", EVIL + PREFLIGHT)
 status, headers, _parts = ListApp.call({"REQUEST_METHOD" => "OPTIONS", "PATH_INFO" => "/items", "QUERY_STRING" => "",
-                                        "HTTP_ORIGIN" => "https://games.japan-dojo.com",
+                                        "HTTP_ORIGIN" => "https://games.example.com",
                                         "HTTP_ACCESS_CONTROL_REQUEST_METHOD" => "POST"})
 puts "rack preflight: #{status} origin=#{headers["access-control-allow-origin"]} methods=#{headers["access-control-allow-methods"]}"

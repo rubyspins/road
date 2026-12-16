@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# The starter smoke test, and the grader of the starter exercise (exercises/starter).
+# The starter smoke test.
 #
-#   SPINEL_ROOT=/path/to/spinel bin/starter-check                  # examples/starter
-#   SPINEL_ROOT=/path/to/spinel bin/starter-check --exercise DIR   # a submission
+#   SPINEL_ROOT=/path/to/spinel bin/starter-check
 #
 # Installs the road (this checkout's HEAD) and spin-off (v0.8.3) packages into a scratch
 # gem home, as bin/installed-pair does, and copies the app into a directory whose path
@@ -12,21 +11,15 @@
 #   1. the app's own bin/check: its test on CRuby, road-build as the README says, the
 #      test natively;
 #   2. an independent replay on Rack (puma, one thread) and the native binary: create,
-#      invalid input, fetch, missing, a restart, and migrate again. With --exercise also
-#      duplicate SKUs and an upgrade of a database the starter made. Rack and native
-#      must answer identically, and as exercises/starter/expected/*.txt says.
+#      invalid input, fetch, missing, a restart, and migrate again. Rack and native must
+#      answer identically, and as probes/starter/replay.txt says.
 #   The app's own processes (test, migrate, servers) run under LC_ALL=C with no LANG.
 #
 # Prints a report and exits non-zero on the first mismatch; the scratch directory is kept.
 set -euo pipefail
 export LANG="${LANG:-en_US.UTF-8}"
 ROAD_ROOT=$(cd "$(dirname "$0")/.." && pwd)
-MODE=base
 SOURCE="$ROAD_ROOT/examples/starter"
-if [ "${1:-}" = "--exercise" ]; then
-  MODE=sku
-  SOURCE=$(cd "${2:?usage: bin/starter-check [--exercise DIR]}" && pwd)
-fi
 SPINOFF_SOURCE=${SPINOFF_SOURCE:-https://github.com/rubyspins/spinoff.git}
 SPINOFF_REF=${SPINOFF_REF:-v0.8.3}
 : "${SPINEL_ROOT:?set SPINEL_ROOT to a Spinel checkout built at Road::SPINEL}"
@@ -45,7 +38,7 @@ bundle_for "$APP" "$ROAD_GEM" "$SPINOFF_GEM" 'gem "rack", "~> 3.2"' 'gem "sqlite
 echo "app: $(cd "$APP" && find . -type f ! -path './.bundle/*' ! -name 'Gemfile*' | wc -l | tr -d ' ') files from $(basename "$SOURCE") into \"my apps/inventory\""
 
 # The app's own processes run with no locale (LC_ALL=C, as in many containers): its text
-# must stay UTF-8 anyway (#11 in the Workshop Desk review).
+# must stay UTF-8 anyway.
 c_locale() { env -u LANG -u LC_CTYPE LC_ALL=C "$@"; }
 
 # 1. The app's own check, verbatim.
@@ -62,17 +55,8 @@ json() { # port method path [json]
     puts [head[0], head[1], head[2], body].join(" ")'
 }
 scenario() { # port
-  if [ "$MODE" = sku ]; then
-    json "$1" GET /items/1
-    json "$1" POST /items '{"sku":"PEN-1","name":"Pen","quantity":3}'
-    json "$1" POST /items '{"sku":"PEN-1","name":"Another pen","quantity":1}'
-    json "$1" POST /items '{"sku":"ÉN-鉛筆","name":"鉛筆 ünïcode"}'
-    json "$1" POST /items '{"name":"No SKU","quantity":1}'
-    json "$1" POST /items '{"sku":" ","name":"Blank SKU"}'
-  else
-    json "$1" POST /items '{"name":"Pen","quantity":3}'
-    json "$1" POST /items '{"name":"鉛筆 ünïcode"}'
-  fi
+  json "$1" POST /items '{"name":"Pen","quantity":3}'
+  json "$1" POST /items '{"name":"鉛筆 ünïcode"}'
   json "$1" POST /items '{"name":" ","quantity":-1}'
   json "$1" POST /items '{"name":"Pen","quantity":"3"}'
   json "$1" POST /items '[1,2]'
@@ -82,11 +66,7 @@ scenario() { # port
 }
 after_restart() {
   json "$1" GET /items/2
-  if [ "$MODE" = sku ]; then
-    json "$1" POST /items '{"sku":"AFTER-1","name":"After restart","quantity":1}'
-  else
-    json "$1" POST /items '{"name":"After restart","quantity":1}'
-  fi
+  json "$1" POST /items '{"name":"After restart","quantity":1}'
 }
 
 run_rack() {
@@ -110,19 +90,11 @@ migrate() { # runtime db
     (cd "$APP" && INVENTORY_DB="$2" c_locale build/inventory migrate)
   fi
 }
-# A database the starter made, with one row, for the exercise's upgrade.
-starter_db() { # path
-  sqlite3 "$1" "PRAGMA journal_mode = wal;
-    CREATE TABLE schema_info (version integer DEFAULT (0) NOT NULL); INSERT INTO schema_info VALUES (1);
-    CREATE TABLE \`items\` (\`id\` integer NOT NULL PRIMARY KEY AUTOINCREMENT, \`name\` varchar(255) NOT NULL, \`quantity\` integer DEFAULT (0) NOT NULL);
-    INSERT INTO items (name, quantity) VALUES ('Made by the starter', 5);" > /dev/null
-}
 
 for runtime in rack native; do
   db="$WORK/$runtime.sqlite3"
   rm -f "$db"*
   out="$WORK/$runtime.txt"
-  [ "$MODE" = sku ] && starter_db "$db"
   migrate $runtime "$db" | sed "s#$WORK/$runtime#DB#" > "$out"
   run_$runtime "$db"; scenario "$PORT" >> "$out"; stop
   run_$runtime "$db"; echo "-- restart" >> "$out"; after_restart "$PORT" >> "$out"; stop
@@ -131,20 +103,18 @@ for runtime in rack native; do
 done
 cat "$WORK/rack.txt"
 diff -u "$WORK/rack.txt" "$WORK/native.txt" || fail "Rack and native answers differ"
-diff -u "$ROAD_ROOT/exercises/starter/expected/$MODE.txt" "$WORK/rack.txt" || fail "answers differ from exercises/starter/expected/$MODE.txt"
-echo "replay: Rack and native identical ($(wc -l < "$WORK/rack.txt" | tr -d ' ') lines), as expected/$MODE.txt"
-if [ "$MODE" = base ]; then
-  spinup_db="$WORK/spinup.sqlite3"
-  spinup_port=$(free_port)
-  (cd "$APP" && INVENTORY_DB="$spinup_db" BUNDLE_APP_CONFIG="$APP/.bundle" PATH="$GEM_HOME/bin:$PATH" exec env -u LANG -u LC_CTYPE LC_ALL=C road spin-up --port "$spinup_port" --poll 0.05 > "$WORK/spinup.log" 2>&1) &
-  SERVER=$!
-  for _ in $(seq 1 200); do grep -qF "listening on http://127.0.0.1:$spinup_port" "$WORK/spinup.log" 2>/dev/null && break; sleep 0.1; done
-  grep -qF "listening on http://127.0.0.1:$spinup_port" "$WORK/spinup.log" || { cat "$WORK/spinup.log" >&2; fail "starter road spin-up did not print readiness URL"; }
-  su_post=$(json "$spinup_port" POST /items '{"name":"SpinUp","quantity":1}')
-  su_get=$(json "$spinup_port" GET /items/1)
-  stop
-  case "$su_post" in "201 POST /items"*"SpinUp"*) ;; *) fail "starter road spin-up POST failed: $su_post" ;; esac
-  case "$su_get" in "200 GET /items/1"*"SpinUp"*) ;; *) fail "starter road spin-up GET failed: $su_get" ;; esac
-  echo "spin-up: $su_post | $su_get"
-fi
+diff -u "$ROAD_ROOT/probes/starter/replay.txt" "$WORK/rack.txt" || fail "answers differ from probes/starter/replay.txt"
+echo "replay: Rack and native identical ($(wc -l < "$WORK/rack.txt" | tr -d ' ') lines), as probes/starter/replay.txt"
+spinup_db="$WORK/spinup.sqlite3"
+spinup_port=$(free_port)
+(cd "$APP" && INVENTORY_DB="$spinup_db" BUNDLE_APP_CONFIG="$APP/.bundle" PATH="$GEM_HOME/bin:$PATH" exec env -u LANG -u LC_CTYPE LC_ALL=C road spin-up --port "$spinup_port" --poll 0.05 > "$WORK/spinup.log" 2>&1) &
+SERVER=$!
+for _ in $(seq 1 200); do grep -qF "listening on http://127.0.0.1:$spinup_port" "$WORK/spinup.log" 2>/dev/null && break; sleep 0.1; done
+grep -qF "listening on http://127.0.0.1:$spinup_port" "$WORK/spinup.log" || { cat "$WORK/spinup.log" >&2; fail "starter road spin-up did not print readiness URL"; }
+su_post=$(json "$spinup_port" POST /items '{"name":"SpinUp","quantity":1}')
+su_get=$(json "$spinup_port" GET /items/1)
+stop
+case "$su_post" in "201 POST /items"*"SpinUp"*) ;; *) fail "starter road spin-up POST failed: $su_post" ;; esac
+case "$su_get" in "200 GET /items/1"*"SpinUp"*) ;; *) fail "starter road spin-up GET failed: $su_get" ;; esac
+echo "spin-up: $su_post | $su_get"
 echo "starter check: all checks pass"

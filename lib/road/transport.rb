@@ -19,7 +19,7 @@
 # and raw accept/read/send on nonblocking descriptors, through a C fragment
 # compiled into the binary. A connection costs its descriptor and nothing else:
 # Spinel's IO objects keep a 16 KB read buffer and a stdio FILE per socket, which
-# at 12,000 keep-alive connections was over 200 MB (docs/server-poc.md).
+# at 12,000 keep-alive connections was over 200 MB.
 # A wake costs O(ready sockets), where IO.select costs O(open sockets).
 #
 # CRuby uses SelectTransport: TCPSocket objects and IO.select, fine for development.

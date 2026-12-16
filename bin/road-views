@@ -3,9 +3,9 @@
 # (lib/road/template.rb explains the template syntax). `road views` is the same command.
 #
 #   road-views                                         # views/**/*.erb -> views.rb, module Views
-#   road-views examples/board/views                    # writes examples/board/views.rb
+#   road-views examples/guide/views                    # writes examples/guide/views.rb
 #   road-views --module BoardViews app/views out.rb    # another module name or path
-#   road-views --check examples/board/views            # exit 1 if the file is stale; writes nothing
+#   road-views --check examples/guide/views            # exit 1 if the file is stale; writes nothing
 require_relative "../lib/road/views_command"
 
 exit Road::ViewsCommand.run(ARGV, "road-views")
