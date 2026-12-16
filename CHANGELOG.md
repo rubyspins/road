@@ -12,7 +12,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
-- Opt-in per-request IDs via `request_ids` (`header: "X-Request-Id"`, `trust_proxy: false | true | :private | [...]`, optional `&generator` block), exposed via `request_id` and `req.request_id` on `Road::Context`, emitted on ordinary and error responses (200/404/405/halt/500/double-500), and appended as `request_id=...` to `log_requests` and stderr error logs. Default generator uses fork-isolated per-process `/dev/urandom` entropy + counter with zero OpenSSL/libcrypto linkage; inbound headers require an explicit `trust_proxy:` policy and strict 1..128 byte `[A-Za-z0-9._:-]` validation. Probes: `probes/api/request_ids.rb`, `probes/rack/request_ids.rb`.
+- `request_ids` gives each request an ID: on `X-Request-Id`, as `request_id`, and in request and error logs. An inbound ID is used only under an explicit `trust_proxy:` (`true`, `:private` or a list of proxy addresses) and when it is 1–128 bytes of `[A-Za-z0-9._:-]`. Off by default.
+- `road spin-up` prepares and starts an app in development: installs gems if needed, applies pending migrations once, then runs `road server`. Refuses production; `--dry-run` shows the plan and changes nothing; `--check-native` also prepares the pinned compiler.
 
 ## [0.8.1] - 2026-12-15
 
@@ -22,6 +23,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 - `road db migrate`: runs the app's own `server.rb migrate` in the app's bundle, keeping its database variable, output and exit status, and refuses an app without `server.rb`, a `migrate` command or a `Gemfile`. `Road::DbCommand.migrate` is the runner `road spin-up` shares. Probe: `probes/tools/db_migrate.rb`.
 - `road generate model NAME --table TABLE [--db PATH] [--type COL:TYPE]... [--dry-run]` writes literal `Spinoff::Model` columns from the app's migrated SQLite database, keeping custom code, and `road db check [--db PATH]` reports schema drift read-only. Both need spin-off 0.8.5.pre3 or later (`spinoff/model_emitter`) and say so when it is missing. Probe: `probes/tools/model_command.rb`.
 - `road setup [--dry-run]` (`Road::SetupCommand`) and unified compiler resolver `Road::Toolchain` (shared by `setup`, `doctor`, `build`, `test` and `road spin-up`), pinning `Road::SPINEL_REPO` alongside `Road::SPINEL` in `lib/road/version.rb`. Checks build tools first, clones and verifies `HEAD == Road::SPINEL` before running `make deps` / `make`, smoke-compiles, and publishes atomically under `${XDG_CACHE_HOME:-~/.cache}/spin-road/spinel/<platform>-<arch>-<rev>` serialized by `flock`. Preserves explicit `SPINEL_ROOT` precedence (failing visibly without modifying mismatched checkouts), leaves `PATH` and shell files untouched, and passes the resolved root only to child processes so `road doctor`, `road build`, and `road test` work without manual `SPINEL_ROOT` exports after setup while keeping CRuby-only development available before setup. Probe: `probes/tools/setup_command.rb`; acceptance in `bin/cli-check`.
+- Brand logo, icon, banner, and social card assets under `docs/assets/`, plus the Spin Road logo and naming story in `README.md`.
 
 ## [0.8.0] - 2026-12-15
 

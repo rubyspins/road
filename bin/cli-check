@@ -33,6 +33,10 @@
 #      conflicting global spinel on PATH: offline dry run, CRuby-only road test before
 #      setup, mismatched explicit SPINEL_ROOT refusal, cached doctor/build/test with
 #      SPINEL_ROOT unset, and a deliberately broken native fixture failing road test.
+#  11. road spin-up from the installed spin-road gem in a path with spaces: help outside
+#      an app, production refusal, offline dry run, cold start without a compiler, HTTP
+#      write, clean Ctrl-C shutdown, warm offline repeat with surviving record and no
+#      repeated migration, and --check-native with the managed compiler cache.
 #
 # Prints a transcript and exits non-zero on the first failure; the scratch directory is kept.
 set -euo pipefail
@@ -462,4 +466,62 @@ grep -q '^native: app_test: 1 checks failed$' "$WORK/out.txt" || fail "native di
 cp "$WORK/app_test.setup.bak" "$APP/test/app_test.rb"
 [ "$(cat "$ISO_HOME/.zshrc")" = "# keep untouched" ] || fail "road setup modified .zshrc"
 echo "  managed cache works with SPINEL_ROOT unset and conflicting global spinel on PATH"
+
+echo "== 11. road spin-up"
+SPINUP_HOME="$WORK/spinup home"
+mkdir -p "$SPINUP_HOME"
+SPINUP_APP="$APPS/shop"
+SPINUP_DB="$WORK/my spinup db.sqlite3"
+
+expect_status 0 "help spin-up outside app" bash -c "cd \"$WORK\" && PATH=\"$GEM_HOME/bin:$PATH\" road help spin-up"
+expect_status 0 "road new shop" bash -c "PATH=\"$GEM_HOME/bin:$PATH\" road new shop --path \"$APPS\" --source \"$REGISTRY\""
+grep -q 'next: cd .* && road spin-up$' "$WORK/out.txt" || fail "road new did not recommend road spin-up"
+
+before=$(tree_sum "$SPINUP_APP")
+expect_status 1 "refuse production" bash -c "cd \"$SPINUP_APP\" && PATH=\"$GEM_HOME/bin:$PATH\" RACK_ENV=production road spin-up"
+expect_status 0 "dry run offline" bash -c "cd \"$SPINUP_APP\" && PATH=\"$GEM_HOME/bin:$PATH\" HOME=\"$SPINUP_HOME\" XDG_CACHE_HOME= SPINEL_ROOT= road spin-up --dry-run"
+[ ! -e "$SPINUP_APP/Gemfile.lock" ] || fail "dry run created Gemfile.lock"
+[ ! -e "$SPINUP_DB" ] || fail "dry run created database"
+[ "$(tree_sum "$SPINUP_APP")" = "$before" ] || fail "production refusal or dry run changed files"
+
+wait_ready_log() { # log pattern
+  for _ in $(seq 1 200); do
+    grep -qF "$2" "$1" 2> /dev/null && return 0
+    sleep 0.1
+  done
+  cat "$1" >&2 || true
+  fail "did not see $2 in $1"
+}
+
+su_port=$(free_port)
+(cd "$SPINUP_APP" && PATH="$GEM_HOME/bin:$PATH" HOME="$SPINUP_HOME" XDG_CACHE_HOME= SPINEL_ROOT= SHOP_DB="$SPINUP_DB" BUNDLE_APP_CONFIG="$SPINUP_APP/.bundle" exec road spin-up --port "$su_port" --poll 0.05 > "$WORK/spinup-cold.log" 2>&1) &
+SU_PID=$!
+wait_ready_log "$WORK/spinup-cold.log" "listening on http://127.0.0.1:$su_port"
+su_post=$(request "$su_port" POST /items '{"name":"Compass","quantity":4}')
+su_get=$(request "$su_port" GET /items/1)
+echo "  cold spin-up: $su_post | $su_get"
+case "$su_post" in "201 POST /items"*"Compass"*) ;; *) fail "cold spin-up POST failed: $su_post" ;; esac
+kill -INT "$SU_PID" 2> /dev/null || true
+wait "$SU_PID" || fail "cold spin-up did not exit 0 on SIGINT"
+
+su_port2=$(free_port)
+(cd "$SPINUP_APP" && PATH="$GEM_HOME/bin:$PATH" HOME="$SPINUP_HOME" XDG_CACHE_HOME= SPINEL_ROOT= SHOP_DB="$SPINUP_DB" BUNDLE_APP_CONFIG="$SPINUP_APP/.bundle" exec road spin-up --port "$su_port2" --poll 0.05 > "$WORK/spinup-warm.log" 2>&1) &
+SU_PID=$!
+wait_ready_log "$WORK/spinup-warm.log" "listening on http://127.0.0.1:$su_port2"
+grep -q "spin-up: bundle up to date" "$WORK/spinup-warm.log" || fail "warm spin-up did not reuse bundle"
+if grep -q "installing gems" "$WORK/spinup-warm.log"; then fail "warm spin-up re-ran bundle install"; fi
+su_get2=$(request "$su_port2" GET /items/1)
+echo "  warm spin-up: $su_get2"
+case "$su_get2" in "200 GET /items/1"*"Compass"*) ;; *) fail "warm spin-up record did not survive: $su_get2" ;; esac
+kill -TERM "$SU_PID" 2> /dev/null || true
+wait "$SU_PID" || fail "warm spin-up did not exit 0 on SIGTERM"
+
+su_port3=$(free_port)
+(cd "$SPINUP_APP" && PATH="$GEM_HOME/bin:$PATH" HOME="$ISO_HOME" XDG_CACHE_HOME= SPINEL_ROOT= SHOP_DB="$SPINUP_DB" BUNDLE_APP_CONFIG="$SPINUP_APP/.bundle" exec road spin-up --check-native --port "$su_port3" --poll 0.05 > "$WORK/spinup-native.log" 2>&1) &
+SU_PID=$!
+wait_ready_log "$WORK/spinup-native.log" "listening on http://127.0.0.1:$su_port3"
+grep -q "spin-up: native compiler ready" "$WORK/spinup-native.log" || fail "spin-up --check-native did not confirm native compiler"
+kill -TERM "$SU_PID" 2> /dev/null || true
+wait "$SU_PID" || fail "spin-up --check-native did not exit 0 on SIGTERM"
+echo "  road spin-up cold, warm offline and --check-native all passed"
 echo "cli-check: all checks pass"

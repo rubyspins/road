@@ -5,6 +5,12 @@ one test that runs on CRuby and natively. `road new NAME` starts an app from it 
 files `FILES` lists).
 
 ```sh
+road spin-up                                # install gems if needed, migrate and start on CRuby
+```
+
+Or run each step explicitly:
+
+```sh
 bundle install
 bin/check                                   # the test on CRuby (and natively with SPINEL_ROOT)
 ```
@@ -12,7 +18,7 @@ bin/check                                   # the test on CRuby (and natively wi
 ## Run on CRuby
 
 ```sh
-bundle exec ruby server.rb migrate          # inventory: inventory.sqlite3 at schema version 1
+bundle exec road db migrate                 # inventory: inventory.sqlite3 at schema version 1
 bundle exec road server --port 4593         # CRuby dev server (reloads on edit)
 curl -s -X POST -H 'content-type: application/json' -d '{"name":"Pen","quantity":3}' http://127.0.0.1:4593/items
 curl -s http://127.0.0.1:4593/items/1

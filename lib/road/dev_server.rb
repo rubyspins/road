@@ -204,12 +204,19 @@ class Road
           @err.flush
           return false
         end
+        unless port_free?
+          @err.puts "#{@program}: port #{@port} on #{@host} is already in use"
+          @err.flush
+          return false
+        end
       end
       spawn_child
       unless wait_ready
         stop_child
-        @err.puts "#{@program}: server did not become ready on #{@url}"
-        @err.flush
+        unless @stopping
+          @err.puts "#{@program}: server did not become ready on #{@url}"
+          @err.flush
+        end
         return false
       end
       @out.puts "listening on #{@url}"
@@ -218,18 +225,65 @@ class Road
       true
     end
 
+    def port_free?
+      s = TCPServer.new(@host, @port)
+      s.close
+      true
+    rescue Errno::EADDRINUSE
+      false
+    rescue SystemCallError
+      true
+    end
+
     def spawn_child
       cmd = child_command
-      env = {"BIND" => @host, "PORT" => @port.to_s, "WORKERS" => "1"}
       # The app's own output (request logs, puts) shows in the terminal; a StringIO has no descriptor.
       out = @out.respond_to?(:fileno) && @out.fileno ? @out : File::NULL
-      @child_pid = Process.spawn(env, *cmd, chdir: @dir, out: out, err: @err, pgroup: true)
+      err = @err.respond_to?(:fileno) && @err.fileno ? @err : File::NULL
+      gemfile = File.join(@dir, "Gemfile")
+      if File.file?(gemfile)
+        env = DevServer.project_bundle_env(@dir)
+        env["BIND"] = @host
+        env["PORT"] = @port.to_s
+        env["WORKERS"] = "1"
+        @child_pid = Process.spawn(env, *cmd, chdir: @dir, out: out, err: err, pgroup: true, unsetenv_others: true)
+      else
+        env = {"BIND" => @host, "PORT" => @port.to_s, "WORKERS" => "1"}
+        @child_pid = Process.spawn(env, *cmd, chdir: @dir, out: out, err: err, pgroup: true)
+      end
+    end
+
+    BUNDLER_KEY = ->(k) { k.start_with?("BUNDLE_", "BUNDLER_") || k == "RUBYOPT" || k == "RUBYLIB" }
+
+    # The environment for a child that runs under dir's own bundle: the current ENV with the
+    # variables Bundler set for this process undone (Bundler.unbundled_env). Other
+    # variables follow ENV, so one removed from ENV stays removed.
+    def self.project_bundle_env(dir, env = ENV)
+      merged = env.to_h.reject { |k, _| BUNDLER_KEY.call(k) }
+      if defined?(Bundler)
+        Bundler.unbundled_env.each { |k, v| merged[k] = v if BUNDLER_KEY.call(k) }
+      end
+      # Keep an explicit BUNDLE_APP_CONFIG only when it belongs to this project.
+      app_cfg = env["BUNDLE_APP_CONFIG"]
+      if app_cfg && !app_cfg.empty? && safe_realpath(File.dirname(app_cfg)).start_with?(safe_realpath(dir))
+        merged["BUNDLE_APP_CONFIG"] = app_cfg
+      end
+      merged["BUNDLE_GEMFILE"] = File.join(dir, "Gemfile")
+      merged
+    end
+
+    def self.safe_realpath(path)
+      File.realpath(path)
+    rescue SystemCallError
+      File.expand_path(path)
     end
 
     def child_command
       if @entry.end_with?(".ru")
         base = ["puma", "-t", "1:1", "-b", "tcp://#{@host}:#{@port}", @entry]
         File.file?(File.join(@dir, "Gemfile")) ? ["bundle", "exec", *base] : base
+      elsif File.file?(File.join(@dir, "Gemfile"))
+        [RbConfig.ruby, "-rbundler/setup", @entry]
       else
         [RbConfig.ruby, @entry]
       end
