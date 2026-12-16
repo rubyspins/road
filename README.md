@@ -94,6 +94,8 @@ serendipity). The character's motto fits the framework a little too well:
 
 > *"Don't blink, I was that blur on the horizon."*
 
+![Spin Road](docs/assets/spin-road-banner.png)
+
 ## Documentation
 
 - [Documentation Index](docs/README.md)
