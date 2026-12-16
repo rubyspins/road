@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-16
+
 ### Added
 
 - The first `road build` or `road test` installs the pinned Spinel compiler on a cache miss, as `road setup` does, so a new app builds natively with no setup step and no `SPINEL_ROOT`. `--offline` or `ROAD_OFFLINE=1` keeps the old refusal; an explicit `SPINEL_ROOT` is never replaced by a download.
@@ -361,7 +363,8 @@ First server PoC (milestone M0, `docs/server-poc.md`).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/rubyspins/spin-road/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rubyspins/spin-road/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rubyspins/spin-road/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/rubyspins/spin-road/compare/v0.7.2.pre1...v0.8.0
