@@ -1,0 +1,70 @@
+# frozen_string_literal: true
+
+# Probes `road new --frontend NAME` optional-gem adapter loading without requiring Node.
+require "fileutils"
+require "open3"
+require "tmpdir"
+
+ROOT = File.expand_path("../..", __dir__)
+ROAD = File.join(ROOT, "bin", "road")
+
+def run_road(*args, env: {})
+  Open3.capture3(env, RbConfig.ruby, ROAD, *args)
+end
+
+Dir.mktmpdir("road-frontend-probe") do |tmp|
+  help_out, _, help_st = run_road("help", "new")
+  puts "help: #{help_st.exitstatus} has_flag=#{help_out.include?("--frontend NAME")}"
+
+  _, bad_err, bad_st = run_road("new", "bookstore", "--frontend", "Bad!", "--path", tmp)
+  puts "bad_name: #{bad_st.exitstatus} msg=#{bad_err.include?("--frontend needs a lowercase name")} clean=#{Dir.children(tmp).empty?}"
+
+  _, miss_err, miss_st = run_road("new", "bookstore", "--frontend", "nope", "--path", tmp)
+  puts "missing_gem: #{miss_st.exitstatus} hint=#{miss_err.include?("gem install spin-nope")} clean=#{Dir.children(tmp).empty?}"
+
+  # Mock optional frontend gem on RUBYLIB (spin_demo -> SpinDemo::RoadFrontend)
+  plugin_lib = File.join(tmp, "plugin_lib")
+  plugin_tpl = File.join(tmp, "plugin_tpl")
+  FileUtils.mkdir_p(File.join(plugin_lib, "spin_demo"))
+  FileUtils.mkdir_p(plugin_tpl)
+  File.write(File.join(plugin_tpl, ".gitignore"), "build/\nfrontend/node_modules/\n")
+  File.write(File.join(plugin_tpl, "package.json"), "{\"name\":\"inventory-frontend\"}\n")
+  File.write(File.join(plugin_tpl, "lock.yaml"), "# verbatim inventory lock\n")
+  File.write(File.join(plugin_lib, "spin_demo", "road_frontend.rb"), <<~RUBY)
+    module SpinDemo
+      module RoadFrontend
+        TPL = #{plugin_tpl.inspect}
+        def self.entries
+          [
+            {path: ".gitignore", source: File.join(TPL, ".gitignore"), verbatim: false},
+            {path: "frontend/package.json", source: File.join(TPL, "package.json"), verbatim: false},
+            {path: "frontend/lock.yaml", source: File.join(TPL, "lock.yaml"), verbatim: true}
+          ]
+        end
+        def self.next_steps(dest)
+          ["next: demo ready in " + File.basename(dest)]
+        end
+      end
+    end
+  RUBY
+
+  env = {"RUBYLIB" => [plugin_lib, ENV["RUBYLIB"]].compact.join(File::PATH_SEPARATOR)}
+  spaced = File.join(tmp, "my apps")
+  FileUtils.mkdir_p(spaced)
+
+  dry_out, _, dry_st = run_road("new", "bookstore", "--frontend", "demo", "--path", spaced, "--dry-run", env: env)
+  puts "dry_run: #{dry_st.exitstatus} has_fe=#{dry_out.include?("frontend/package.json")} exists=#{File.exist?(File.join(spaced, "bookstore"))}"
+
+  gen_out, _, gen_st = run_road("new", "bookstore", "--frontend=demo", "--path", spaced, env: env)
+  app = File.join(spaced, "bookstore")
+  gi = File.read(File.join(app, ".gitignore"))
+  pkg = File.read(File.join(app, "frontend", "package.json"))
+  lock = File.read(File.join(app, "frontend", "lock.yaml"))
+  puts "generate: #{gen_st.exitstatus} overlay=#{gi.include?("frontend/node_modules/")} rendered=#{pkg.include?("bookstore-frontend")} verbatim=#{lock.include?("verbatim inventory lock")} next=#{gen_out.include?("next: demo ready in bookstore")}"
+
+  _, col_err, col_st = run_road("new", "bookstore", "--frontend", "demo", "--path", spaced, env: env)
+  puts "collision: #{col_st.exitstatus} msg=#{col_err.include?("exists already")}"
+
+  _, _, def_st = run_road("new", "plain", "--path", spaced, env: env)
+  puts "default: #{def_st.exitstatus} no_fe=#{!File.exist?(File.join(spaced, "plain", "frontend"))}"
+end
