@@ -84,3 +84,5 @@ To check one probe directly, for example Road's:
 ## Working in this repository
 
 Add a probe beside each feature, compare its CRuby output with the actual native executable, and record the compiler revision and any refusals.
+
+`rdoc --server` previews the API reference at http://localhost:4000 (RDoc 8.1 or later). The released one is at https://rubyspins.org/api/spin-road/.
