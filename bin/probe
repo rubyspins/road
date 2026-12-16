@@ -25,6 +25,7 @@
 #   bin/probe --ruby-only > build/ruby-only.json
 # Text is UTF-8 whatever the locale: CI and containers often run with LANG unset.
 Encoding.default_external = Encoding::UTF_8
+require "etc"
 require "json"
 require "pathname"
 require "rbconfig"
@@ -113,11 +114,52 @@ end
 def compile_probe(source, name, flags = ["--strict-require", "-I", ROOT / "lib", "-I", spinoff_lib])
   binary = OUT / name
   args = [SPIN / "bin/spinel", *flags, source, "-o", binary]
-  # Hosted Linux runners vary widely in speed, so any probe can pass 30s there.
-  # Keep the runtime deadline and the local budget unchanged.
+  # Hosted Linux runners vary widely in speed, so any probe can pass 30s there; so can a
+  # Linux VM on a laptop (PROBE_COMPILE_SECONDS). Keep the runtime deadline unchanged.
   hosted_linux = ENV["GITHUB_ACTIONS"] == "true" && ENV["RUNNER_OS"] == "Linux"
-  seconds = hosted_linux ? 60 : COMPILE_SECONDS
+  seconds = Integer(ENV.fetch("PROBE_COMPILE_SECONDS") { hosted_linux ? 60 : COMPILE_SECONDS })
   [binary, run(args, OUT / "#{name}.build.log", seconds)]
+end
+
+# Native compiles are independent CPU work, so PROBE_JOBS of them run at once from the
+# start, in PARITY order, while the probes themselves still run one at a time: several
+# start servers, share fixture databases in build/ or measure timing. The default leaves
+# two cores free so those runs are not starved; PROBE_JOBS=1 compiles one at a time.
+JOBS = Integer(ENV.fetch("PROBE_JOBS") { [Etc.nprocessors - 2, 1].max })
+
+class Builds
+  def initialize(sources)
+    @done = {}
+    @lock = Mutex.new
+    @ready = ConditionVariable.new
+    queue = Queue.new
+    sources.each { |item| queue << item }
+    queue.close
+    [JOBS, sources.size].min.times.map do
+      Thread.new do
+        while (item = queue.pop)
+          name, source = item
+          result = begin
+            compile_probe(source, "road-#{name}")
+          rescue StandardError => e
+            [OUT / "road-#{name}", {"status" => "failure", "diagnostic" => "#{e.class}: #{e.message}"}]
+          end
+          @lock.synchronize do
+            @done[name] = result
+            @ready.broadcast
+          end
+        end
+      end
+    end
+  end
+
+  # [binary, build result] for name, once its compile has finished.
+  def wait(name)
+    @lock.synchronize do
+      @ready.wait(@lock) until @done.key?(name)
+      @done[name]
+    end
+  end
 end
 
 # Road parity: each probe runs on CRuby, compiles natively, and the native output must
@@ -246,12 +288,13 @@ def parity(matrix)
     c_locale = {"LC_ALL" => "C", "LANG" => nil, "LC_CTYPE" => nil, "RUBYOPT" => ENV["RUBYOPT"]}
     matrix["generated/#{dir}"] = run([RbConfig.ruby, "bin/road-views", "--check", dir], log, 30, c_locale)
   end
+  builds = RUBY_ONLY ? nil : Builds.new(PARITY.map { |name, path| [name, ROOT / path] })
   PARITY.each do |name, path, ruby_args, native_args|
     source = ROOT / path
     ruby_log = OUT / "ruby-#{name}.log"
     matrix["ruby/#{name}"] = expect(run(ruby_args.call(source), ruby_log, 60), name, ruby_log)
     next if RUBY_ONLY
-    binary, build = compile_probe(source, "road-#{name}")
+    binary, build = builds.wait(name)
     matrix["native/#{name}"] = {"build" => build, "status" => build["status"]}
     next if build["status"] != "pass" || matrix["ruby/#{name}"]["status"] != "pass"
     result = verify(native_args.call(binary), "native-#{name}", File.binread(ruby_log))
@@ -318,7 +361,7 @@ def main
   compiler_version = capture(SPIN / "bin/spinel", "--version")
   abort "Rebuild bin/spinel from the checkout at #{rev[0, 9]}" unless compiler_version.include?(rev[0, 8])
   matrix = {}
-  report = {"platform" => capture("uname", "-srm"), "ruby" => capture("ruby", "-v"), "spinel" => rev,
+  report = {"platform" => capture("uname", "-srm"), "ruby" => capture("ruby", "-v"), "spinel" => rev, "jobs" => JOBS,
             "pinned" => REV, "edge" => EDGE, "compiler" => compiler_version, "checks" => matrix}
   matrix["meta/version"] = version_check
   parity(matrix)
