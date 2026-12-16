@@ -3,7 +3,10 @@
 # bin/probe compiles the probes: --strict-require, and a time budget (180 s unless
 # --timeout SECONDS says otherwise; lib/road/build.rb runs and cleans up the compiler).
 #
-#   SPINEL_ROOT=/path/to/spinel bin/road-build examples/starter/server.rb -o build/inventory
+#   bin/road-build examples/starter/server.rb -o build/inventory
+#
+# The compiler is SPINEL_ROOT when set, else Road's cache. On a cache miss the pinned
+# compiler is installed first, as road setup does, unless --offline or ROAD_OFFLINE=1.
 #
 # The entry file is the app's whole program (docs/deploy-many-apps.md): ARGV[0] is
 # "migrate" (bring the database up to date and exit) or "serve" (the default). Refuses
@@ -18,10 +21,11 @@ require "pathname"
 require_relative "../lib/road/version"
 require_relative "../lib/road/build"
 require_relative "../lib/road/toolchain"
+require_relative "../lib/road/setup_command"
 
 ROOT = Pathname(__dir__).parent.expand_path
 REV = Road::SPINEL
-USAGE = "usage: road-build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]"
+USAGE = "usage: road-build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware] [--offline]"
 
 def usage_error(message)
   warn "road-build: #{message}"
@@ -32,6 +36,7 @@ end
 out = nil
 timeout = Road::Build::DEFAULT_TIMEOUT
 allow_middleware = false
+offline = false
 includes = [(ROOT / "lib").to_s]
 spinoff = true
 begin
@@ -54,6 +59,7 @@ parser = OptionParser.new do |o|
   rescue ArgumentError => e
     usage_error(e.message)
   end
+  o.on("--offline", "never install the pinned compiler; fail when it is missing") { offline = true }
   o.on("--allow-rack-middleware", "build although config.ru adds Rack middleware the binary will not run") { allow_middleware = true }
 end
 begin
@@ -79,7 +85,7 @@ unless findings.empty?
   warn "road-build: building anyway (--allow-rack-middleware)"
 end
 
-toolchain = Road::Toolchain.resolve
+toolchain = Road::SetupCommand.ensure_for_native(offline: offline)
 abort "road-build: #{toolchain.detail}" unless toolchain.ok?
 
 out.dirname.mkpath

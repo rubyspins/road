@@ -58,14 +58,15 @@ bundle exec ruby server.rb migrate
 bundle exec puma -t 1:1 -b tcp://127.0.0.1:4593 config.ru
 curl -s -X POST -H 'content-type: application/json' -d '{"title":"First"}' http://127.0.0.1:4593/notes
 
-SPINEL_ROOT=~/spinel bundle exec road-build server.rb -o build/app
+bundle exec road build server.rb -o build/app
 build/app migrate
 PORT=4593 build/app serve           # BIND defaults to 127.0.0.1
 ```
 
-For native builds, build Spinel from the commit in `Road::SPINEL` (lib/road/version.rb),
-following its README, and set `SPINEL_ROOT` to that checkout. `road-build` refuses any
-other revision, because that is the one each Road release is verified on.
+The first native build installs Spinel from [our fork](https://github.com/rubyspins/spinel)
+at the commit in `Road::SPINEL` into `~/.cache/spin-road`, once per machine. Pass
+`--offline` to refuse instead, or set `SPINEL_ROOT` to your own checkout at that commit.
+`road build` refuses any other revision, because that is the one each Road release is verified on.
 
 ## A first app
 
@@ -148,7 +149,7 @@ end
 ```
 
 ```sh
-SPINEL_ROOT=~/spinel bundle exec road-build server.rb -o build/app
+bundle exec road build server.rb -o build/app
 build/app migrate
 PORT=8080 WORKERS=1 MAX_BODY=10485760 build/app
 ```

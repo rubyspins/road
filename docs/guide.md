@@ -14,8 +14,8 @@ bundle exec road test              # the starter's test, on CRuby and natively
 ```
 
 `road new` copies [the starter](../examples/starter) and renames it (`Desk`, `DeskApp`,
-`DESK_DB`). Its `items` table stays; the guide ignores it. Spinel and `SPINEL_ROOT` are only
-needed for the native half; without them `road test` runs CRuby only.
+`DESK_DB`). Its `items` table stays; the guide ignores it. The first `road test` installs
+the pinned Spinel for the native half; `road test --offline` runs CRuby only until then.
 
 ## 2. A route
 

@@ -24,7 +24,7 @@ if [ "$found" = 0 ]; then
   exit 1
 fi
 if [ -z "${SPINEL_ROOT:-}" ]; then
-  echo "native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)"
+  echo "native: skipped (no Spinel compiler: run road test without --offline, or road setup)"
   exit $status
 fi
 bundle exec road-build server.rb -o build/inventory > build/inventory.build.log 2>&1 \

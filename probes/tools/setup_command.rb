@@ -83,6 +83,7 @@ Dir.mktmpdir do |base|
     "HOME" => home,
     "XDG_CACHE_HOME" => "",
     "SPINEL_ROOT" => "",
+    "ROAD_OFFLINE" => nil,
     "PATH" => "#{bad_bin}#{File::PATH_SEPARATOR}#{ENV.fetch("PATH", "")}"
   )
 
@@ -110,7 +111,7 @@ Dir.mktmpdir do |base|
   run_cli(wrong_env, "mismatched SPINEL_ROOT dry run", "setup", "--dry-run", reps: reps)
   puts "wrong checkout untouched: #{IO.popen(["git", "-C", wrong_root, "rev-parse", "HEAD"], &:read).strip == wrong_sha}"
 
-  # Starter app: CRuby-only road test works before setup; mismatched SPINEL_ROOT fails.
+  # Starter app: road test --offline runs CRuby only before setup; mismatched SPINEL_ROOT fails.
   app = File.join(tmp, "my app")
   FileUtils.mkdir_p(app)
   File.readlines(File.join(ROOT, "examples/starter/FILES"), chomp: true).each do |rel|
@@ -131,7 +132,7 @@ Dir.mktmpdir do |base|
   gem_paths = (Gem.path + [Gem.default_dir]).uniq.join(File::PATH_SEPARATOR)
   app_env = base_env.merge("BUNDLE_GEMFILE" => File.join(app, "Gemfile"), "GEM_PATH" => gem_paths,
                            "INVENTORY_DB" => nil)
-  run_cli(app_env, "road test before setup (CRuby only)", "test", chdir: app, reps: reps)
+  run_cli(app_env, "road test --offline before setup (CRuby only)", "test", "--offline", chdir: app, reps: reps)
   run_cli(app_env.merge("SPINEL_ROOT" => wrong_root), "road test with mismatched SPINEL_ROOT", "test", chdir: app, reps: reps)
 
   # Cold install into isolated HOME with spaces via Road::SetupCommand.ensure.
@@ -153,6 +154,27 @@ Dir.mktmpdir do |base|
   status2, res2 = Road::SetupCommand.ensure(out: out2, err: err2, env: base_env, revision: good_sha, repo: "file://#{good_repo}")
   puts "offline cache hit: exit #{status2}, source #{res2.source}, ok #{res2.ok?}, builds #{File.readlines(count_file).length}"
   clean(out2.string + err2.string, reps).each_line { |line| puts "  #{line.rstrip}" }
+
+  # First native use (road build, road test): a cache miss installs the pin, unless offline
+  # or SPINEL_ROOT is set; the next use is a cache hit.
+  auto_count = File.join(tmp, "auto.count")
+  auto_repo = File.join(tmp, "auto spinel")
+  auto_sha = make_mock_repo(auto_repo, count_file: auto_count)
+  reps << [auto_sha, "<auto-sha>"] << [auto_sha[0, 12], "<auto-sha12>"]
+  auto_builds = -> { File.exist?(auto_count) ? File.readlines(auto_count).length : 0 }
+  [
+    ["native use offline", base_env, {offline: true}],
+    ["native use with ROAD_OFFLINE=1", base_env.merge("ROAD_OFFLINE" => "1"), {}],
+    ["native use with mismatched SPINEL_ROOT", wrong_env, {}],
+    ["first native use", base_env, {}],
+    ["second native use", base_env, {}]
+  ].each do |label, env, opts|
+    err_auto = StringIO.new
+    res = Road::SetupCommand.ensure_for_native(err: err_auto, env: env, revision: auto_sha,
+                                               repo: "file://#{auto_repo}", **opts)
+    puts "#{label}: source #{res.source}, ok #{res.ok?}, builds #{auto_builds.call}"
+    clean(err_auto.string, reps).each_line { |line| puts "  #{line.rstrip}" }
+  end
 
   # Last working cache survives: failed fetch, wrong revision, bad binary version, bad smoke compile.
   err_fetch = StringIO.new
