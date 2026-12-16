@@ -16,6 +16,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 - `road spin-up` prepares and starts an app in development: installs gems if needed, applies pending migrations once, then runs `road server`. Refuses production; `--dry-run` shows the plan and changes nothing; `--check-native` also prepares the pinned compiler.
 - `road new NAME --frontend NAME` loads an optional frontend starter gem (`spin-NAME`, such as `spin-solid` for Solid 2 + Civet) to overlay frontend files atomically while keeping default `road new NAME` lightweight with zero Node or frontend dependencies.
 
+### Changed
+
+- Apps may use spin-off 0.9: new apps ask for `">= 0.8.3", "< 0.10"`, and Road is tested with spin-off 0.9.0. An existing app has to raise its own `< 0.9` limit.
+
 ## [0.8.1] - 2026-12-15
 
 ### Added

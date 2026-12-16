@@ -2,22 +2,21 @@
 
 ## Install
 
-Road needs Ruby 3.3 or newer. RubyGems has only prereleases of both gems so far, and Bundler
-picks the newest one until there is a stable release:
+Road needs Ruby 3.3 or newer. Both gems are on RubyGems:
 
 ```ruby
 source "https://rubygems.org"
 
 gem "spin-road"
-gem "spin-off", ">= 0.8.3", "< 0.9"   # only for Road::SQLite or Spinoff datasets
+gem "spin-off", ">= 0.8.3", "< 0.10"  # only for Road::SQLite or Spinoff datasets
 gem "rack", "~> 3.2"                  # to run on CRuby, with a server such as puma
 gem "puma"
 ```
 
-`gem install spin-road` needs `--pre`. To create and start a new app in local development:
+To create and start a new app in local development:
 
 ```sh
-gem install spin-road --pre
+gem install spin-road
 road new bookstore
 cd bookstore
 road spin-up

@@ -19,11 +19,11 @@ to read like Sinatra, cover what Roda apps use, and stay plain enough for an age
 
 ## Install
 
-Road is experimental: before 1.0 a minor release may change the API, and RubyGems has only
-prereleases so far. Start a new app in local development (Ruby 3.3+):
+Road is experimental: before 1.0 a minor release may change the API. Start a new app in local
+development (Ruby 3.3+):
 
 ```sh
-gem install spin-road --pre
+gem install spin-road
 road new bookstore
 cd bookstore
 road spin-up
