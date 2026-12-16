@@ -6,6 +6,8 @@
 # The compiler runs in its own process group. When the budget runs out, when it fails, or
 # when road-build itself is interrupted (Ctrl-C, SIGTERM), the whole group is killed and
 # reaped, the partial file is removed and the previous output is left as it was.
+require "fileutils"
+
 class Road
   module Build
     # Seconds a native app build may take by default. A first build of a mid-sized app
@@ -28,10 +30,21 @@ class Road
     # Runs command, which writes tmp; renames tmp to out when it exits 0 in time.
     # :ok, :timeout or :failed (with the exit status); out changes only on :ok.
     def self.compile(command, tmp, out, timeout)
+      result = compile_staged(command, tmp, timeout)
+      return result unless result.ok?
+      commit_pair(bin_tmp: tmp, bin_out: out)
+      result
+    end
+
+    # Runs command to write tmp without swapping it into place yet, so callers that
+    # also stage companion outputs (such as frontend assets) can commit or roll back
+    # the whole release together. On failure, timeout or interrupt, tmp is removed.
+    def self.compile_staged(command, tmp, timeout)
       start = now
       File.delete(tmp) if File.exist?(tmp)
       pid = Process.spawn(*command, pgroup: true)
       status = nil
+      ready = false
       begin
         deadline = start + timeout
         while status.nil? && now < deadline
@@ -41,13 +54,46 @@ class Road
         seconds = (now - start).round(1)
         return Result.new(:timeout, seconds, nil) if status.nil?
         return Result.new(:failed, seconds, status.exitstatus) unless status.success? && File.file?(tmp)
-        File.rename(tmp, out) # an atomic swap, so a running service never sees half a binary
-        installed = true
+        ready = true
         Result.new(:ok, seconds, 0)
       ensure
         # A failed compiler can leave a child running even after we reaped its leader.
         stop_group(pid) unless status&.success?
-        File.delete(tmp) if !installed && File.file?(tmp)
+        File.delete(tmp) if !ready && File.file?(tmp)
+      end
+    end
+
+    # Swaps a staged binary (and optional staged asset directory) into place.
+    # If swapping fails partway through, restores any previous asset directory and
+    # removes staged outputs so the previous release remains intact.
+    def self.commit_pair(bin_tmp:, bin_out:, assets_tmp: nil, assets_out: nil)
+      if assets_tmp.nil? || assets_out.nil?
+        File.rename(bin_tmp, bin_out)
+        return
+      end
+
+      backup = nil
+      swapped_assets = false
+      begin
+        if File.exist?(assets_out)
+          backup = File.join(File.dirname(assets_out), ".#{File.basename(assets_out)}.old.#{Process.pid}")
+          FileUtils.rm_rf(backup)
+          File.rename(assets_out, backup)
+        end
+        File.rename(assets_tmp, assets_out)
+        swapped_assets = true
+        File.rename(bin_tmp, bin_out)
+        FileUtils.rm_rf(backup) if backup
+      rescue Exception # rubocop:disable Lint/RescueException -- roll back staged release on any fault
+        if swapped_assets
+          FileUtils.rm_rf(assets_out) rescue nil
+          File.rename(backup, assets_out) if backup && File.exist?(backup)
+        elsif backup && File.exist?(backup) && !File.exist?(assets_out)
+          File.rename(backup, assets_out) rescue nil
+        end
+        FileUtils.rm_rf(assets_tmp) if File.exist?(assets_tmp)
+        File.delete(bin_tmp) if File.file?(bin_tmp)
+        raise
       end
     end
 

@@ -86,11 +86,14 @@ module RoadCommand
     "server" => Road::DevServer.help("road server"),
     "db" => Road::DbCommand.help("road db"),
     "build" => <<~TEXT,
-      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware] [--offline]
+      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware] [--no-assets] [--offline]
         Runs road-build with these arguments and exits with its status. It refuses (exit 1,
         before compiling) when config.ru beside ENTRY or at the project root adds Rack
         middleware, or cannot be checked: the native binary never runs config.ru.
-        --allow-rack-middleware builds anyway, for this build. The compiler gets 180 seconds
+        --allow-rack-middleware builds anyway, for this build. When road.frontend.json
+        sits beside ENTRY, also builds sanitized frontend assets into OUTPUT.assets/ and
+        commits the binary and asset directory together (preserving the previous release
+        on any failure); --no-assets skips the frontend build. The compiler gets 180 seconds
         unless --timeout SECONDS (a whole number, at least 1) says otherwise; past it, the
         build stops, OUTPUT stays as it was, and the message says how to retry. The first
         build installs the pinned compiler, as road setup does, unless SPINEL_ROOT is set;
@@ -98,9 +101,10 @@ module RoadCommand
     TEXT
     "test" => <<~TEXT,
       road test [--offline]
-        Runs the app's bin/check in the app's directory and exits with its status: CRuby,
-        then native. The first native run installs the pinned compiler, as road setup does;
-        --offline (or ROAD_OFFLINE=1) skips that and runs only what the cache allows.
+        Runs frontend checks when road.frontend.json is present, then runs the app's
+        bin/check in the app's directory and exits with its status: CRuby, then native.
+        The first native run installs the pinned compiler, as road setup does; --offline
+        (or ROAD_OFFLINE=1) skips that and runs only what the cache allows.
     TEXT
     "setup" => Road::SetupCommand.help("road setup"),
     "doctor" => <<~TEXT,
@@ -422,6 +426,12 @@ module RoadCommand
     return refuse("usage: road test [--offline] (in the app's directory)", 2) unless argv.empty?
     check = File.join(Dir.pwd, "bin", "check")
     return refuse("no bin/check here: run road test in the directory of an app made by road new") unless File.file?(check)
+    if Road::Frontend.present?(Dir.pwd)
+      fe_spec, fe_err = Road::Frontend.load(Dir.pwd)
+      return refuse(fe_err) if fe_err
+      fe_status = Road::Frontend.run_tests(fe_spec)
+      return fe_status unless fe_status == 0
+    end
     toolchain = Road::SetupCommand.ensure_for_native(offline: offline)
     return refuse(toolchain.detail) if toolchain.source == :env && !toolchain.ok?
     if !toolchain.ok? && !offline && ENV["ROAD_OFFLINE"] != "1"
