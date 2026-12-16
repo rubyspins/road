@@ -53,18 +53,21 @@ Dir.mktmpdir("road-frontend-probe") do |tmp|
   FileUtils.mkdir_p(spaced)
 
   dry_out, _, dry_st = run_road("new", "bookstore", "--frontend", "demo", "--path", spaced, "--dry-run", env: env)
-  puts "dry_run: #{dry_st.exitstatus} has_fe=#{dry_out.include?("frontend/package.json")} exists=#{File.exist?(File.join(spaced, "bookstore"))}"
+  puts "dry_run: #{dry_st.exitstatus} has_fe=#{dry_out.include?("frontend/package.json")} has_manifest=#{dry_out.include?("road.frontend.json")} exists=#{File.exist?(File.join(spaced, "bookstore"))}"
 
   gen_out, _, gen_st = run_road("new", "bookstore", "--frontend=demo", "--path", spaced, env: env)
   app = File.join(spaced, "bookstore")
   gi = File.read(File.join(app, ".gitignore"))
   pkg = File.read(File.join(app, "frontend", "package.json"))
   lock = File.read(File.join(app, "frontend", "lock.yaml"))
-  puts "generate: #{gen_st.exitstatus} overlay=#{gi.include?("frontend/node_modules/")} rendered=#{pkg.include?("bookstore-frontend")} verbatim=#{lock.include?("verbatim inventory lock")} next=#{gen_out.include?("next: demo ready in bookstore")}"
+  manifest = File.read(File.join(app, "road.frontend.json"))
+  app_rb = File.read(File.join(app, "app.rb"))
+  puts "generate: #{gen_st.exitstatus} overlay=#{gi.include?("frontend/node_modules/")} rendered=#{pkg.include?("bookstore-frontend")} verbatim=#{lock.include?("verbatim inventory lock")} manifest=#{manifest.include?('"adapter": "demo"')} assets=#{app_rb.include?('require "road/assets"') && app_rb.include?('assets name: "bookstore"')} next=#{gen_out.include?("next: demo ready in bookstore")}"
 
   _, col_err, col_st = run_road("new", "bookstore", "--frontend", "demo", "--path", spaced, env: env)
   puts "collision: #{col_st.exitstatus} msg=#{col_err.include?("exists already")}"
 
   _, _, def_st = run_road("new", "plain", "--path", spaced, env: env)
-  puts "default: #{def_st.exitstatus} no_fe=#{!File.exist?(File.join(spaced, "plain", "frontend"))}"
+  plain_app_rb = File.read(File.join(spaced, "plain", "app.rb"))
+  puts "default: #{def_st.exitstatus} no_fe=#{!File.exist?(File.join(spaced, "plain", "frontend"))} no_manifest=#{!File.exist?(File.join(spaced, "plain", "road.frontend.json"))} no_assets=#{!plain_app_rb.include?("road/assets")}"
 end
