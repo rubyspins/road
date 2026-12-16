@@ -1,0 +1,8 @@
+untrusted: exit=1 msg=true unchanged=true
+non_loopback: exit=1 msg=true unchanged=true
+missing_lockfile: exit=1 msg=true no_db=true
+dry_run: exit=0 fe_line=true unchanged=true no_db=true
+missing_pnpm: exit=1 msg=true no_db=true
+cold: exit=0 fe_installed=true html=true post=201 {"id":1,"name":"Atlas","quantity":2} get=200 {"id":1,"name":"Atlas","quantity":2} closed=true
+warm: exit=0 bundle_cached=true fe_cached=true no_reinstall=true row=200 {"id":1,"name":"Atlas","quantity":2} closed=true
+plain_no_pnpm: exit=0 res=201 {"id":1,"name":"Plain","quantity":1} closed=true

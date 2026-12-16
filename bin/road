@@ -463,6 +463,20 @@ module RoadCommand
     puts format("%-8s %-15s %s", argon2_ok ? "ok" : "optional", "Argon2id", argon2_detail)
     middleware = Road::RackMiddleware.warning(Dir.pwd)
     puts format("%-8s %-15s %s", middleware ? "warning" : "ok", "config.ru", middleware || "no Rack middleware detected")
+    if Road::Frontend.present?(Dir.pwd)
+      fe_spec, fe_err = Road::Frontend.load(Dir.pwd)
+      if fe_err
+        line.call("frontend", false, fe_err)
+      else
+        fe_missing = Road::Frontend.check_prerequisites(fe_spec, env: ENV, require_installed: false)
+        if fe_missing.empty?
+          state = fe_spec.installed? ? "dependencies installed" : "dependencies not installed (run road spin-up)"
+          line.call("frontend", true, "#{fe_spec.dir}/ (#{fe_spec.package_manager}, #{state})")
+        else
+          line.call("frontend", false, fe_missing.join("; "))
+        end
+      end
+    end
     puts missing.zero? ? "doctor: all checks pass" : "doctor: #{missing} missing"
     missing.zero? ? 0 : 1
   end
