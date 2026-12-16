@@ -183,6 +183,7 @@ class Road
       # Another handler may keep a response's file on itself, where threads would mix them up.
       raise ArgumentError, "THREADS=#{threads} needs an app's handler (App.handler)" if threads > 0 && !handler.is_a?(Road::Router)
       @handler = handler
+      @want_peer = handler.is_a?(Road::Router) && handler.wants_remote_addr?
       @host = host
       @port = port
       @workers = workers
@@ -742,10 +743,10 @@ class Road
         @parsed = nil
         if req.close_header
           single = +""
-          @handler.respond(req.method, req.target, req.headers, req.body, single, req.body_path, req.version)
+          respond_once(fd, req, single)
           out << Server.with_close_header(single)
         else
-          @handler.respond(req.method, req.target, req.headers, req.body, out, req.body_path, req.version)
+          respond_once(fd, req, out)
         end
         File.delete(req.body_path) if req.body_path && File.exist?(req.body_path)
         capture_pending(req.version)
@@ -863,6 +864,16 @@ class Road
         end
       else
         net.write(fd, bytes)
+      end
+    end
+
+    # Only an app that trusts proxies by address gets the client's address; other handlers
+    # keep the seven-argument respond.
+    def respond_once(fd, req, out)
+      if @want_peer
+        @handler.respond(req.method, req.target, req.headers, req.body, out, req.body_path, req.version, @net.peer(fd))
+      else
+        @handler.respond(req.method, req.target, req.headers, req.body, out, req.body_path, req.version)
       end
     end
 

@@ -372,6 +372,59 @@ end
     true
   end
 
+  REQUEST_ID_MAX_BYTES = 128
+
+  # Strict bounded allowlist for request/correlation IDs: 1..128 safe ASCII bytes
+  # ([A-Za-z0-9._:-]), preventing header splitting, log injection and unbounded headers.
+  def self.valid_request_id?(value)
+    return false unless value.is_a?(String)
+    len = value.bytesize
+    return false if len == 0 || len > REQUEST_ID_MAX_BYTES
+    i = 0
+    while i < len
+      b = value.getbyte(i)
+      ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) ||
+           b == 45 || b == 46 || b == 58 || b == 95 # - . : _
+      return false unless ok
+      i += 1
+    end
+    true
+  end
+
+  def self.valid_header_name?(name)
+    return false unless name.is_a?(String)
+    len = name.bytesize
+    return false if len == 0 || len > 128
+    i = 0
+    while i < len
+      b = name.getbyte(i)
+      ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95
+      return false unless ok
+      i += 1
+    end
+    true
+  end
+
+  # 64 bits of per-process OS entropy formatted as 16 lowercase hex characters, without
+  # linking OpenSSL/libcrypto. Re-seeded automatically after fork.
+  def self.random_hex8
+    bytes = File.open("/dev/urandom", "rb") { |io| io.read(8) }
+    return bytes.unpack1("H*") if bytes && bytes.bytesize == 8
+    fallback_hex8
+  rescue SystemCallError
+    fallback_hex8
+  end
+
+  def self.fallback_hex8
+    t = Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)
+    ((Process.pid << 32) ^ t ^ rand(0x7fff_ffff)).abs.to_s(16).rjust(16, "0")[0, 16]
+  end
+
+  # An IPv4 client on a dual-stack socket shows up as ::ffff:1.2.3.4; this gives 1.2.3.4.
+  def self.plain_ip(addr)
+    addr.start_with?("::ffff:") && addr.include?(".") ? addr[7, addr.length - 7] : addr
+  end
+
   # Loopback, private (RFC 1918, fc00::/7) and link-local addresses: where proxies live.
   def self.proxy_address?(addr)
     a = addr.downcase
@@ -439,6 +492,7 @@ end
 
   class Request
     attr_reader :method, :path, :query_string, :env
+    attr_accessor :request_id
 
     def initialize
       @temp_paths = []
@@ -447,7 +501,7 @@ end
 
     # Requests are reused: the native server keeps one per process. body_path is a
     # body the server spooled to a file (body is then "").
-    def reset(method, path, query_string, head, body, env = nil, body_path = nil)
+    def reset(method, path, query_string, head, body, env = nil, body_path = nil, remote_addr = nil)
       @method = method
       @path = path
       @query_string = query_string
@@ -455,9 +509,15 @@ end
       @body = body
       @env = env
       @body_path = body_path
+      @remote_addr = remote_addr
+      @request_id = nil
       @param_names = @param_values = nil
       @params = @path_params = @query = @form = @headers = @cookies = @uploads = nil
       self
+    end
+
+    def remote_addr
+      @remote_addr || (@env ? @env["REMOTE_ADDR"] : nil)
     end
 
     # Called by the router with the matched route's parameter names and values.
@@ -1247,7 +1307,8 @@ end
   end
 
   class Router
-    attr_reader :table, :around, :before, :after, :not_found, :error, :default_headers, :observer
+    attr_reader :table, :around, :before, :after, :not_found, :error, :default_headers, :observer,
+                :request_id_enabled, :request_id_header
     attr_accessor :store, :log_requests, :clock
 
     def initialize
@@ -1273,6 +1334,47 @@ end
       @observer = nil
       @observer_errors = 0
       @observer_pid = 0
+      @request_id_enabled = false
+      @request_id_header = "x-request-id"
+      @request_id_trust_mode = 0 # 0: never, 1: always (behind trusted proxy), 2: :private, 3: explicit list
+      @request_id_trusted_proxies = []
+      @request_id_generator = nil
+      @request_id_lock = Road::Lock.new
+      @request_id_pid = 0
+      @request_id_seq = 0
+      @request_id_prefix = ""
+    end
+
+    def configure_request_ids(header: "X-Request-Id", trust_proxy: false, generator: nil)
+      header_str = header.to_s
+      unless Road.valid_header_name?(header_str)
+        raise ArgumentError, "invalid request_id header name: #{header.inspect}"
+      end
+      mode = 0
+      trusted = []
+      if trust_proxy == false || trust_proxy.nil?
+        mode = 0
+      elsif trust_proxy == true
+        mode = 1
+      elsif trust_proxy == :private
+        mode = 2
+      elsif trust_proxy.is_a?(Array)
+        trust_proxy.each do |addr|
+          unless addr.is_a?(String) && !addr.strip.empty?
+            raise ArgumentError, "trust_proxy entries must be non-empty Strings"
+          end
+          trusted << addr.strip.downcase
+        end
+        mode = 3
+      else
+        raise ArgumentError, "trust_proxy must be false, true, :private, or an Array of proxy addresses"
+      end
+      @request_id_enabled = true
+      @request_id_header = header_str.downcase
+      @request_id_trust_mode = mode
+      @request_id_trusted_proxies = trusted
+      @request_id_generator = generator
+      nil
     end
 
     # Boot-time optional instrumentation sink; nil detaches. Spans already open
@@ -1293,10 +1395,17 @@ end
       @observer_errors
     end
 
-    # Resets per-process observer bookkeeping in a forked child.
+    # True when request_ids trusts proxies by address: the server then passes the client's
+    # address to respond, since the native server knows it only through its transport.
+    def wants_remote_addr? = @request_id_trust_mode >= 2
+
+    # Resets per-process observer and request-id generator bookkeeping in a forked child.
     def reset_after_fork
       @observer_errors = 0
       @observer_pid = @observer.nil? ? 0 : Process.pid
+      @request_id_pid = 0
+      @request_id_seq = 0
+      @request_id_prefix = ""
       Road.set_observing(false)
       OBSERVERS.clear if RUBY_ENGINE == "spinel"
       nil
@@ -1391,13 +1500,13 @@ end
     # The native entry: one request in, the HTTP response appended to out. A file,
     # stream, or SSE response appends only its head; file_to_send / stream_to_send /
     # events_to_send then tell the server what to send next.
-    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1")
-      reentered = RUBY_ENGINE == "spinel" ? DISPATCHING[0] : (!@observer.nil? && Road.observing?)
+    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1", remote_addr = nil)
+      reentered = Road.dispatching? || (!@observer.nil? && Road.observing?)
       if reentered
-        req = Request.new.reset(method, path, query, head, body, nil, body_path)
+        req = Request.new.reset(method, path, query, head, body, nil, body_path, remote_addr)
         res = dispatch(req, Response.new)
       else
-        req = @req.reset(method, path, query, head, body, nil, body_path)
+        req = @req.reset(method, path, query, head, body, nil, body_path, remote_addr)
         res = dispatch(req, @res.reset)
       end
       res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
@@ -1432,16 +1541,16 @@ end
     end
 
     # Road::Server's handler interface (lib/road/server.rb); head is the raw header block.
-    def respond(method, target, head, body, out, body_path = nil, http_version = "HTTP/1.1")
+    def respond(method, target, head, body, out, body_path = nil, http_version = "HTTP/1.1", remote_addr = nil)
       path, query = target.split("?", 2)
-      serve(method, path, query || "", head, body, out, body_path, http_version)
+      serve(method, path, query || "", head, body, out, body_path, http_version, remote_addr)
     end
 
     # Thread-safe dispatch returning a self-contained DispatchResult without touching
     # @req, @res, @file_to_send, @stream_to_send, @events_to_send or @upgrade_to on this Router.
-    def respond_isolated(method, target, head, body, body_path = nil, http_version = "HTTP/1.1")
+    def respond_isolated(method, target, head, body, body_path = nil, http_version = "HTTP/1.1", remote_addr = nil)
       path, query = target.split("?", 2)
-      req = Request.new.reset(method, path, query || "", head, body, nil, body_path)
+      req = Request.new.reset(method, path, query || "", head, body, nil, body_path, remote_addr)
       res = dispatch(req, Response.new)
       out = +""
       res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
@@ -1524,6 +1633,7 @@ end
           s_out = ctx.request_outcome
           s_flash = ctx.flash
           s_locale = ctx.locale
+          s_rid = ctx.request_id
           begin
             run(req, res)
           ensure
@@ -1539,6 +1649,7 @@ end
             ctx.request_outcome = s_out
             ctx.flash = s_flash
             ctx.locale = s_locale
+            ctx.request_id = s_rid
           end
         else
           DISPATCHING[0] = true
@@ -1575,7 +1686,11 @@ end
       ctx.session_account = ""
       ctx.flash = nil
       ctx.locale = nil
+      rid = @request_id_enabled ? resolve_request_id(req) : nil
+      ctx.request_id = rid
+      req.request_id = rid
       defaults(res) unless @default_headers.empty?
+      res.headers[@request_id_header] = rid if rid
       node = find(req.path, values)
       route = route_for(node, req.method)
       sink = active_observer
@@ -1752,14 +1867,59 @@ end
       clock ? clock.call : Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 
-    # One line per request on stdout, flushed: "GET /posts/1 200 0.215ms". The duration is
-    # whole microseconds, printed as milliseconds with three decimals.
+    # One line per request on stdout, flushed: "GET /posts/1 200 0.215ms". When
+    # request_ids is enabled, appends " request_id=<id>". The duration is whole
+    # microseconds, printed as milliseconds with three decimals.
     def log(req, res, start)
       us = ((now - start) * 1_000_000).round
-      $stdout.puts "#{req.method} #{req.path} #{res.status} #{us / 1000}.#{(us % 1000).to_s.rjust(3, "0")}ms"
+      rid = CURRENT.request_id
+      if rid
+        $stdout.puts "#{req.method} #{req.path} #{res.status} #{us / 1000}.#{(us % 1000).to_s.rjust(3, "0")}ms request_id=#{rid}"
+      else
+        $stdout.puts "#{req.method} #{req.path} #{res.status} #{us / 1000}.#{(us % 1000).to_s.rjust(3, "0")}ms"
+      end
       # A native binary block-buffers stdout into a pipe (journald, podman logs): without the
       # flush, lines show up only when the buffer fills or the process exits.
       $stdout.flush
+    end
+
+    def resolve_request_id(req)
+      if trusted_proxy_request?(req)
+        inbound = req.header(@request_id_header)
+        return inbound if Road.valid_request_id?(inbound)
+      end
+      next_request_id
+    end
+
+    def trusted_proxy_request?(req)
+      mode = @request_id_trust_mode
+      return false if mode == 0
+      return true if mode == 1
+      remote = req.remote_addr
+      return false if remote.nil? || remote.empty?
+      return Road.proxy_address?(remote) if mode == 2
+      @request_id_trusted_proxies.include?(remote.strip.downcase)
+    end
+
+    def next_request_id
+      gen = @request_id_generator
+      if gen
+        val = @request_id_lock.synchronize { gen.call }
+        unless Road.valid_request_id?(val)
+          raise ArgumentError, "request_id generator returned invalid value: #{val.inspect}"
+        end
+        return val
+      end
+      @request_id_lock.synchronize do
+        pid = Process.pid
+        if @request_id_pid != pid
+          @request_id_pid = pid
+          @request_id_seq = 0
+          @request_id_prefix = Road.random_hex8
+        end
+        @request_id_seq += 1
+        "#{@request_id_prefix}-#{@request_id_seq.to_s(16)}"
+      end
     end
 
     public
@@ -1892,9 +2052,15 @@ end
 
     def failed(req, res, error)
       CURRENT.request_outcome = "error"
-      $stderr.puts "#{req.method} #{req.path}: #{error.message} (#{error.class})"
+      rid = CURRENT.request_id
+      if rid
+        $stderr.puts "#{req.method} #{req.path}: #{error.message} (#{error.class}) request_id=#{rid}"
+      else
+        $stderr.puts "#{req.method} #{req.path}: #{error.message} (#{error.class})"
+      end
       res.reset
       defaults(res) unless @default_headers.empty?
+      res.headers[@request_id_header] = rid if rid
       res.status = 500
       return res.text("Internal Server Error") if @error.empty?
       sink = CURRENT.observer
@@ -1906,9 +2072,14 @@ end
     rescue Halt => halt
       halt.apply(res)
     rescue StandardError => e
-      $stderr.puts "#{req.method} #{req.path}: error handler: #{e.message} (#{e.class})"
+      if rid
+        $stderr.puts "#{req.method} #{req.path}: error handler: #{e.message} (#{e.class}) request_id=#{rid}"
+      else
+        $stderr.puts "#{req.method} #{req.path}: error handler: #{e.message} (#{e.class})"
+      end
       res.reset
       defaults(res) unless @default_headers.empty?
+      res.headers[@request_id_header] = rid if rid
       res.status = 500
       res.text "Internal Server Error"
     end
@@ -2023,7 +2194,7 @@ end
     # session_id and session_account belong to server-side stores (road/server_sessions):
     # the cookie's identifier and the account the session was logged in to, "" for none.
     attr_accessor :req, :res, :store, :session, :session_json, :session_id, :session_account,
-                  :observer, :observer_router, :request_outcome, :outer, :flash, :locale
+                  :observer, :observer_router, :request_outcome, :outer, :flash, :locale, :request_id
 
     def initialize
       @req = Request.new
@@ -2039,6 +2210,7 @@ end
       @outer = nil
       @flash = nil
       @locale = nil
+      @request_id = nil
     end
   end
 
@@ -2119,6 +2291,11 @@ end
     def locale = current.locale
     def locale=(value)
       current.locale = value
+    end
+
+    def request_id = current.request_id
+    def request_id=(value)
+      current.request_id = value
     end
   end
 
@@ -2215,6 +2392,21 @@ end
     end
     def error(&action) = router.error << action
 
+    # Turns on per-request IDs: generates once per request (or accepts an inbound header
+    # when allowed by trust_proxy: and valid), exposes it on X-Request-Id (ordinary and
+    # error paths), makes it available via request_id / req.request_id, and appends
+    # request_id=... to request and error logs. Off by default.
+    #
+    #   request_ids                                   # always generate fresh IDs
+    #   request_ids trust_proxy: true                 # accept valid inbound X-Request-Id behind a trusted proxy
+    #   request_ids trust_proxy: :private             # accept only when REMOTE_ADDR is private/loopback
+    #   request_ids trust_proxy: ["127.0.0.1", "::1"] # accept only from listed proxy peers
+    #   request_ids header: "X-Correlation-Id"        # custom header name
+    #   request_ids { next_id }                       # injectable deterministic generator
+    def request_ids(header: "X-Request-Id", trust_proxy: false, &generator)
+      router.configure_request_ids(header: header, trust_proxy: trust_proxy, generator: generator)
+    end
+
     # Logs one line per request to stdout, after the response is complete:
     #   GET /posts/1 200 0.215ms
     # Off by default. The optional block replaces the monotonic clock (seconds as a
@@ -2253,12 +2445,15 @@ end
     end
 
     # Entries: serve for tests and the native path, call for Rack, handler for Road::Server.
-    def serve(method, path, query, head, body, out) = router.serve(method, path, query, head, body, out)
+    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1", remote_addr = nil)
+      router.serve(method, path, query, head, body, out, body_path, http_version, remote_addr)
+    end
     def call(env) = router.call(env)
     def handler = router
 
     # The request in flight.
     def req = CURRENT.req
+    def request_id = CURRENT.request_id
     def params = CURRENT.req.params
     def json_body = CURRENT.req.json
     def cookie(name) = CURRENT.req.cookies[name]

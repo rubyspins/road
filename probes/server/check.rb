@@ -101,6 +101,20 @@ def run_checks(command)
   big_files(command)
   jobs(command)
   threads_requires_opt_in(command)
+  request_ids(command)
+end
+
+# The native server learns the client's address from its transport. trust_proxy by
+# address must see 127.0.0.1 there, as Rack sees REMOTE_ADDR.
+def request_ids(command)
+  %w[private list].each do |mode|
+    pid = start(command, 1, "REQUEST_IDS" => mode)
+    out, = exchange("GET /id HTTP/1.1\r\nX-Request-Id: edge-42\r\nConnection: close\r\n\r\n")
+    body = out.split("\r\n\r\n", 2)[1].to_s
+    header = out[/^x-request-id: ([^\r]*)/i, 1]
+    check "request id, trust_proxy #{mode}", "#{status_lines(out)} inbound_used=#{body == "edge-42"} header_matches_body=#{header == body}"
+    stop(pid, "sigterm request ids #{mode}")
+  end
 end
 
 # Setting THREADS > 0 without requiring road/threads fails at boot with a clear message.

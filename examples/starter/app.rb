@@ -36,6 +36,8 @@ module Inventory
 end
 
 class InventoryApp < Road
+  # request_ids # opt-in: expose X-Request-Id on responses and logs (use trust_proxy: true behind a reverse proxy)
+
   on "/items" do
     get "/:id(int)" do |id|
       row = Inventory.db[:items].where(id: id).first

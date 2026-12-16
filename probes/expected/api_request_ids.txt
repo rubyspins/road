@@ -1,0 +1,41 @@
+GET /ok 200 1.500ms
+off GET /ok: HTTP/1.1 200 OK x-request-id=nil body=rid=nil,req=nil
+GET /ok 200 1.500ms request_id=req-1
+gen 200: HTTP/1.1 200 OK x-request-id="req-1" body=rid=req-1 same=true
+GET /nope 404 1.500ms request_id=req-2
+gen 404: HTTP/1.1 404 Not Found x-request-id="req-2" body=missing:req-2
+DELETE /ok 405 1.500ms request_id=req-3
+gen 405: HTTP/1.1 405 Method Not Allowed x-request-id="req-3" body=
+POST /halt 422 1.500ms request_id=req-4
+gen halt: HTTP/1.1 422 Unprocessable Content x-request-id="req-4" body=halted:req-4
+GET /boom: boom (ArgumentError) request_id=req-5
+GET /boom 500 1.500ms request_id=req-5
+gen 500: HTTP/1.1 500 Internal Server Error x-request-id="req-5" body=err:req-5
+GET /double: first (ArgumentError) request_id=req-6
+GET /double: error handler: second (RuntimeError) request_id=req-6
+GET /double 500 1.500ms request_id=req-6
+gen double-500: HTTP/1.1 500 Internal Server Error x-request-id="req-6" body=Internal Server Error
+GET /ok 200 1.500ms request_id=req-7
+gen ignores inbound when trust_proxy=false: HTTP/1.1 200 OK x-request-id="req-7" body=rid=req-7 same=true
+GET /ok 200 1.500ms request_id=req-9
+GET /nested 200 4.500ms request_id=req-8
+gen nested restores outer: HTTP/1.1 200 OK x-request-id="req-8" body=outer=req-8:req-8 inner=req-9
+proxy valid inbound: HTTP/1.1 200 OK x-request-id="edge-abc_123:45.6" body=edge-abc_123:45.6
+proxy empty inbound: HTTP/1.1 200 OK x-request-id="gen-10" body=gen-10
+proxy space inbound: HTTP/1.1 200 OK x-request-id="gen-11" body=gen-11
+proxy comma inbound: HTTP/1.1 200 OK x-request-id="gen-12" body=gen-12
+proxy slash inbound: HTTP/1.1 200 OK x-request-id="gen-13" body=gen-13
+proxy oversized inbound: HTTP/1.1 200 OK x-request-id="gen-14" body=gen-14
+proxy max-len 128 valid: HTTP/1.1 200 OK x-request-id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" body=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+proxy missing inbound: HTTP/1.1 200 OK x-request-id="gen-15" body=gen-15
+private loopback accepts: HTTP/1.1 200 OK x-request-id="hop-1" body=hop-1
+private rfc1918 accepts: HTTP/1.1 200 OK x-request-id="hop-2" body=hop-2
+private public rejects: HTTP/1.1 200 OK x-request-id="priv-16" body=priv-16
+private nil peer rejects: HTTP/1.1 200 OK x-request-id="priv-17" body=priv-17
+allowlist listed accepts: HTTP/1.1 200 OK x-request-id="allow-1" body=allow-1
+allowlist unlisted rejects: HTTP/1.1 200 OK x-request-id="allow-18" body=allow-18
+custom header accepts: HTTP/1.1 200 OK x-correlation-id="corr-in-1" body=corr-in-1
+custom header generates: HTTP/1.1 200 OK x-correlation-id="corr-19" body=corr-19
+invalid config rejected: true
+default generator: valid=true distinct=true fork_isolated=true
+keep-alive: 200:ka-1:ok:ka-1 | 404:ka-2:ka-404:ka-2 | 500:ka-3:ka-err:ka-3

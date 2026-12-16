@@ -1,0 +1,5 @@
+loopback valid: [200, "edge-1", "edge-1"]
+public rejected: [200, "rk-1", "rk-1"]
+duplicate comma rejected: [200, "rk-2", "rk-2"]
+crlf rejected: [200, "rk-3", "rk-3"]
+parallel rack: total=200 unique=200 mismatches=0

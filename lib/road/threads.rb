@@ -28,9 +28,9 @@ class Road
   end
 
   class Router
-    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1")
+    def serve(method, path, query, head, body, out, body_path = nil, http_version = "HTTP/1.1", remote_addr = nil)
       reentered = !@observer.nil? && Road.observing?
-      req = Request.new.reset(method, path, query, head, body, nil, body_path)
+      req = Request.new.reset(method, path, query, head, body, nil, body_path, remote_addr)
       res = dispatch(req, Response.new)
       res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
       unless reentered
@@ -158,12 +158,13 @@ class Road
     def self.threaded_supported? = true
 
     class WorkItem
-      attr_reader :fd, :conn_id, :req
+      attr_reader :fd, :conn_id, :req, :peer
 
-      def initialize(fd, conn_id, req)
+      def initialize(fd, conn_id, req, peer = nil)
         @fd = fd
         @conn_id = conn_id
         @req = req
+        @peer = peer
       end
     end
 
@@ -363,7 +364,7 @@ class Road
         last_id = nil
         failed = false
         begin
-          res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path, req.version)
+          res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path, req.version, job.peer)
           out = req.close_header ? Server.with_close_header(res.out) : res.out
           file = res.file_to_send
           upgrade = res.upgrade_to
@@ -471,7 +472,7 @@ class Road
       pending[0] += 1
       in_flight[fd] = cid
       bufs[fd] = rest.empty? ? "" : rest.dup
-      work_q << WorkItem.new(fd, cid, req)
+      work_q << WorkItem.new(fd, cid, req, @want_peer ? net.peer(fd) : nil)
     end
 
     def drain_ws_writes(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)

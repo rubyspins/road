@@ -12,6 +12,7 @@
 #   t.unwatch_read(fd)   # stop reporting fd from wait: its peer has sent everything
 #   t.writable           # => Array of writable fds from the last wait
 #   t.close(fd)
+#   t.peer(fd)           # => the client's IP address, or nil
 #   t.watch(fd)          # also report fd from wait: a broadcast inbox (Road::Bus) or wake pipe
 #
 # Native builds use NativeTransport: epoll on Linux, kqueue on macOS and the BSDs,
@@ -97,6 +98,12 @@ class Road
       return -1 if sock == :wait_readable
       @ios[sock.fileno] = sock
       sock.fileno
+    end
+
+    def peer(fd)
+      Road.plain_ip(@ios[fd].peeraddr(false)[3])
+    rescue SystemCallError, IOError, NoMethodError
+      nil
     end
 
     # Reads into one reused String, so a big upload does not allocate one per read; the
@@ -236,7 +243,21 @@ if RUBY_ENGINE == "spinel"
       #include <sys/socket.h>
       #include <netinet/in.h>
       #include <netinet/tcp.h>
+      #include <arpa/inet.h>
       #define ROAD_MAX_EVENTS 512
+      /* The client's address as text, "" when unknown. */
+      static char road_peer_buf[INET6_ADDRSTRLEN];
+      char *road_peer(int fd) {
+        struct sockaddr_storage ss;
+        socklen_t len = sizeof ss;
+        road_peer_buf[0] = 0;
+        if (getpeername(fd, (struct sockaddr *)&ss, &len) != 0) return road_peer_buf;
+        if (ss.ss_family == AF_INET)
+          inet_ntop(AF_INET, &((struct sockaddr_in *)&ss)->sin_addr, road_peer_buf, sizeof road_peer_buf);
+        else if (ss.ss_family == AF_INET6)
+          inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&ss)->sin6_addr, road_peer_buf, sizeof road_peer_buf);
+        return road_peer_buf;
+      }
       #define ROAD_READ_SIZE 16384
       static char road_read_buf[ROAD_READ_SIZE + 1];
       static int road_read_state; /* 1 bytes, 0 none yet, -1 closed or failed */
@@ -452,6 +473,7 @@ if RUBY_ENGINE == "spinel"
     C
     ffi_func :road_listen, [:int], :int
     ffi_func :road_accept, [:int], :int
+    ffi_func :road_peer, [:int], :str
     ffi_func :road_read, [:int], :binstr
     ffi_func :road_read_status, [], :int
     ffi_func :road_write, [:int, :binstr, :long], :int
@@ -527,6 +549,11 @@ if RUBY_ENGINE == "spinel"
         fd = RoadNet.road_accept(@listener)
         RoadNet.road_poll_add(@set, fd, 0) if fd >= 0
         fd
+      end
+
+      def peer(fd)
+        addr = RoadNet.road_peer(fd)
+        addr.empty? ? nil : Road.plain_ip(addr)
       end
 
       def read(fd)
