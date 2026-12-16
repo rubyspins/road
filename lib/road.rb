@@ -420,6 +420,11 @@ end
     ((Process.pid << 32) ^ t ^ rand(0x7fff_ffff)).abs.to_s(16).rjust(16, "0")[0, 16]
   end
 
+  # An IPv4 client on a dual-stack socket shows up as ::ffff:1.2.3.4; this gives 1.2.3.4.
+  def self.plain_ip(addr)
+    addr.start_with?("::ffff:") && addr.include?(".") ? addr[7, addr.length - 7] : addr
+  end
+
   # Loopback, private (RFC 1918, fc00::/7) and link-local addresses: where proxies live.
   def self.proxy_address?(addr)
     a = addr.downcase
@@ -1390,6 +1395,10 @@ end
       @observer_errors
     end
 
+    # True when request_ids trusts proxies by address: the server then passes the client's
+    # address to respond, since the native server knows it only through its transport.
+    def wants_remote_addr? = @request_id_trust_mode >= 2
+
     # Resets per-process observer and request-id generator bookkeeping in a forked child.
     def reset_after_fork
       @observer_errors = 0
@@ -1532,16 +1541,16 @@ end
     end
 
     # Road::Server's handler interface (lib/road/server.rb); head is the raw header block.
-    def respond(method, target, head, body, out, body_path = nil, http_version = "HTTP/1.1")
+    def respond(method, target, head, body, out, body_path = nil, http_version = "HTTP/1.1", remote_addr = nil)
       path, query = target.split("?", 2)
-      serve(method, path, query || "", head, body, out, body_path, http_version)
+      serve(method, path, query || "", head, body, out, body_path, http_version, remote_addr)
     end
 
     # Thread-safe dispatch returning a self-contained DispatchResult without touching
     # @req, @res, @file_to_send, @stream_to_send, @events_to_send or @upgrade_to on this Router.
-    def respond_isolated(method, target, head, body, body_path = nil, http_version = "HTTP/1.1")
+    def respond_isolated(method, target, head, body, body_path = nil, http_version = "HTTP/1.1", remote_addr = nil)
       path, query = target.split("?", 2)
-      req = Request.new.reset(method, path, query || "", head, body, nil, body_path)
+      req = Request.new.reset(method, path, query || "", head, body, nil, body_path, remote_addr)
       res = dispatch(req, Response.new)
       out = +""
       res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")

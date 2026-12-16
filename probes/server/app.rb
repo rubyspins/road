@@ -64,7 +64,21 @@ class Jobs
   def self.broken = raise(ArgumentError, "broken job")
 end
 
-server = Road::Server.from_env(LimitsApp.handler)
+# With REQUEST_IDS set, one route answers with its request id: "private" trusts an inbound
+# X-Request-Id from loopback peers, "list" only from 10.9.9.9, so a local client is ignored.
+class PrivateIdApp < Road
+  request_ids(trust_proxy: :private)
+  get("/id") { text request_id.to_s }
+end
+
+class ListedIdApp < Road
+  request_ids(trust_proxy: ["10.9.9.9"])
+  get("/id") { text request_id.to_s }
+end
+
+mode = ENV.fetch("REQUEST_IDS", "")
+handler = mode == "private" ? PrivateIdApp.handler : (mode == "list" ? ListedIdApp.handler : LimitsApp.handler)
+server = Road::Server.from_env(handler)
 if ENV["JOB_LOG"]
   server.every(0.2) { Jobs.slow }
   server.every(0.2) { Jobs.broken }

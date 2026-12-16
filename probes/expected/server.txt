@@ -31,3 +31,7 @@ killed jobs process is replaced: true
 sigterm with jobs: exit=0 signaled=false
 no job after sigterm: true
 threads without road/threads fails at boot: failed=true mentions_require=true
+request id, trust_proxy private: HTTP/1.1 200 OK inbound_used=true header_matches_body=true
+sigterm request ids private: exit=0 signaled=false
+request id, trust_proxy list: HTTP/1.1 200 OK inbound_used=false header_matches_body=true
+sigterm request ids list: exit=0 signaled=false
