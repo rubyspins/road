@@ -36,8 +36,8 @@ bundle add spin-road  # then require "road"
 bundle add spin-off   # only for Road::SQLite (road/sqlite)
 ```
 
-Native builds also need Spinel built from the commit in `Road::SPINEL`
-(run `road setup` or set `SPINEL_ROOT`; see [DEVELOPING.md](DEVELOPING.md#requirements)).
+Native builds use Spinel from our fork at the commit in `Road::SPINEL`. The first
+`road build` or `road test` installs it (`--offline` skips that; `SPINEL_ROOT` overrides).
 
 ## Quick start
 
@@ -76,7 +76,7 @@ Road::Server.from_env(App.handler).run         # BIND, PORT, WORKERS, MAX_BODY
 ```
 
 ```sh
-SPINEL_ROOT=~/spinel bundle exec road-build server.rb -o build/app
+bundle exec road build server.rb -o build/app
 PORT=8080 build/app
 ```
 

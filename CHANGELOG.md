@@ -16,6 +16,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 - `request_ids` gives each request an ID: on `X-Request-Id`, as `request_id`, and in request and error logs. An inbound ID is used only under an explicit `trust_proxy:` (`true`, `:private` or a list of proxy addresses) and when it is 1–128 bytes of `[A-Za-z0-9._:-]`. Off by default.
 - `road spin-up` prepares and starts an app in development: installs gems if needed, applies pending migrations once, then runs `road server`. Refuses production; `--dry-run` shows the plan and changes nothing; `--check-native` also prepares the pinned compiler.
+- The first `road build` or `road test` installs the pinned Spinel compiler on a cache miss, as `road setup` does, so a new app builds natively with no setup step and no `SPINEL_ROOT`. `--offline` or `ROAD_OFFLINE=1` keeps the old refusal; an explicit `SPINEL_ROOT` is never replaced by a download.
 - `road new NAME --frontend NAME` loads an optional frontend starter gem (`spin-NAME`, such as `spin-solid` for Solid 2 + Civet) to overlay frontend files atomically while keeping default `road new NAME` lightweight with zero Node or frontend dependencies.
 
 ### Changed

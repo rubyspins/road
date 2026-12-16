@@ -28,9 +28,9 @@ mismatched SPINEL_ROOT dry run: exit 1
   road: SPINEL_ROOT is at <wrong-sha12>, not the pinned <spinel-pin12> (Road <road-version> needs <spinel-pin12>)
   road: unset SPINEL_ROOT to install into the managed cache, or update and rebuild that checkout
 wrong checkout untouched: true
-road test before setup (CRuby only): exit 0
+road test --offline before setup (CRuby only): exit 0
   ruby:   app_test: all checks pass
-  native: skipped (set SPINEL_ROOT to the Spinel checkout at Road::SPINEL)
+  native: skipped (no Spinel compiler: run road test without --offline, or road setup)
 road test with mismatched SPINEL_ROOT: exit 1
   road: SPINEL_ROOT is at <wrong-sha12>, not the pinned <spinel-pin12> (Road <road-version> needs <spinel-pin12>)
 cold setup: exit 0, source cache, ok true, builds 1
@@ -39,6 +39,15 @@ cold setup: exit 0, source cache, ok true, builds 1
   setup: installed Spinel <good-sha12> (cached at <good-sha12>, bin/spinel built)
 offline cache hit: exit 0, source cache, ok true, builds 1
   setup: Spinel <good-sha12> already installed (cached at <good-sha12>, bin/spinel built)
+native use offline: source none, ok false, builds 0
+native use with ROAD_OFFLINE=1: source none, ok false, builds 0
+native use with mismatched SPINEL_ROOT: source env, ok false, builds 0
+first native use: source cache, ok true, builds 1
+  road: Spinel <auto-sha12> is not installed; installing it now from file://<tmp>/auto spinel (once per machine, usually a few minutes; --offline or ROAD_OFFLINE=1 skips this)
+  setup: fetching Spinel <auto-sha12> from file://<tmp>/auto spinel
+  setup: building Spinel <auto-sha12> (-j<jobs>)
+  setup: installed Spinel <auto-sha12> (cached at <auto-sha12>, bin/spinel built)
+second native use: source cache, ok true, builds 1
 failed fetch: exit 1
   road: setup failed: git clone failed
 wrong revision in repo: exit 1, make ran: false

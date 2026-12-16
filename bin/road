@@ -11,13 +11,14 @@
 #   road views [--check] [VIEWS_DIR] [OUT.rb]  views/**/*.erb into views.rb, as road-views does
 #   road build ENTRY.rb -o OUTPUT [...]       road-build, with its options and its exit status
 #   road db migrate | check [--db PATH]       migrate the app database, or check models read-only for schema drift
-#   road test                                 the app's bin/check (CRuby, then native with SPINEL_ROOT)
+#   road test [--offline]                     the app's bin/check (CRuby, then native)
 #   road spin-up [--dry-run] [--check-native] [...]  prepare and start an app in local development
 #   road setup [--dry-run]                    install the pinned Spinel compiler into the user cache
 #   road doctor                               Ruby, gems, the compiler pin and tools: ok, or what is missing
 #   road help [COMMAND]
 #
-# Nothing is installed or fetched: road new writes files and says what to run next.
+# road new installs and fetches nothing. road build and road test install the pinned
+# compiler on first use unless --offline; road setup does it up front.
 require "fileutils"
 require "rbconfig"
 require_relative "../lib/road/version"
@@ -84,17 +85,21 @@ module RoadCommand
     "server" => Road::DevServer.help("road server"),
     "db" => Road::DbCommand.help("road db"),
     "build" => <<~TEXT,
-      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware]
+      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware] [--offline]
         Runs road-build with these arguments and exits with its status. It refuses (exit 1,
         before compiling) when config.ru beside ENTRY or at the project root adds Rack
         middleware, or cannot be checked: the native binary never runs config.ru.
         --allow-rack-middleware builds anyway, for this build. The compiler gets 180 seconds
         unless --timeout SECONDS (a whole number, at least 1) says otherwise; past it, the
-        build stops, OUTPUT stays as it was, and the message says how to retry.
+        build stops, OUTPUT stays as it was, and the message says how to retry. The first
+        build installs the pinned compiler, as road setup does, unless SPINEL_ROOT is set;
+        --offline (or ROAD_OFFLINE=1) fails instead of installing.
     TEXT
     "test" => <<~TEXT,
-      road test
-        Runs the app's bin/check in the app's directory and exits with its status.
+      road test [--offline]
+        Runs the app's bin/check in the app's directory and exits with its status: CRuby,
+        then native. The first native run installs the pinned compiler, as road setup does;
+        --offline (or ROAD_OFFLINE=1) skips that and runs only what the cache allows.
     TEXT
     "setup" => Road::SetupCommand.help("road setup"),
     "doctor" => <<~TEXT,
@@ -375,11 +380,15 @@ module RoadCommand
   end
 
   def test_app(argv)
-    return refuse("usage: road test (in the app's directory)", 2) unless argv.empty?
+    offline = !argv.delete("--offline").nil?
+    return refuse("usage: road test [--offline] (in the app's directory)", 2) unless argv.empty?
     check = File.join(Dir.pwd, "bin", "check")
     return refuse("no bin/check here: run road test in the directory of an app made by road new") unless File.file?(check)
-    toolchain = Road::Toolchain.resolve
+    toolchain = Road::SetupCommand.ensure_for_native(offline: offline)
     return refuse(toolchain.detail) if toolchain.source == :env && !toolchain.ok?
+    if !toolchain.ok? && !offline && ENV["ROAD_OFFLINE"] != "1"
+      return refuse("could not install the pinned Spinel compiler (see above); road test --offline runs CRuby only")
+    end
     env = toolchain.ok? ? {"SPINEL_ROOT" => toolchain.root} : {}
     system(env, [check, check]) # the array form: no shell, so a path with spaces stays one path
     status_of($?)

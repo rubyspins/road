@@ -29,7 +29,7 @@ GEM_PATHS = (Gem.path + [Gem.default_dir]).uniq.join(File::PATH_SEPARATOR)
 def app_env(app)
   base = defined?(Bundler) ? Bundler.unbundled_env : ENV.to_h
   base.merge("BUNDLE_GEMFILE" => File.join(app, "Gemfile"), "GEM_PATH" => GEM_PATHS,
-             "SPINEL_ROOT" => nil, "INVENTORY_DB" => nil)
+             "SPINEL_ROOT" => nil, "ROAD_OFFLINE" => "1", "INVENTORY_DB" => nil)
 end
 
 def run_road(app, label, *args)

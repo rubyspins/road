@@ -96,6 +96,21 @@ class Road
       install(repo: repo, revision: revision, target: target, jobs: jobs, out: out, err: err, env: env)
     end
 
+    # The compiler for a native command (road build, road test): the resolved one, or on a
+    # cache miss the pinned one installed now, exactly as road setup would. An explicit
+    # SPINEL_ROOT is never replaced by a download. offline (or ROAD_OFFLINE=1) keeps the
+    # cache miss. Progress goes to err so the command's own output stays clean.
+    def self.ensure_for_native(err: $stderr, env: ENV, offline: false, revision: Road::SPINEL, repo: Road::SPINEL_REPO)
+      res = Toolchain.resolve(env: env, revision: revision)
+      return res if res.ok? || res.source == :env
+      return res if offline || env["ROAD_OFFLINE"] == "1"
+
+      err.puts "road: Spinel #{revision[0, 12]} is not installed; installing it now from " \
+               "#{repo} (once per machine, usually a few minutes; --offline or ROAD_OFFLINE=1 skips this)"
+      _, res = self.ensure(out: err, err: err, env: env, revision: revision, repo: repo)
+      res
+    end
+
     def self.install(repo:, revision:, target:, jobs:, out:, err:, env:)
       pin = revision[0, 12]
       cache_root = File.dirname(target)
