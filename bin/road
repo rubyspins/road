@@ -40,6 +40,7 @@ module RoadCommand
   ROOT = File.expand_path("..", __dir__)
   STARTER = File.join(ROOT, "examples", "starter")
   NAME = /\A[a-z][a-z0-9_]{0,39}\z/
+  FRONTEND_NAME = /\A[a-z][a-z0-9_-]{0,39}\z/
   # The spin-off releases this road supports, as a Gemfile writes them.
   SPINOFF_REQUIREMENT = '">= 0.8.3", "< 0.9"'
   # Names an app cannot take: they clash with a gem, a constant or a directory of the app.
@@ -48,10 +49,13 @@ module RoadCommand
 
   HELP = {
     "new" => <<~TEXT,
-      road new NAME [--path DIR] [--source URL] [--dry-run]
+      road new NAME [--frontend NAME] [--path DIR] [--source URL] [--dry-run]
         Creates DIR/NAME (DIR defaults to the current directory) from the starter: a JSON
-        service on SQLite with one Spinoff migration, a test and bin/check. NAME is lowercase
-        letters, digits and _, starting with a letter; the app's module, Road class, binary and
+        service on SQLite with one Spinoff migration, a test and bin/check. Add
+        --frontend NAME (for example, --frontend solid with the spin-solid gem installed)
+        to overlay an optional frontend starter gem. Without --frontend, generates the
+        lightweight JSON starter with no Node requirement. NAME is lowercase letters,
+        digits and _, starting with a letter; the app's module, Road class, binary and
         database variable are named after it. Refuses a destination that exists. --dry-run
         lists the files and writes nothing. Installs nothing: run bundle install yourself.
         The Gemfile asks for exactly this road's version (a road run from a source checkout
@@ -150,6 +154,7 @@ module RoadCommand
   # ---- road new ----------------------------------------------------------------
 
   def new_app(argv)
+    argv = argv.dup
     dry = !argv.delete("--dry-run").nil?
     parent = Dir.pwd
     if (at = argv.index("--path"))
@@ -163,6 +168,20 @@ module RoadCommand
       return refuse("--source needs a gem server URL (http, https or file)", 2) unless source&.match?(%r{\A(https?|file)://\S+\z})
       argv.slice!(at, 2)
     end
+    frontend = nil
+    if (at = argv.index { |a| a == "--frontend" || a.start_with?("--frontend=") })
+      arg = argv[at]
+      if arg.start_with?("--frontend=")
+        frontend = arg.delete_prefix("--frontend=")
+        argv.slice!(at, 1)
+      else
+        frontend = argv[at + 1]
+        argv.slice!(at, 2)
+      end
+      unless frontend && FRONTEND_NAME.match?(frontend)
+        return refuse("--frontend needs a lowercase name (for example: solid)", 2)
+      end
+    end
     return refuse("usage: #{HELP["new"].lines.first.strip}", 2) unless argv.length == 1 && !argv[0].start_with?("-")
     name = argv[0]
     problem = name_problem(name)
@@ -171,26 +190,79 @@ module RoadCommand
     dest = File.join(File.expand_path(parent), name)
     return refuse("#{dest} exists already: choose another name or --path") if File.exist?(dest)
 
-    files = starter_files
+    adapter = nil
+    if frontend
+      adapter, err = load_frontend_adapter(frontend, name)
+      return refuse(err) if err
+    end
+
+    entries = starter_entries(adapter)
     puts "#{dry ? "would create" : "create"} #{dest}"
-    files.each { |rel| puts "  #{rel}" }
+    entries.each { |entry| puts "  #{entry[:path]}" }
     return 0 if dry
 
     staging = File.join(File.expand_path(parent), ".#{name}.road-new-#{Process.pid}")
     begin
-      files.each do |rel|
-        target = File.join(staging, rel)
+      entries.each do |entry|
+        src_path = entry[:source]
+        target = File.join(staging, entry[:path])
         FileUtils.mkdir_p(File.dirname(target))
-        File.write(target, render(rel, File.read(File.join(STARTER, rel), encoding: "UTF-8"), name, source))
-        File.chmod(File.stat(File.join(STARTER, rel)).mode & 0o777, target)
+        content = File.read(src_path, encoding: "UTF-8")
+        rendered = entry[:verbatim] ? content : render(entry[:path], content, name, source)
+        File.write(target, rendered)
+        File.chmod(File.stat(src_path).mode & 0o777, target)
       end
       File.rename(staging, dest) # every file at once, or none
     ensure
       FileUtils.rm_rf(staging)
     end
-    shown = dest.include?(" ") ? %("#{dest}") : dest
-    puts "next: cd #{shown} && road spin-up"
+    if adapter && adapter.respond_to?(:next_steps)
+      adapter.next_steps(dest).each { |line| puts line }
+    else
+      shown = dest.include?(" ") ? %("#{dest}") : dest
+      puts "next: cd #{shown} && road spin-up"
+    end
     0
+  end
+
+  def load_frontend_adapter(frontend, app_name)
+    gem_name = "spin-#{frontend}"
+    req_path = "spin_#{frontend.tr("-", "_")}/road_frontend"
+    mod_name = "Spin#{frontend.split(/[-_]/).map(&:capitalize).join}"
+    begin
+      require req_path
+    rescue LoadError => e
+      raise unless e.path == req_path || e.message.include?(req_path)
+      return [nil, "frontend #{frontend.inspect} requires the #{gem_name} gem:\n  gem install #{gem_name}\n  road new #{app_name} --frontend #{frontend}"]
+    end
+    unless Object.const_defined?(mod_name) && Object.const_get(mod_name).const_defined?(:RoadFrontend)
+      return [nil, "#{gem_name} does not define #{mod_name}::RoadFrontend"]
+    end
+    [Object.const_get(mod_name).const_get(:RoadFrontend), nil]
+  end
+
+  def starter_entries(adapter = nil)
+    entries = starter_files.map do |rel|
+      {path: rel, source: File.join(STARTER, rel), verbatim: false}
+    end
+    return entries unless adapter
+
+    index = {}
+    entries.each_with_index { |entry, i| index[entry[:path]] = i }
+    adapter.entries.each do |raw|
+      rel = raw[:path].to_s
+      if rel.empty? || rel.start_with?("/") || rel.split("/").include?("..")
+        raise ArgumentError, "unsafe frontend entry path: #{rel.inspect}"
+      end
+      entry = {path: rel, source: raw[:source], verbatim: !!raw[:verbatim]}
+      if index.key?(rel)
+        entries[index[rel]] = entry
+      else
+        index[rel] = entries.length
+        entries << entry
+      end
+    end
+    entries
   end
 
   def name_problem(name)

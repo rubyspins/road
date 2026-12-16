@@ -25,7 +25,9 @@ road spin-up
 
 `road new` stays offline and only writes the app; `road spin-up` checks the bundle, runs pending
 development migrations and starts the CRuby dev server (`road server` starts an already prepared
-app). For a trusted existing checkout with Road installed, run `road spin-up` in the project root.
+app). For a Solid 2 + Civet frontend alongside the Road API, install the optional `spin-solid` gem
+and run `road new bookstore --frontend solid`. For a trusted existing checkout with Road installed,
+run `road spin-up` in the project root.
 
 `road new` writes a Gemfile that asks for exactly the
 road that ran it. Its `--source URL` takes both gems from a gem server you run instead (a
