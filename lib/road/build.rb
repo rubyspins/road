@@ -9,7 +9,7 @@
 class Road
   module Build
     # Seconds a native app build may take by default. A first build of a mid-sized app
-    # took 30 to 60 s on two vCPUs (Workshop Desk exceeded the old 30 s budget there);
+    # took 30 to 60 s on two vCPUs (a larger app exceeded the old 30 s budget there);
     # bin/probe keeps its own 30 s per probe, and the server's limits are separate.
     DEFAULT_TIMEOUT = 180
 

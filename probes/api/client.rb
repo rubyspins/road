@@ -10,7 +10,7 @@ class ClientApp < Road
 end
 
 show(ClientApp, "no headers", "GET", "/who")
-show(ClientApp, "host with port", "GET", "/who", "Host: api.japan-dojo.com:5004")
+show(ClientApp, "host with port", "GET", "/who", "Host: api.example.com:5004")
 show(ClientApp, "ipv6 host", "GET", "/who", "Host: [::1]:8080")
 show(ClientApp, "nginx hop", "GET", "/who", "Host: a.test\r\nX-Forwarded-For: 203.0.113.7")
 show(ClientApp, "client, then proxies", "GET", "/who", "X-Forwarded-For: 198.51.100.2, 10.0.0.5, 127.0.0.1")
@@ -23,6 +23,6 @@ _status, _headers, parts = ClientApp.call({"REQUEST_METHOD" => "GET", "PATH_INFO
                                            "SERVER_NAME" => "rack.test", "REMOTE_ADDR" => "192.0.2.1"})
 puts "rack remote addr: #{parts.join}"
 _status, _headers, parts = ClientApp.call({"REQUEST_METHOD" => "GET", "PATH_INFO" => "/who", "QUERY_STRING" => "",
-                                           "HTTP_HOST" => "games.japan-dojo.com", "REMOTE_ADDR" => "127.0.0.1",
+                                           "HTTP_HOST" => "games.example.com", "REMOTE_ADDR" => "127.0.0.1",
                                            "HTTP_X_FORWARDED_FOR" => "198.51.100.77"})
 puts "rack behind proxy: #{parts.join}"

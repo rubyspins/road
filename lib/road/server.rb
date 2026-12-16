@@ -988,7 +988,7 @@ class Road
       nil
     end
 
-    # Mummy-style loop: one poller watches every socket and the loop reads only the
+    # One poller watches every socket and the loop reads only the
     # ready ones, so an idle keep-alive socket costs no read attempt.
     # Wakes at least once a second to close connections idle past @idle_timeout.
     def event_loop(server)

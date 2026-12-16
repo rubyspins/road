@@ -217,7 +217,7 @@ First package for RubyGems, as an experimental prerelease. The code is 0.7.1's.
 
 ### Changed
 
-- `Road::SPINEL` uses the compiler fixes needed by the native Jibiki build.
+- `Road::SPINEL` uses the compiler fixes needed by larger native apps.
 
 ## [0.3.2] - 2026-12-11
 
@@ -317,7 +317,7 @@ Apps need `bin/server.rb migrate` before `serve` (the board unit runs it in `Exe
   per app, with RSS.
 - `bin/release`: cuts a release from Unreleased and tags it.
 - `Road::SQLite`: `column_count`, `column_name`, `column_type`, `float`, `bind_float`, `bind_null`.
-- [docs/sequel-on-spinel.md](docs/sequel-on-spinel.md): why Road uses
+- `docs/sequel-on-spinel.md`: why Road uses
   [Spinoff](https://github.com/rubyspins/spinoff) instead of Sequel.
 - `probes/bench`: Road against Rails, Sinatra, Hanami and Roda ([docs/benchmarks.md](docs/benchmarks.md)).
 
@@ -335,7 +335,7 @@ Apps need `bin/server.rb migrate` before `serve` (the board unit runs it in `Exe
 
 ## [0.1.0] - 2026-12-01
 
-First server PoC (milestone M0, [docs/server-poc.md](docs/server-poc.md)).
+First server PoC (milestone M0, `docs/server-poc.md`).
 
 - Road core: segment-tree router with `:params` and trailing `*splat`, 404/405 with
   `Allow`, `Request` (params, query, form, headers) and `Response` (html, json, text,

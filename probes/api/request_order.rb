@@ -2,7 +2,7 @@
 # order"). x-trace records each step; mutations counts route side effects; the session
 # store counts loads and saves. Two apps declare the same auth filter and
 # csrf_protection in both orders, because the order of declaration is the order of
-# running: Workshop Desk's order answers a signed-out write 401 and a signed-in one with
+# running: a common order answers a signed-out write 401 and a signed-in one with
 # a missing or wrong token 403, and the other order answers both 403.
 #
 # The server's body limit (max_body:) runs before any of this, in Road::Server or
@@ -40,7 +40,7 @@ end
 
 UNSAFE = ["POST", "PUT", "PATCH", "DELETE"].freeze
 
-# Desk's order: the sign-in check, then CSRF.
+# The sign-in check, then CSRF.
 class AuthFirst < Road
   default_headers "x-frame-options" => "DENY"
 

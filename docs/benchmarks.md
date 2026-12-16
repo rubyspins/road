@@ -73,28 +73,13 @@ What this says:
 - The wrk client shares the machine, so absolute req/s is capped by it; the
   per-CPU-second column is the comparable one.
 
-## Before and after the new app API
-
-The Sinatra-look API ([road-api.md](road-api.md)) changed how route blocks are called
-and added filters, handlers, halt, cookies and merged params. Same machine, same
-passes, Road built from `main` (the old `|req, res, id|` API) against this branch:
-
-| Route | Road native, main | Road native, new API | Road CRuby, main | Road CRuby, new API |
-| --- | ---: | ---: | ---: | ---: |
-| `/up` | 128,000 | 138,700 | 29,800 | 30,100 |
-| `/items/:id` | 82,000 | 82,800 | 26,300 | 26,200 |
-
-The differences are within run-to-run noise (separate runs of `main` alone ranged from
-124k to 135k on `/up`). The new API costs nothing measurable on the hot path.
-
 ## Results (VPS)
 
 The same apps on a Vultr `vhp-1c-2gb-amd` (1 AMD vCPU, 2 GB, the "$12 server",
 Warsaw, Debian 13), with wrk on a separate `vhp-4c-8gb-amd` in the same region. Ruby
 4.0.10 with YJIT and Spinel `300660eb1` were built on the load generator and copied to
 the box, so both runtimes match the Mac setup. Server CPU comes from `/proc` on the
-box. `probes/bench/vps` runs it (see its header); both machines were deleted after the
-run. 2026-12-09, two passes, the better pass per row.
+box. 2026-12-09, two passes, the better pass per row.
 
 `GET /items/:id` (CPU-bound on every target):
 
@@ -123,27 +108,3 @@ cores whether wrk runs 2 threads with 32 connections or 4 with 128, while the CP
 `/items/:id` reaches 1.0 core. So the box's network path caps it, not Road or wrk, and
 its per-CPU-second figure at part load is approximate. `/items/:id` is the clean
 comparison: natively, Road does 3.7× Roda and 10.7× Rails on one vCPU.
-
-Before and after the new app API on the VPS:
-
-| Route | Road native, main | Road native, new API | Road CRuby, main | Road CRuby, new API |
-| --- | ---: | ---: | ---: | ---: |
-| `/items/:id` | 37,200–41,300 | 39,100–39,800 | 11,400–11,700 | 11,300–11,700 |
-| `/up` (network-capped) | 88,600–90,000 | 92,100–94,300 | 14,500–14,800 | 14,900–15,000 |
-
-The ranges overlap: no measurable cost on the 1-vCPU box either.
-
-## Spinel master and the later features (Mac)
-
-Road now pins Spinel master `b0c011c47` and adds typed segments, the session hook and
-static files. Both natively compiled with `b0c011c47`, the bench app at `b18ec7b`
-(before those) and at this branch, alternated on the same Mac, 2026-12-09:
-
-| Route | Before | After |
-| --- | ---: | ---: |
-| `/up` | 130,100–140,900 | 121,100–146,600 |
-| `/items/:id` | 78,600–85,100 | 80,200–85,100 |
-
-Requests per CPU-second, 6 runs of `/up` and 3 of `/items/:id` each: the ranges
-overlap, so no measurable cost. Road on CRuby measured 29,900–30,800 (`/up`) and
-25,900–26,800 (`/items/:id`) in the same session, Roda 28,500–29,800 and 22,600–25,100.

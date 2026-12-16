@@ -208,7 +208,6 @@ PARITY = [
    ->(bin) { [RbConfig.ruby, "probes/events_check.rb", bin] }],
   ["road_sqlite", "probes/road_sqlite.rb",
    ->(src) { [*bundled_ruby, src, "build/road_sqlite-ruby.db"] }, ->(bin) { [bin, "build/road_sqlite-native.db"] }],
-  ["board", "examples/board/probe.rb", ->(src) { [*bundled_ruby, src] }, ->(bin) { [bin] }],
   ["cli", "probes/cli/app.rb",
    ->(src) { [RbConfig.ruby, "probes/cli/check.rb", *bundled_ruby, src] },
    ->(bin) { [RbConfig.ruby, "probes/cli/check.rb", bin] }],
@@ -277,10 +276,9 @@ def ruby_probes(matrix)
 end
 
 # Generated view files (bin/road-views) must match their templates.
-VIEWS = ["probes/views/views", "examples/board/views"].freeze
+VIEWS = ["probes/views/views"].freeze
 
 def parity(matrix)
-  (ROOT / "build/board").mkpath # the board probe keeps its database there
   VIEWS.each do |dir|
     log = OUT / "views-#{dir.tr("/", "_")}.log"
     # With no locale and no -EUTF-8: the generated file must not depend on who runs
