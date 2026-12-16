@@ -10,12 +10,14 @@ require "socket"
 require "stringio"
 require_relative "views_command"
 require_relative "i18n_command"
+require_relative "frontend"
 
 class Road
   class DevServer
     SKIP_DIRS = %w[.git build tmp vendor node_modules .bundle].freeze
     WATCH_EXTS = %w[.rb .erb .json].freeze
     READY_TIMEOUT = 10.0
+    FRONTEND_READY_TIMEOUT = 20.0
     STOP_TIMEOUT = 3.0
 
     def self.help(program = "road server")
@@ -25,7 +27,9 @@ class Road
           server.rb, else config.ru). Reports the listening URL only after the server accepts
           connections. Restarts on .rb/.erb/.json changes unless --no-reload is given, and
           keeps the previous working server running when an edited Ruby file has a syntax
-          error. Does not install gems or run migrations.
+          error. For projects opted into a frontend (road.frontend.json), supervises the
+          local frontend dev server alongside Road on one loopback URL. Does not install
+          gems, install frontend packages, or run migrations.
       TEXT
     end
 
@@ -89,16 +93,29 @@ class Road
       2
     end
 
-    attr_reader :dir, :entry, :host, :port, :url
+    attr_reader :dir, :entry, :host, :port, :url, :backend_url, :frontend
 
     def initialize(dir: Dir.pwd, entry: nil, host: "127.0.0.1", port: 4592, reload: true,
                    poll: 0.3, out: $stdout, err: $stderr, program: "road server",
-                   on_ready: nil, on_change: nil)
+                   on_ready: nil, on_change: nil, frontend: :auto)
       @dir = File.expand_path(dir)
       @entry = resolve_entry(entry)
       @host = host
-      @port = port == 0 ? pick_port(host) : port
+      @frontend = resolve_frontend(frontend)
+      if @frontend && !Road::Frontend.loopback_host?(@host)
+        raise ArgumentError, "frontend dev server only binds to loopback addresses (got #{@host.inspect}; use 127.0.0.1, localhost or ::1)"
+      end
+      @port = port == 0 ? pick_port(@host) : port
       @url = "http://#{@host}:#{@port}"
+      if @frontend
+        @backend_host = "127.0.0.1"
+        @backend_port = pick_port_distinct(@backend_host, @port)
+        @backend_url = "http://#{@backend_host}:#{@backend_port}"
+      else
+        @backend_host = @host
+        @backend_port = @port
+        @backend_url = @url
+      end
       @reload = reload
       @poll = poll
       @out = out
@@ -107,6 +124,7 @@ class Road
       @on_ready = on_ready
       @on_change = on_change
       @child_pid = nil
+      @frontend_pid = nil
       @stopping = false
       @snapshot = {}
     end
@@ -125,13 +143,24 @@ class Road
         sleep_step(@poll)
         break if @stopping
 
+        if @frontend_pid && reaped?(@frontend_pid)
+          @frontend_pid = nil
+          @err.puts "#{@program}: frontend server exited"
+          @err.flush
+          stop_all_children
+          return 1
+        end
+
         if @child_pid && reaped?(@child_pid)
           @child_pid = nil
           unless @reload
             @err.puts "#{@program}: server exited"
+            @err.flush
+            stop_all_children
             return 1
           end
           @err.puts "#{@program}: server exited (waiting for changes)"
+          @err.flush
         end
 
         next unless @reload
@@ -158,19 +187,19 @@ class Road
 
         @out.puts "#{@program}: reloading (#{changed.join(", ")})"
         @out.flush
-        stop_child
+        stop_backend
         start_checked(initial: false)
       end
       0
     ensure
-      stop_child
+      stop_all_children
       Signal.trap("INT", prev_int) if prev_int
       Signal.trap("TERM", prev_term) if prev_term
     end
 
     def stop
       @stopping = true
-      stop_child
+      stop_all_children
     end
 
     def child_alive?
@@ -178,7 +207,20 @@ class Road
       !reaped?(@child_pid)
     end
 
+    def frontend_alive?
+      return false if @frontend_pid.nil?
+      !reaped?(@frontend_pid)
+    end
+
     private
+
+    def resolve_frontend(frontend)
+      return nil if frontend.nil? || frontend == false
+      return frontend unless frontend == :auto
+      spec, fe_err = Road::Frontend.load(@dir)
+      raise ArgumentError, fe_err if fe_err
+      spec
+    end
 
     def resolve_entry(entry)
       if entry
@@ -195,6 +237,14 @@ class Road
       TCPServer.open(host, 0) { |s| s.addr[1] }
     end
 
+    def pick_port_distinct(host, avoid_port)
+      10.times do
+        candidate = pick_port(host)
+        return candidate if candidate != avoid_port
+      end
+      pick_port(host)
+    end
+
     def start_checked(initial:)
       if initial
         rb_files = take_snapshot.keys.select { |rel| rel.end_with?(".rb") }
@@ -204,29 +254,55 @@ class Road
           @err.flush
           return false
         end
-        unless port_free?
+        if @frontend
+          missing = Road::Frontend.check_prerequisites(@frontend, env: ENV, require_installed: true)
+          unless missing.empty?
+            missing.each { |item| @err.puts "#{@program}: #{item}" }
+            @err.flush
+            return false
+          end
+        end
+        unless port_free?(@host, @port)
           @err.puts "#{@program}: port #{@port} on #{@host} is already in use"
           @err.flush
           return false
         end
+        if @frontend && !port_free?(@backend_host, @backend_port)
+          @backend_port = pick_port_distinct(@backend_host, @port)
+          @backend_url = "http://#{@backend_host}:#{@backend_port}"
+        end
       end
+
       spawn_child
-      unless wait_ready
-        stop_child
+      unless wait_ready(@backend_host, @backend_port, @child_pid, READY_TIMEOUT)
+        stop_all_children
         unless @stopping
-          @err.puts "#{@program}: server did not become ready on #{@url}"
+          @err.puts "#{@program}: server did not become ready on #{@backend_url}"
           @err.flush
         end
         return false
       end
+
+      if @frontend && @frontend_pid.nil?
+        spawn_frontend_child
+        unless wait_ready(@host, @port, @frontend_pid, FRONTEND_READY_TIMEOUT, companion_pid: @child_pid)
+          stop_all_children
+          unless @stopping
+            @err.puts "#{@program}: frontend server did not become ready on #{@url}"
+            @err.flush
+          end
+          return false
+        end
+      end
+
       @out.puts "listening on #{@url}"
       @out.flush
       @on_ready&.call(@url)
       true
     end
 
-    def port_free?
-      s = TCPServer.new(@host, @port)
+    def port_free?(host = @host, port = @port)
+      s = TCPServer.new(host, port)
       s.close
       true
     rescue Errno::EADDRINUSE
@@ -243,14 +319,24 @@ class Road
       gemfile = File.join(@dir, "Gemfile")
       if File.file?(gemfile)
         env = DevServer.project_bundle_env(@dir)
-        env["BIND"] = @host
-        env["PORT"] = @port.to_s
+        env["BIND"] = @backend_host
+        env["PORT"] = @backend_port.to_s
         env["WORKERS"] = "1"
         @child_pid = Process.spawn(env, *cmd, chdir: @dir, out: out, err: err, pgroup: true, unsetenv_others: true)
       else
-        env = {"BIND" => @host, "PORT" => @port.to_s, "WORKERS" => "1"}
+        env = {"BIND" => @backend_host, "PORT" => @backend_port.to_s, "WORKERS" => "1"}
         @child_pid = Process.spawn(env, *cmd, chdir: @dir, out: out, err: err, pgroup: true)
       end
+    end
+
+    def spawn_frontend_child
+      cmd, extra_env = @frontend.dev_command(host: @host, port: @port, backend_url: @backend_url)
+      out = @out.respond_to?(:fileno) && @out.fileno ? @out : File::NULL
+      err = @err.respond_to?(:fileno) && @err.fileno ? @err : File::NULL
+      env = ENV.to_h.reject { |k, _| BUNDLER_KEY.call(k) }
+      env.merge!(extra_env)
+      @frontend_pid = Process.spawn(env, *cmd, chdir: @frontend.full_dir, in: File::NULL, out: out, err: err,
+                                    pgroup: true, unsetenv_others: true)
     end
 
     BUNDLER_KEY = ->(k) { k.start_with?("BUNDLE_", "BUNDLER_") || k == "RUBYOPT" || k == "RUBYLIB" }
@@ -280,7 +366,7 @@ class Road
 
     def child_command
       if @entry.end_with?(".ru")
-        base = ["puma", "-t", "1:1", "-b", "tcp://#{@host}:#{@port}", @entry]
+        base = ["puma", "-t", "1:1", "-b", "tcp://#{@backend_host}:#{@backend_port}", @entry]
         File.file?(File.join(@dir, "Gemfile")) ? ["bundle", "exec", *base] : base
       elsif File.file?(File.join(@dir, "Gemfile"))
         [RbConfig.ruby, "-rbundler/setup", @entry]
@@ -289,12 +375,13 @@ class Road
       end
     end
 
-    def wait_ready
-      deadline = monotonic + READY_TIMEOUT
+    def wait_ready(host = @backend_host, port = @backend_port, pid = @child_pid, timeout = READY_TIMEOUT, companion_pid: nil)
+      deadline = monotonic + timeout
       while monotonic < deadline && !@stopping
-        return false if @child_pid.nil? || reaped?(@child_pid)
+        return false if pid.nil? || reaped?(pid)
+        return false if companion_pid && reaped?(companion_pid)
         begin
-          TCPSocket.new(@host, @port).close
+          TCPSocket.new(host, port).close
           return true
         rescue SystemCallError
           sleep 0.025
@@ -303,10 +390,31 @@ class Road
       false
     end
 
-    def stop_child
-      pid = @child_pid
-      return if pid.nil?
+    def stop_backend
+      stop_group(@child_pid)
       @child_pid = nil
+    end
+
+    def stop_all_children
+      pids = [@frontend_pid, @child_pid].compact
+      @frontend_pid = nil
+      @child_pid = nil
+      return if pids.empty?
+
+      pids.each { |pid| Process.kill("TERM", -pid) rescue nil }
+      deadline = monotonic + STOP_TIMEOUT
+      until pids.all? { |pid| reaped?(pid) } || monotonic >= deadline
+        sleep 0.02
+      end
+      pids.each do |pid|
+        next if reaped?(pid)
+        Process.kill("KILL", -pid) rescue nil
+        Process.wait(pid) rescue nil
+      end
+    end
+
+    def stop_group(pid)
+      return if pid.nil?
       Process.kill("TERM", -pid) rescue nil
       deadline = monotonic + STOP_TIMEOUT
       until reaped?(pid) || monotonic >= deadline
@@ -346,6 +454,7 @@ class Road
         child_abs = File.join(abs, name)
         if File.directory?(child_abs)
           next if SKIP_DIRS.include?(name)
+          next if @frontend && child_rel == @frontend.dir
           scan_dir(child_abs, child_rel, snap)
         elsif WATCH_EXTS.any? { |ext| name.end_with?(ext) }
           stat = File.stat(child_abs) rescue next
