@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/spin-road-logo.png" alt="Spin Road" width="160">
+</p>
+
 # Spin Road
 
 Road is a small Ruby web framework that runs on CRuby and compiles, unchanged, into one
@@ -75,6 +79,20 @@ Road::Server.from_env(App.handler).run         # BIND, PORT, WORKERS, MAX_BODY
 SPINEL_ROOT=~/spinel bundle exec road-build server.rb -o build/app
 PORT=8080 build/app
 ```
+
+## Why "Spin Road"?
+
+This project started as an attempt to port a Ruby [Roda](https://roda.jeremyevans.net) app to
+[Spinel](https://github.com/matz/spinel). Roda wasn't compatible with Spinel, so we rebuilt the
+parts we loved into a small new library. **Road** is a play on **Roda** and **Rails**—because you
+end up on the road when you go off rails.
+
+Adding **Spin** was purely about grouping our gems under the `spin-` prefix. Discovering afterward
+that [**Spin Road**](https://www.tfu.info/1992/Autobot/Flash/flash.htm) is an actual 1992 G1
+Autobot Turbomaster—fast, modular, and red—was an accidental naming blessing (no affiliation, just
+serendipity). The character's motto fits the framework a little too well:
+
+> *"Don't blink, I was that blur on the horizon."*
 
 ## Documentation
 
