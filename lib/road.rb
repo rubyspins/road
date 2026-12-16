@@ -1576,6 +1576,14 @@ end
       !match_route(method, target).nil?
     end
 
+    # True when any HTTP method is registered for target (used by Road::Assets so
+    # route 405s and route-level 404s stay separate from static/SPA asset serving).
+    def path_matched?(target)
+      q = target.index("?")
+      path = q ? target[0, q] : target
+      !find(path, []).nil?
+    end
+
     # After respond: the file, stream, events or WebSocket upgrade to handle next, or nil.
     def file_to_send = @file_to_send
     def stream_to_send = @stream_to_send
