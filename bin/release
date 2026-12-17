@@ -2,7 +2,7 @@
 # Cuts a Road release, so versions move with the changes instead of piling up on one.
 #
 #   bin/release 0.3.0     # or 0.3.0.pre1. On a release branch: Unreleased -> [0.3.0] - today, bumps
-#                         # Road::VERSION, adds the compare links and commits
+#                         # Road::VERSION and Gemfile.lock, adds the compare links and commits
 #   bin/release --tag     # on main after the release PR merged: tags vVERSION, pushes it, builds
 #                         # the gem and publishes the GitHub release (needs gh)
 #
@@ -13,6 +13,7 @@ require "pathname"
 ROOT = Pathname(__dir__).parent.expand_path
 VERSION_FILE = ROOT / "lib/road/version.rb"
 CHANGELOG = ROOT / "CHANGELOG.md"
+LOCKFILE = ROOT / "Gemfile.lock"
 REPO = "https://github.com/rubyspins/spin-road"
 SEMVER = /\A(\d+)\.(\d+)\.(\d+)(?:\.pre\d+)?\z/
 
@@ -36,10 +37,15 @@ def cut(version)
   log = "#{log[0...body_start]}\n## [#{version}] - #{Date.today.iso8601}\n\n#{notes}\n\n#{log[next_release..]}"
   log = log.sub(/^\[Unreleased\]: .*$/, "[Unreleased]: #{REPO}/compare/v#{version}...HEAD\n" \
                                         "[#{version}]: #{REPO}/compare/v#{previous}...v#{version}")
+  # Update the local gem in PATH and CHECKSUMS without resolving other gems.
+  lock = LOCKFILE.read
+  entry = /^( +)spin-road \(#{Regexp.escape(current)}\)$/
+  abort "Gemfile.lock does not match Road #{current}" unless lock.scan(entry).size == 2
+  LOCKFILE.write(lock.gsub(entry) { "#{$1}spin-road (#{version})" })
   CHANGELOG.write(log)
   VERSION_FILE.write(VERSION_FILE.read.sub(/VERSION = "[^"]+"/, %(VERSION = "#{version}")))
   system("git", "-C", ROOT.to_s, "commit", "--quiet", "-m", "chore: Release #{version}",
-         VERSION_FILE.to_s, CHANGELOG.to_s) or abort "git commit failed"
+         VERSION_FILE.to_s, LOCKFILE.to_s, CHANGELOG.to_s) or abort "git commit failed"
   puts "Released #{version} in a commit. Merge it, then run bin/release --tag on main."
 end
 
