@@ -127,7 +127,11 @@ end
 # start, in PARITY order, while the probes themselves still run one at a time: several
 # start servers, share fixture databases in build/ or measure timing. The default leaves
 # two cores free so those runs are not starved; PROBE_JOBS=1 compiles one at a time.
-JOBS = Integer(ENV.fetch("PROBE_JOBS") { [Etc.nprocessors - 2, 1].max })
+# On macOS, concurrent clang processes can push isolation past the 30s budget.
+JOBS = Integer(ENV.fetch("PROBE_JOBS") do
+  jobs = [Etc.nprocessors - 2, 1].max
+  RUBY_PLATFORM.include?("darwin") ? [jobs, 3].min : jobs
+end)
 
 class Builds
   def initialize(sources)
