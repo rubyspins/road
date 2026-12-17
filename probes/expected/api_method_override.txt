@@ -17,6 +17,14 @@ POST /items/5 200 1.000ms
 unknown method on post: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 11] post 5 POST
 POST /only-delete/5 405 1.000ms
 unknown method on delete-only: HTTP/1.1 405 Method Not Allowed [x-trace: before:POST | allow: DELETE | x-route: after:POST | content-length: 0] 
+POST /items/5 200 1.000ms
+invalid utf-8: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 11] post 5 POST
+POST /items/5 200 1.000ms
+invalid utf-8 suffix: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 11] post 5 POST
+POST /items/5 200 1.000ms
+empty method: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 11] post 5 POST
+POST /items/5 200 1.000ms
+multipart without boundary: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 11] post 5 POST
 GET /items/6 200 1.000ms
 get with query _method: HTTP/1.1 200 OK [x-trace: before:GET | content-type: text/plain | x-route: after:GET | content-length: 9] get 6 GET
 GET /items/6 200 1.000ms

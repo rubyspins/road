@@ -78,6 +78,10 @@ show OverrideApp, "multipart patch", "POST", "/items/4", mp_head, mp_body
 # 5. Refused overrides: unknown method, GET with _method, query string _method, JSON body.
 show OverrideApp, "unknown method on post", "POST", "/items/5", FORM, "_method=trace"
 show OverrideApp, "unknown method on delete-only", "POST", "/only-delete/5", FORM, "_method=bogus"
+show OverrideApp, "invalid utf-8", "POST", "/items/5", FORM, "_method=%FF"
+show OverrideApp, "invalid utf-8 suffix", "POST", "/items/5", FORM, "_method=delete%FF"
+show OverrideApp, "empty method", "POST", "/items/5", FORM, "_method="
+show OverrideApp, "multipart without boundary", "POST", "/items/5", "content-type: multipart/form-data\r\n", "x"
 show OverrideApp, "get with query _method", "GET", "/items/6?_method=delete"
 show OverrideApp, "get with form body _method", "GET", "/items/6", FORM, "_method=delete"
 show OverrideApp, "post with query _method only", "POST", "/only-delete/6?_method=delete", FORM, "name=x"

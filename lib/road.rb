@@ -1736,22 +1736,6 @@ end
     end
 
     def run(req, res)
-      was_post = @method_override.override_enabled? && req.method == "POST"
-      @method_override.rewrite_method(req) if was_post
-      values = []
-      node = find(req.path, values)
-      route = route_for(node, req.method)
-      if was_post
-        final_limit = route && route.max_body >= 0 ? route.max_body : @server_max_body
-        if final_limit >= 0
-          code = req.check_body_limit(final_limit)
-          if code != 0
-            res.status = code
-            res.body = ""
-            return res
-          end
-        end
-      end
       start = @log_requests ? now : 0.0
       ctx = CURRENT
       ctx.req = req
@@ -1768,6 +1752,30 @@ end
       req.request_id = rid
       defaults(res) unless @default_headers.empty?
       res.headers[@request_id_header] = rid if rid
+      was_post = @method_override.override_enabled? && req.method == "POST"
+      if was_post
+        # Reads the form outside the route's own error handling.
+        begin
+          @method_override.rewrite_method(req)
+        rescue StandardError => e
+          failed(req, res, e)
+          return res
+        end
+      end
+      values = []
+      node = find(req.path, values)
+      route = route_for(node, req.method)
+      if was_post
+        final_limit = route && route.max_body >= 0 ? route.max_body : @server_max_body
+        if final_limit >= 0
+          code = req.check_body_limit(final_limit)
+          if code != 0
+            res.status = code
+            res.body = ""
+            return res
+          end
+        end
+      end
       sink = active_observer
       if sink.nil?
         if RUBY_ENGINE == "spinel" && !ctx.observer.nil?
@@ -2271,10 +2279,10 @@ end
 
     def rewrite_method(req)
       return unless req.form?
-      raw = req.form["_method"]
-      return if raw.nil? || raw.empty?
-      candidate = raw.upcase
-      req.override_method(candidate) if OVERRIDABLE_METHODS.include?(candidate)
+      raw = req.form["_method"].to_s
+      # casecmp, as upcase raises on invalid UTF-8.
+      method = OVERRIDABLE_METHODS.find { |name| raw.casecmp(name) == 0 }
+      req.override_method(method) if method
     end
   end
 
