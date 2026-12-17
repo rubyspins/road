@@ -17,8 +17,9 @@ Gem::Specification.new do |s|
   # road new copies the starter's files, as its FILES list names them.
   starter = File.readlines(File.join(__dir__, "examples/starter/FILES"), chomp: true)
                 .reject { |line| line.empty? || line.start_with?("#") }.map { |file| "examples/starter/#{file}" }
-  s.files = Dir["lib/**/*.rb"] + ["bin/road", "bin/road-build", "bin/road-views", "README.md", "CHANGELOG.md", "LICENSE",
-                                  "examples/starter/FILES"] + starter
+  s.files = Dir["lib/**/*.rb", "road/*.rb"] + ["spin.toml", "road.rb", "spin-road.rb"] +
+            ["bin/road", "bin/road-build", "bin/road-views", "README.md", "CHANGELOG.md", "LICENSE",
+             "examples/starter/FILES"] + starter
   s.bindir = "bin"
   s.executables = ["road", "road-build", "road-views"]
   s.required_ruby_version = ">= 3.3"

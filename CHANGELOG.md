@@ -10,6 +10,14 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-17
+
+### Added
+
+- Add a Spin package manifest, root loaders and standalone probes for `spin-road`.
+  Routing, the HTTP server and the compiled app CLI work in a consumer with only
+  `spin-road`. The SQLite loaders require `spin-off` explicitly.
+
 ## [0.9.0] - 2026-12-17
 
 ### Added
@@ -378,7 +386,8 @@ First server PoC (milestone M0, `docs/server-poc.md`).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/rubyspins/spin-road/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/rubyspins/spin-road/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/rubyspins/spin-road/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rubyspins/spin-road/compare/v0.8.1...v0.8.2
