@@ -19,11 +19,13 @@ class Road
   STATUS_TEXT = {
     101 => "Switching Protocols",
     200 => "OK", 201 => "Created", 202 => "Accepted", 204 => "No Content", 205 => "Reset Content",
+    206 => "Partial Content",
     301 => "Moved Permanently", 302 => "Found", 303 => "See Other", 304 => "Not Modified",
     307 => "Temporary Redirect", 308 => "Permanent Redirect",
     400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found",
     405 => "Method Not Allowed", 406 => "Not Acceptable", 409 => "Conflict", 410 => "Gone",
-    413 => "Content Too Large", 415 => "Unsupported Media Type", 418 => "I'm a teapot",
+    413 => "Content Too Large", 415 => "Unsupported Media Type", 416 => "Range Not Satisfiable",
+    418 => "I'm a teapot",
     422 => "Unprocessable Content", 429 => "Too Many Requests",
     500 => "Internal Server Error", 502 => "Bad Gateway", 503 => "Service Unavailable"
   }.freeze
@@ -188,10 +190,12 @@ class Road
   # reuse, every file chunk is read into the same String: only for callers that copy
   # or write each chunk out before reading the next.
   class Chunks
-    def initialize(str, path, reuse = false)
+    def initialize(str, path, reuse = false, offset = 0, length = -1)
       @str = str
       @pos = 0
       @io = path ? File.open(path, "rb") : nil
+      @io.seek(offset) if @io && offset > 0
+      @remaining = length
       @done = false
       @moved = 0
       @buffer = reuse ? String.new(capacity: CHUNK, encoding: Encoding::BINARY) : nil
@@ -201,9 +205,24 @@ class Road
       return nil if @done
       io = @io
       if io
+        if @remaining == 0
+          io.close
+          @io = nil
+          @done = true
+          return nil
+        end
+        want = (@remaining > 0 && @remaining < CHUNK) ? @remaining : CHUNK
         buffer = @buffer
-        chunk = buffer ? io.read(CHUNK, buffer) : io.read(CHUNK)
+        chunk = buffer ? io.read(want, buffer) : io.read(want)
         if chunk
+          if @remaining > 0
+            @remaining -= chunk.bytesize
+            if @remaining <= 0
+              io.close
+              @io = nil
+              @done = true
+            end
+          end
           @moved = Road.collect_every(@moved + chunk.bytesize)
           return chunk
         end
@@ -239,6 +258,27 @@ class Road
       while (chunk = source.read)
         yield chunk
       end
+    ensure
+      source&.close
+    end
+  end
+
+  # A partial (206) file body for Rack: omits to_path so Rack::Sendfile or servers never
+  # substitute the whole file for the requested byte range, and streams in chunks.
+  class RangeFileBody
+    def initialize(path, offset, length)
+      @path = path
+      @offset = offset
+      @length = length
+    end
+
+    def each
+      source = Chunks.new("", @path, false, @offset, @length)
+      while (chunk = source.read)
+        yield chunk
+      end
+    ensure
+      source&.close
     end
   end
 
@@ -894,14 +934,20 @@ end
   end
 
   class Response
+    STRONG_ETAG = /\A"[\x21\x23-\x7e\x80-\xff]*"\z/n
+    BYTE_RANGE = /\Abytes=([0-9]*)-([0-9]*)\z/i
+
     attr_accessor :status, :upgrade, :upgrade_protocol
-    attr_reader :headers, :body, :file_path, :stream_block, :events_block, :events_keep_alive, :events_last_id
+    attr_reader :headers, :body, :file_path, :file_offset, :file_length,
+                :stream_block, :events_block, :events_keep_alive, :events_last_id
 
     def initialize
       @headers = {}
       @cookies = []
       @file_path = nil
       @file_size = 0
+      @file_offset = 0
+      @file_length = 0
       @stream_block = nil
       @events_block = nil
       @events_keep_alive = 15.0
@@ -916,6 +962,8 @@ end
       @body = ""
       @file_path = nil
       @file_size = 0
+      @file_offset = 0
+      @file_length = 0
       @stream_block = nil
       @events_block = nil
       @events_keep_alive = 15.0
@@ -977,11 +1025,54 @@ end
     # FileBody), never read whole.
     def send_path(content_type, path)
       @headers["content-type"] = content_type
+      @headers["accept-ranges"] = "bytes"
       @body = ""
       @file_path = path
       @file_size = File.size(path)
+      @file_offset = 0
+      @file_length = @file_size
       @stream_block = nil
       @events_block = nil
+      nil
+    end
+
+    # RFC 9110 §14: single byte range on a 200 GET/HEAD file response, honouring strong
+    # If-Range against ETag. Malformed or multi-range headers fall through to the full
+    # 200 response; an unsatisfiable single range answers 416.
+    def apply_range(req)
+      return unless @file_path && @status == 200
+      method = req.method
+      return unless method == "GET" || method == "HEAD"
+
+      @headers["accept-ranges"] ||= "bytes"
+      range_header = req.header("range")
+      return if range_header.nil? || range_header.empty?
+
+      if_range = req.header("if-range")
+      return if if_range && !if_range.empty? && !if_range_matches?(if_range)
+
+      spec = parse_single_range(range_header)
+      return if spec.nil?
+
+      first = spec[0]
+      last = spec[1]
+      if first < 0
+        @status = 416
+        @file_path = nil
+        @file_offset = 0
+        @file_length = 0
+        @body = ""
+        @headers.delete("content-type")
+        @headers["content-range"] = "bytes */#{@file_size}"
+        @headers["content-length"] = "0"
+        return
+      end
+
+      @status = 206
+      @file_offset = first
+      @file_length = last - first + 1
+      @headers["content-range"] = "bytes #{first}-#{last}/#{@file_size}"
+      @headers["content-length"] = @file_length.to_s
       nil
     end
 
@@ -1059,7 +1150,7 @@ end
         end
         return out << "\r\n"
       end
-      size = @file_path ? @file_size : @body.bytesize
+      size = @file_path ? @file_length : @body.bytesize
       out << "content-length: " << size.to_s << "\r\n" unless @headers.key?("content-length")
       return out << "\r\n" if head || @file_path # a file follows: the server streams it
       out << "\r\n" << @body
@@ -1083,14 +1174,75 @@ end
       end
       path = @file_path
       if path
-        headers["content-length"] ||= @file_size.to_s
-        return [@status, headers, head ? [] : FileBody.new(path)]
+        headers["content-length"] ||= @file_length.to_s
+        body = if head
+                 []
+               elsif @status == 206
+                 RangeFileBody.new(path, @file_offset, @file_length)
+               else
+                 FileBody.new(path)
+               end
+        return [@status, headers, body]
       end
       headers["content-length"] ||= @body.bytesize.to_s
       [@status, headers, head || @body.empty? ? [] : [@body]]
     end
 
     private
+
+    # Strong comparison (RFC 9110 §13.1.5): both If-Range and ETag must be strong tags
+    # (no W/ prefix) and byte-equal. Dates or weak tags fall through to the full 200.
+    def if_range_matches?(if_range)
+      val = if_range.b.strip
+      return false unless val.match?(STRONG_ETAG)
+      tag = @headers["etag"]
+      return false if tag.nil? || tag.start_with?("W/")
+      tag.b == val
+    end
+
+    # Parses a single byte-range-spec against @file_size. Returns [first, last] when
+    # satisfiable, [-1, -1] when unsatisfiable (416), or nil when malformed or multi-range.
+    def parse_single_range(header)
+      m = BYTE_RANGE.match(header.strip)
+      return nil if m.nil?
+      start_s = m[1]
+      end_s = m[2]
+      return nil if start_s.empty? && end_s.empty?
+
+      if start_s.empty?
+        e = end_s.sub(/\A0+/, "")
+        return [-1, -1] if e.empty? || @file_size == 0
+        return [0, @file_size - 1] if e.length > 18
+        suffix = e.to_i
+        first = suffix >= @file_size ? 0 : @file_size - suffix
+        return [first, @file_size - 1]
+      end
+
+      s = start_s.sub(/\A0+/, "")
+      if end_s.empty?
+        return [-1, -1] if s.length > 18
+        first = s.empty? ? 0 : s.to_i
+        return [-1, -1] if first >= @file_size
+        return [first, @file_size - 1]
+      end
+
+      e = end_s.sub(/\A0+/, "")
+      if s.length > 18 || e.length > 18
+        gt = s.length != e.length ? s.length > e.length : s > e
+        return nil if gt
+        return [-1, -1] if s.length > 18
+        first = s.empty? ? 0 : s.to_i
+        return [-1, -1] if first >= @file_size
+        return [first, @file_size - 1]
+      end
+
+      first = s.empty? ? 0 : s.to_i
+      last = e.empty? ? 0 : e.to_i
+      return nil if first > last
+      return [-1, -1] if first >= @file_size
+      last = @file_size - 1 if last >= @file_size
+      [first, last]
+    end
 
     def respond_with(content_type, body)
       @headers["content-type"] = content_type
@@ -1343,6 +1495,8 @@ end
       @error = []
       @store = NO_SESSIONS # replaced by sessions
       @file_to_send = nil
+      @file_offset = 0
+      @file_length = -1
       @stream_to_send = nil
       @events_to_send = nil
       @events_keep_alive = 15.0
@@ -1538,6 +1692,8 @@ end
         @upgrade_to = res.status == 101 ? res.upgrade : nil
         @upgrade_protocol = res.status == 101 ? res.upgrade_protocol : nil
         @file_to_send = no_body ? nil : res.file_path
+        @file_offset = no_body ? 0 : res.file_offset
+        @file_length = no_body ? -1 : res.file_length
         @stream_to_send = no_body ? nil : res.stream_block
         @events_to_send = no_body ? nil : res.events_block
         @events_keep_alive = res.events_keep_alive
@@ -1549,13 +1705,16 @@ end
 
     # Result of an isolated request dispatch (no shared router state mutated).
     class DispatchResult
-      attr_reader :out, :file_to_send, :upgrade_to, :upgrade_protocol, :stream_to_send, :events_to_send,
-                  :events_keep_alive, :events_last_id
+      attr_reader :out, :file_to_send, :file_offset, :file_length, :upgrade_to, :upgrade_protocol,
+                  :stream_to_send, :events_to_send, :events_keep_alive, :events_last_id
 
       def initialize(out, file_to_send, upgrade_to, stream_to_send = nil, events_to_send = nil,
-                     events_keep_alive = 15.0, events_last_id = nil, upgrade_protocol = nil)
+                     events_keep_alive = 15.0, events_last_id = nil, upgrade_protocol = nil,
+                     file_offset = 0, file_length = -1)
         @out = out
         @file_to_send = file_to_send
+        @file_offset = file_offset
+        @file_length = file_length
         @upgrade_to = upgrade_to
         @upgrade_protocol = upgrade_protocol
         @stream_to_send = stream_to_send
@@ -1583,10 +1742,13 @@ end
       upgrade = res.status == 101 ? res.upgrade : nil
       upgrade_protocol = res.status == 101 ? res.upgrade_protocol : nil
       file = no_body ? nil : res.file_path
+      file_offset = no_body ? 0 : res.file_offset
+      file_length = no_body ? -1 : res.file_length
       stream = no_body ? nil : res.stream_block
       events = no_body ? nil : res.events_block
       req.cleanup
-      DispatchResult.new(out, file, upgrade, stream, events, res.events_keep_alive, res.events_last_id, upgrade_protocol)
+      DispatchResult.new(out, file, upgrade, stream, events, res.events_keep_alive, res.events_last_id,
+                         upgrade_protocol, file_offset, file_length)
     end
 
     # The body limit of the route that would serve method and target, in bytes, or -1
@@ -1645,6 +1807,8 @@ end
 
     # After respond: the file, stream, events or WebSocket upgrade to handle next, or nil.
     def file_to_send = @file_to_send
+    def file_offset = @file_offset
+    def file_length = @file_length
     def stream_to_send = @stream_to_send
     def events_to_send = @events_to_send
     def events_keep_alive = @events_keep_alive
@@ -1791,6 +1955,7 @@ end
           ctx.observer_router = nil
           begin
             wrapped(0, req, res, node, route, values)
+            res.apply_range(req)
             if ctx.session && res.status < 500
               Road.commit_flash(ctx) if ctx.flash
               protect(req, res) { store.save_session(ctx) }
@@ -1801,6 +1966,7 @@ end
           end
         else
           wrapped(0, req, res, node, route, values)
+          res.apply_range(req)
           if ctx.session && res.status < 500
             Road.commit_flash(ctx) if ctx.flash
             protect(req, res) { store.save_session(ctx) }
@@ -1828,6 +1994,7 @@ end
       end
       begin
         wrapped(0, req, res, node, route, values)
+        res.apply_range(req)
         if ctx.session && res.status < 500
           Road.commit_flash(ctx) if ctx.flash
           protect(req, res) do

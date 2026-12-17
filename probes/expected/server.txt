@@ -17,6 +17,10 @@ download spooled.bin: HTTP/1.1 200 OK | 40000 bytes same=true
 upload three-mb.bin: HTTP/1.1 200 OK | three-mb.bin 3145728 bytes sum=401057892 spooled=true note=big one mode=644 | expected sum=401057892
 download three-mb.bin: HTTP/1.1 200 OK | 3145728 bytes same=true
 head of a streamed file: HTTP/1.1 200 OK | content-length: 3145728 | body=0
+range slice of streamed file: HTTP/1.1 206 Partial Content | content-range: bytes 1000000-1199999/3145728 | 200000 bytes same=true
+suffix range of streamed file: HTTP/1.1 206 Partial Content | content-range: bytes 3144728-3145727/3145728 | 1000 bytes same=true
+unsatisfiable range: HTTP/1.1 416 Range Not Satisfiable | content-range: bytes */3145728 | body=0
+head with range: HTTP/1.1 206 Partial Content | content-range: bytes 0-99/3145728 | content-length: 100 | body=0
 slow reader does not block others: ok=20/20 fast=true
 9 MB text response: HTTP/1.1 200 OK | 9437184 bytes
 client that closed its sending side: answers=1 bytes=3145728
