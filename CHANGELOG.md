@@ -17,6 +17,12 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 - `websocket(handler, protocols: ...)`: RFC 6455 subprotocol negotiation selecting the first server protocol offered by the client (whole, case-sensitive HTTP tokens), exposing the chosen name on `socket.protocol`, accepting without a header when none matches, and rejecting invalid tokens.
 - `method_override`: opt-in HTML form method override rewriting `POST` urlencoded or multipart requests carrying `_method` (`PUT`, `PATCH`, or `DELETE`) before filters, observers and request logs run, while enforcing the final matched route's `max_body` limit.
 
+### Changed
+
+- The Spinel pin moves from `a4164a094` to `417947878`, one fix on top
+  ([rubyspins/spinel#18](https://github.com/rubyspins/spinel/pull/18)): GCC no longer needs
+  many minutes for some programs that use Spinoff. Run `road setup` again.
+
 ## [0.9.1] - 2026-12-17
 
 ### Added
