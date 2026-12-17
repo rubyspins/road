@@ -70,7 +70,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 
 `bin/probe` checks the pinned compiler and the version, then runs each parity probe (`probes/road`, `probes/api/*`, `probes/server`, `probes/views`, `probes/road_sqlite.rb`) on CRuby, compiles it natively within a 30-second budget (90 seconds on hosted GitHub Linux runners; `PROBE_COMPILE_SECONDS` overrides it), and requires the native output to equal the CRuby output byte for byte. It exits nonzero when any check fails. Compiles run `PROBE_JOBS` at a time (default: cores minus two, capped at three on macOS) while the probes themselves run one at a time. Raw logs and binaries live in `build/`.
 
-`bin/probe --edge` is the canary: it moves a separate Spinel checkout (`SPINEL_EDGE_ROOT`, default `../spinel-edge`) to upstream `master`, rebuilds it, and runs the same probes into `build/edge/`. It is advisory. A failure there means master broke something Road relies on (reduce it and report upstream before the next Spinel release), and a new pass can mean a workaround is no longer needed. Road releases pin a Spinel release tag; pin a master commit only when Road needs an unreleased fix, and say why here. Road pins rubyspins/spinel at `befde675d` for the compiler fixes that larger native apps need. They cover late Enumerable lowering, destructured array rows, Time formatting beside Net::HTTP, Method defaults, and record `super`, plus PBKDF2 through libcrypto. A fix Road or an app needs goes on the fork first, with upstream `master` merged in; the upstream patches follow.
+`bin/probe --edge` is the canary: it moves a separate Spinel checkout (`SPINEL_EDGE_ROOT`, default `../spinel-edge`) to upstream `master`, rebuilds it, and runs the same probes into `build/edge/`. It is advisory. A failure there means master broke something Road relies on (reduce it and report upstream before the next Spinel release), and a new pass can mean a workaround is no longer needed. Road releases pin a Spinel release tag; pin a master commit only when Road needs an unreleased fix, and say why here. The current pin is the `Road::SPINEL` revision listed above. The fork carries fixes that larger native apps need, including late Enumerable lowering, destructured array rows, Time formatting beside Net::HTTP, Method defaults, record `super`, and PBKDF2 through libcrypto. A fix Road or an app needs goes on the fork first, with upstream `master` merged in; the upstream patches follow.
 
     git -C /path/to/spinel worktree add --detach ../spinel-edge   # once
     bin/probe --edge > build/edge/matrix.json
@@ -86,3 +86,20 @@ To check one probe directly, for example Road's:
 Add a probe beside each feature, compare its CRuby output with the actual native executable, and record the compiler revision and any refusals.
 
 `rdoc --server` previews the API reference at http://localhost:4000 (RDoc 8.1 or later). The released one is at https://rubyspins.org/api/spin-road/.
+
+## Spin index preparation
+
+Start a consumer with `require "road"` or `require "spin-road"`.
+`road/server` and `road/cli` load the native HTTP server and the compiled app
+CLI. `road/sqlite` and `road/sqlite_sessions` need an explicit `spin-off`
+dependency in the application manifest. Developer commands such as `road new`
+and `road spin-up` run through the RubyGems installation on the host.
+See [Road's API guide](docs/road-api.md) for its other opt-in runtime features.
+These are loaded from `lib/` by existing RubyGems and Road CLI builds.
+
+Use `probes/spin_index/consumer.rb` and its expected output to verify a fresh
+consumer with only `spin-road` in a disposable index. In a second consumer, add
+`spin-off` and run `probes/spin_index/sqlite.rb`. Build using the compiler at
+`Road::SPINEL`, and check upstream separately before documenting compatibility.
+Use a manifest with the chosen numeric release version at the commit being
+indexed.

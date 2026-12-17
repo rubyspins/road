@@ -14,6 +14,9 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 - `road/assets` (`Road.assets`): serves built frontend assets identically on Rack and native binaries with path/symlink confinement, MIME types, long-lived immutable caching for fingerprinted `/assets/*` files, `ETag`/`304` revalidation on HTML and unhashed files, and `Accept: text/html` SPA fallback that keeps API errors separate.
 - `Road::Frontend` (`road.frontend.json` opt-in manifest with optional `Spin<Name>::RoadFrontend` adapter hooks): integrates opted-in frontends across `road new --frontend`, `road spin-up` (locked dependency install, dry run, warm offline restart, trust checks), `road server` (shared single-URL loopback supervisor with API proxying, cookies/HMR, and dual-child cleanup), `road test` (frontend checks before `bin/check`), `road build` (staged `OUTPUT` + `OUTPUT.assets/` pair with rollback on failure and `--no-assets`), and `road doctor`. Backend-only apps stay free of Node and pnpm.
+- Root loaders and standalone probes for preparing `spin-road` for the Spin index.
+  Routing, the HTTP server and the compiled app CLI work in a consumer with only
+  `spin-road`. The SQLite loaders require `spin-off` explicitly.
 
 ### Changed
 
