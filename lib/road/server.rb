@@ -184,6 +184,7 @@ class Road
       raise ArgumentError, "THREADS=#{threads} needs an app's handler (App.handler)" if threads > 0 && !handler.is_a?(Road::Router)
       @handler = handler
       @want_peer = handler.is_a?(Road::Router) && handler.wants_remote_addr?
+      handler.server_max_body = max_body if handler.is_a?(Road::Router)
       @host = host
       @port = port
       @workers = workers
@@ -691,7 +692,7 @@ class Road
         return reject(out, EXPECTATION_FAILED) if framing.error == :expect
 
         # The matched route's max_body, else MAX_BODY: decided before buffering or spooling.
-        limit = @handler.body_limit(method, target)
+        limit = @handler.is_a?(Road::Router) ? @handler.body_limit(method, target, @max_body) : @handler.body_limit(method, target)
         limit = @max_body if limit < 0
         return reject(out, BODY_TOO_LARGE) if !framing.chunked && framing.length > limit
 

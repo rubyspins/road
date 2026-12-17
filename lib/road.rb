@@ -516,6 +516,22 @@ end
       self
     end
 
+    # Replaces the request method when method_override rewrites a POST form request.
+    def override_method(method)
+      @method = method
+    end
+
+    # Enforces limit bytes against the already-read/spooled body (or Rack stream).
+    # Returns 0 when within limit, else 413 (or 400 on malformed Content-Length).
+    def check_body_limit(limit)
+      return File.size(@body_path) > limit ? 413 : 0 if @body_path
+      return @body.bytesize > limit ? 413 : 0 unless @body.nil?
+      if RUBY_ENGINE != "spinel" && @env
+        return read_limited_body(limit)
+      end
+      0
+    end
+
     def remote_addr
       @remote_addr || (@env ? @env["REMOTE_ADDR"] : nil)
     end
@@ -1257,6 +1273,8 @@ end
   end
 
   HTTP_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].freeze
+  OVERRIDABLE_METHODS = ["PUT", "PATCH", "DELETE"].freeze
+  POST_OVERRIDE_METHODS = ["POST", "PUT", "PATCH", "DELETE"].freeze
   OBSERVING = [false]
   DISPATCHING = [false]
   OBSERVERS = []
@@ -1310,7 +1328,7 @@ end
   class Router
     attr_reader :table, :around, :before, :after, :not_found, :error, :default_headers, :observer,
                 :request_id_enabled, :request_id_header
-    attr_accessor :store, :log_requests, :clock
+    attr_accessor :store, :log_requests, :clock, :method_override, :server_max_body
 
     def initialize
       @root = Node.new
@@ -1344,6 +1362,8 @@ end
       @request_id_pid = 0
       @request_id_seq = 0
       @request_id_prefix = ""
+      @method_override = NO_METHOD_OVERRIDE
+      @server_max_body = -1
     end
 
     def configure_request_ids(header: "X-Request-Id", trust_proxy: false, generator: nil)
@@ -1567,14 +1587,47 @@ end
     # The body limit of the route that would serve method and target, in bytes, or -1
     # when that route sets none (or no route matches): the server's default applies.
     # Both servers ask before reading the body, so a body over it never reaches a route.
-    def body_limit(method, target)
-      route = match_route(method, target)
-      route ? route.max_body : -1
+    # When method_override is on, a POST may target a PUT, PATCH or DELETE route at the
+    # same path, so the pre-read limit is the highest across those routes; run then
+    # enforces the final matched route's own limit before filters or the action run.
+    def body_limit(method, target, default_limit = -1)
+      unless @method_override.override_enabled? && method == "POST"
+        route = match_route(method, target)
+        return route ? route.max_body : -1
+      end
+      q = target.index("?")
+      path = q ? target[0, q] : target
+      node = find(path, [])
+      return -1 unless node
+      best = -1
+      any = false
+      unbounded = false
+      POST_OVERRIDE_METHODS.each do |candidate|
+        route = route_for(node, candidate)
+        next unless route
+        any = true
+        if route.max_body < 0
+          if default_limit >= 0
+            best = default_limit if default_limit > best
+          else
+            unbounded = true
+          end
+        elsif route.max_body > best
+          best = route.max_body
+        end
+      end
+      return -1 unless any
+      unbounded ? -1 : best
     end
 
     # True when a route matches method and target (used before answering 100-continue).
     def route_exists?(method, target)
-      !match_route(method, target).nil?
+      return !match_route(method, target).nil? unless @method_override.override_enabled? && method == "POST"
+      q = target.index("?")
+      path = q ? target[0, q] : target
+      node = find(path, [])
+      return false unless node
+      POST_OVERRIDE_METHODS.any? { |candidate| !route_for(node, candidate).nil? }
     end
 
     # True when any HTTP method is registered for target (used by Road::Assets so
@@ -1687,7 +1740,6 @@ end
       ctx = CURRENT
       ctx.req = req
       ctx.res = res
-      values = []
       store = @store
       ctx.store = store
       ctx.session = nil
@@ -1700,8 +1752,30 @@ end
       req.request_id = rid
       defaults(res) unless @default_headers.empty?
       res.headers[@request_id_header] = rid if rid
+      was_post = @method_override.override_enabled? && req.method == "POST"
+      values = []
       node = find(req.path, values)
+      # The form is read before any filter, so only where a route could use its method.
+      if was_post && OVERRIDABLE_METHODS.any? { |name| !route_for(node, name).nil? }
+        begin
+          @method_override.rewrite_method(req)
+        rescue StandardError => e
+          failed(req, res, e)
+          return res
+        end
+      end
       route = route_for(node, req.method)
+      if was_post
+        final_limit = route && route.max_body >= 0 ? route.max_body : @server_max_body
+        if final_limit >= 0
+          code = req.check_body_limit(final_limit)
+          if code != 0
+            res.status = code
+            res.body = ""
+            return res
+          end
+        end
+      end
       sink = active_observer
       if sink.nil?
         if RUBY_ENGINE == "spinel" && !ctx.observer.nil?
@@ -2192,6 +2266,28 @@ end
 
   NO_SESSIONS = SessionStore.new
 
+  # Strategy for HTML form method_override. Apps without method_override keep
+  # NO_METHOD_OVERRIDE, so Spinel never compiles req.form or multipart parsing
+  # into apps that do not enable it.
+  class MethodOverrideStrategy
+    def override_enabled? = false
+    def rewrite_method(_req) = nil
+  end
+
+  class FormMethodOverride < MethodOverrideStrategy
+    def override_enabled? = true
+
+    def rewrite_method(req)
+      return unless req.form?
+      raw = req.form["_method"].to_s
+      # casecmp, as upcase raises on invalid UTF-8.
+      method = OVERRIDABLE_METHODS.find { |name| raw.casecmp(name) == 0 }
+      req.override_method(method) if method
+    end
+  end
+
+  NO_METHOD_OVERRIDE = MethodOverrideStrategy.new
+
   def self.commit_flash(_ctx) = nil
   def self.current_csrf_token = nil
   def self.expand_route_patterns(_pattern) = nil
@@ -2414,6 +2510,14 @@ end
     #   request_ids { next_id }                       # injectable deterministic generator
     def request_ids(header: "X-Request-Id", trust_proxy: false, &generator)
       router.configure_request_ids(header: header, trust_proxy: trust_proxy, generator: generator)
+    end
+
+    # Turns on HTML form method override: POST requests with a urlencoded or multipart
+    # form body carrying _method=PUT, PATCH or DELETE are dispatched under that method
+    # before filters, observers and request logs run. Off by default.
+    def method_override(enabled = true)
+      router.method_override = enabled ? FormMethodOverride.new : NO_METHOD_OVERRIDE
+      nil
     end
 
     # Logs one line per request to stdout, after the response is complete:
