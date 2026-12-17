@@ -12,6 +12,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
+- `road/session` Spin package loader so `require "road/session"` resolves under `spin build`.
+- `websocket(handler, protocols: ...)`: RFC 6455 subprotocol negotiation selecting the first server protocol offered by the client (whole, case-sensitive HTTP tokens), exposing the chosen name on `socket.protocol`, accepting without a header when none matches, and rejecting invalid tokens.
 - `method_override`: opt-in HTML form method override rewriting `POST` urlencoded or multipart requests carrying `_method` (`PUT`, `PATCH`, or `DELETE`) before filters, observers and request logs run, while enforcing the final matched route's `max_body` limit.
 
 ## [0.9.1] - 2026-12-17

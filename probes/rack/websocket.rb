@@ -34,6 +34,13 @@ class Ticker
   end
 end
 
+class ProtoEcho
+  def opened(socket) = socket.send_text("proto=#{socket.protocol || "none"}")
+  def received(_socket, _data) = nil
+  def closed(_socket) = nil
+  def tick(_socket) = nil
+end
+
 class RackSockets < Road
   get "/echo" do
     set_cookie "channel", "news"
@@ -41,12 +48,14 @@ class RackSockets < Road
     websocket(Echo.new)
   end
   get("/ticks") { websocket(Ticker.new) }
+  get("/cable") { websocket(ProtoEcho.new, protocols: ["actioncable-v1-json"]) }
 end
 
-def env_for(path, hijack)
+def env_for(path, hijack, protocol = nil)
   env = {"REQUEST_METHOD" => "GET", "PATH_INFO" => path, "QUERY_STRING" => "",
          "HTTP_UPGRADE" => "websocket", "HTTP_CONNECTION" => "Upgrade",
          "HTTP_SEC_WEBSOCKET_VERSION" => "13", "HTTP_SEC_WEBSOCKET_KEY" => "dGhlIHNhbXBsZSBub25jZQ=="}
+  env["HTTP_SEC_WEBSOCKET_PROTOCOL"] = protocol if protocol
   env["rack.hijack"] = hijack if hijack
   env
 end
@@ -62,15 +71,16 @@ def read_frame(io)
   [opcode & 15, io.read(length)]
 end
 
-def upgrade(path)
+def upgrade(path, protocol = nil)
   client, server = UNIXSocket.pair
-  status, = RackSockets.call(env_for(path, -> { server }))
+  status, = RackSockets.call(env_for(path, -> { server }, protocol))
   head = +""
   head << client.readpartial(1) until head.end_with?("\r\n\r\n")
   if path == "/echo"
     raise "upgrade cookies missing" unless head.scan(/^set-cookie: (\w+=\w+);/).flatten == %w[channel=news view=live]
   end
-  [client, status, head.lines.first.strip, head.include?("sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")]
+  proto_hdr = head.lines.find { |l| l.start_with?("sec-websocket-protocol:") }&.strip
+  [client, status, head.lines.first.strip, head.include?("sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), proto_hdr]
 end
 
 Timeout.timeout(10) do
@@ -94,4 +104,17 @@ Timeout.timeout(10) do
   ticker, = upgrade("/ticks")
   2.times { puts "ticker: #{read_frame(ticker).inspect}" }
   puts IO.select([ticker], nil, nil, 0.4).nil? ? "ticks stopped" : "ticks kept going"
+
+  [
+    ["both", "actioncable-v1-json, actioncable-unsupported"],
+    ["unsupported", "actioncable-unsupported"],
+    ["none", nil]
+  ].each do |label, offered|
+    sock, _, line, _, proto_hdr = upgrade("/cable", offered)
+    frame_out = read_frame(sock)
+    sock.write(frame(8, [1000].pack("n")))
+    read_frame(sock)
+    sock.close
+    puts "subprotocol #{label}: #{line} hdr=#{proto_hdr || "none"} frame=#{frame_out.inspect}"
+  end
 end

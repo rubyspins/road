@@ -48,8 +48,40 @@ begin
     raise "fragmented echo did not preserve bytes" unless receive_frame(sock) == [130, "\0" * 127 + "\xFF".b]
     send_frame(sock, 136, [1000].pack("n"))
     raise "no close handshake" unless receive_frame(sock) == [136, [1000].pack("n")] && sock.read(1).nil?
+
+    # Subprotocol negotiation: both offered, unsupported only, and none.
+    [
+      ["actioncable-v1-json, actioncable-unsupported", "sec-websocket-protocol: actioncable-v1-json", "proto=actioncable-v1-json"],
+      ["actioncable-unsupported", nil, "proto=none"],
+      [nil, nil, "proto=none"]
+    ].each do |offered, expected_hdr, expected_frame|
+      s2 = TCPSocket.new("127.0.0.1", port)
+      begin
+        req_lines = "GET /cable HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n" \
+                    "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" \
+                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        req_lines += "Sec-WebSocket-Protocol: #{offered}\r\n" if offered
+        s2.write(req_lines + "\r\n")
+        hdrs = []
+        while (line = s2.gets) && line != "\r\n"
+          hdrs << line.chomp
+        end
+        raise "expected 101: #{hdrs.inspect}" unless hdrs.include?("HTTP/1.1 101 Switching Protocols")
+        if expected_hdr
+          raise "missing #{expected_hdr}: #{hdrs.inspect}" unless hdrs.include?(expected_hdr)
+        else
+          raise "unexpected protocol header: #{hdrs.inspect}" if hdrs.any? { |h| h.start_with?("sec-websocket-protocol:") }
+        end
+        got = receive_frame(s2)
+        raise "expected #{expected_frame.inspect}, got #{got.inspect}" unless got == [129, expected_frame]
+        send_frame(s2, 136, [1000].pack("n"))
+        receive_frame(s2)
+      ensure
+        s2.close
+      end
+    end
   end
-  puts "WebSocket upgrade, masked fragments, ping and close match"
+  puts "WebSocket upgrade, subprotocols, masked fragments, ping and close match"
 ensure
   sock&.close
   Process.kill("TERM", pid)

@@ -7,6 +7,25 @@ class Road
   module WebSocket
     MAX_MESSAGE = 4 * 1024 * 1024
     GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    TOKEN = /\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z/
+
+    def self.valid_protocol?(name)
+      name.is_a?(String) && !name.empty? && name.ascii_only? && name.match?(TOKEN)
+    end
+
+    def self.negotiate_protocol(request, protocols)
+      return nil if protocols.nil?
+      raise ArgumentError, "protocols must be an Array of HTTP tokens" unless protocols.is_a?(Array)
+      protocols.each do |name|
+        raise ArgumentError, "invalid WebSocket subprotocol: #{name.inspect}" unless valid_protocol?(name)
+      end
+      return nil if protocols.empty?
+
+      raw = request.header("sec-websocket-protocol")
+      return nil if raw.nil? || raw.empty?
+      offered = raw.split(",").map(&:strip).reject(&:empty?)
+      protocols.find { |name| offered.include?(name) }
+    end
 
     def self.accept(request)
       return nil unless request.method == "GET" && request.header("upgrade").to_s.downcase == "websocket"
@@ -22,10 +41,13 @@ class Road
     end
 
     class Connection
-      def initialize(transport, fd, handler)
+      attr_reader :protocol
+
+      def initialize(transport, fd, handler, protocol = nil)
         @transport = transport
         @fd = fd
         @handler = handler
+        @protocol = protocol
         @pending = "".b
         @message = "".b
         @fragment = 0
@@ -240,7 +262,7 @@ class Road
         begin
           res.headers.delete("content-length")
           io.write(res.write_to(+""))
-          Thread.new { serve(io, res.upgrade) }
+          Thread.new { serve(io, res.upgrade, res.upgrade_protocol) }
         rescue StandardError
           io.close rescue nil
           raise
@@ -248,8 +270,8 @@ class Road
         [-1, {}, []]
       end
 
-      def self.serve(io, handler)
-        socket = Connection.new(RackTransport.new(io), 0, handler)
+      def self.serve(io, handler, protocol = nil)
+        socket = Connection.new(RackTransport.new(io), 0, handler, protocol)
         socket.open
         last_read = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         until socket.closed?
@@ -278,14 +300,17 @@ class Road
     end
   end
 
-  def self.websocket(handler)
+  def self.websocket(handler, protocols: nil)
+    chosen = WebSocket.negotiate_protocol(req, protocols)
     accept = WebSocket.accept(req)
     halt(400, { error: "websocket_required" }) unless accept
     res.status = 101
     res["upgrade"] = "websocket"
     res["connection"] = "Upgrade"
     res["sec-websocket-accept"] = accept
+    res["sec-websocket-protocol"] = chosen if chosen
     res.upgrade = handler
+    res.upgrade_protocol = chosen
     nil
   end
 end
