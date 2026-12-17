@@ -1,8 +1,10 @@
+broadcast: RuntimeError: hook error boom
 8 sockets open
 broadcast answered with a count
 every socket heard it
 from the jobs process: every socket heard it
 {"refused":"broadcast over 2000 bytes"}
+broadcast hook delivered large rendered frame, survived error, and dropped one handle
 tick 1
 tick 2
 tick 3

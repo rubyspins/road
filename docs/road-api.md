@@ -427,6 +427,11 @@ To push without a request, use one of these:
   payload is bigger, send an id and let each socket read the rest. A worker whose inbox
   is full (256 KiB of unread messages) misses that message, and the sender is not
   blocked. Unsubscribing happens when the socket closes.
+- `socket.subscribe(channel) { |message| ... }` runs the block for each broadcast instead of
+  forwarding it, so a socket can skip a message or send its own, larger text. It returns a
+  handle: `socket.unsubscribe(handle)` drops that block, `socket.unsubscribe(channel)`
+  everything on the channel. An error in a block is logged and the others still run. The
+  block runs outside the socket's own request, so read session values before subscribing.
 - `socket.every(seconds)` calls the handler's `tick(socket)` every `seconds` (0.05 at
   least) from the worker's event loop, until `socket.every(0)` or the socket closes.
   Use it to poll shared state.

@@ -40,6 +40,12 @@ def text(sock)
   opcode == 129 ? payload : text(sock)
 end
 
+def send_text(sock, payload)
+  mask = "road"
+  bytes = payload.bytes.each_with_index.map { |b, i| b ^ mask.getbyte(i & 3) }
+  sock.write([129, 128 | payload.bytesize].pack("CC") + mask + bytes.pack("C*"))
+end
+
 def http(port, line)
   s = TCPSocket.new("127.0.0.1", port)
   s.write("#{line} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -65,6 +71,21 @@ begin
     heard = sockets.count { |sock| text(sock) == "from the jobs process" }
     puts "from the jobs process: #{heard == sockets.size ? "every" : "only #{heard} of"} socket heard it"
     puts http(port, "GET /too_big")
+
+    hook = connect(port)
+    upgrade(hook, "/hook")
+    raise "no hook ready" unless text(hook) == "hook-ready"
+    http(port, "POST /say_hook?text=boom")
+    m1 = text(hook)
+    m2 = text(hook)
+    raise "unexpected hook frames: #{m1.inspect} / #{m2[0, 12].inspect} (#{m2.bytesize})" unless m1 == "a:boom" && m2.start_with?("b:boom:") && m2.bytesize > 2100
+    send_text(hook, "drop-a")
+    raise "no drop ack" unless text(hook) == "dropped-a"
+    http(port, "POST /say_hook?text=next")
+    m3 = text(hook)
+    raise "unexpected after drop-a: #{m3[0, 12].inspect}" unless m3.start_with?("b:next:") && m3.bytesize > 2100
+    puts "broadcast hook delivered large rendered frame, survived error, and dropped one handle"
+    hook.close
 
     ticker = connect(port)
     upgrade(ticker, "/ticks")

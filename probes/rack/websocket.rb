@@ -41,6 +41,26 @@ class ProtoEcho
   def tick(_socket) = nil
 end
 
+class HookEcho
+  def opened(socket)
+    @first = socket.subscribe("custom") { |m| socket.send_text("one:#{m}") }
+    socket.subscribe("custom") { |m| raise "rack hook boom #{m}" if m == "boom" }
+    socket.subscribe("custom") { |m| socket.send_text("two:#{m}") }
+    socket.send_text("hook-opened")
+  end
+
+  def received(socket, data)
+    if data == "drop-one" && @first
+      socket.unsubscribe(@first)
+      @first = nil
+      socket.send_text("dropped-one")
+    end
+  end
+
+  def closed(_socket) = nil
+  def tick(_socket) = nil
+end
+
 class RackSockets < Road
   get "/echo" do
     set_cookie "channel", "news"
@@ -49,6 +69,7 @@ class RackSockets < Road
   end
   get("/ticks") { websocket(Ticker.new) }
   get("/cable") { websocket(ProtoEcho.new, protocols: ["actioncable-v1-json"]) }
+  get("/hook") { websocket(HookEcho.new) }
 end
 
 def env_for(path, hijack, protocol = nil)
@@ -117,4 +138,18 @@ Timeout.timeout(10) do
     sock.close
     puts "subprotocol #{label}: #{line} hdr=#{proto_hdr || "none"} frame=#{frame_out.inspect}"
   end
+
+  hook, = upgrade("/hook")
+  puts "hook open: #{read_frame(hook).inspect}"
+  Road.broadcast("custom", "boom")
+  puts "hook frames: #{read_frame(hook).inspect} #{read_frame(hook).inspect}"
+  hook.write(frame(1, "drop-one"))
+  puts "hook drop: #{read_frame(hook).inspect}"
+  Road.broadcast("custom", "after")
+  puts "hook after drop: #{read_frame(hook).inspect}"
+  hook.write(frame(8, [1000].pack("n")))
+  read_frame(hook)
+  hook.close
+  sleep 0.05
+  puts "hook after close reaches #{Road.broadcast("custom", "gone")}"
 end

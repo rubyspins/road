@@ -68,6 +68,7 @@ class Road
         @tick_due = 0.0
         @tick_block = nil
         @close_block = nil
+        @subscriptions = []
         ka = keep_alive.nil? ? 0.0 : keep_alive.to_f
         @keep_alive = ka <= 0.0 ? 0.0 : (ka < MIN_INTERVAL ? MIN_INTERVAL : ka)
         @keep_alive_due = @keep_alive > 0.0 ? Process.clock_gettime(Process::CLOCK_MONOTONIC) + @keep_alive : 0.0
@@ -86,6 +87,9 @@ class Road
         return if @disconnected
         @disconnected = true
         @closed = true
+        subs = @subscriptions
+        @subscriptions = []
+        subs.each { |sub| Road::BROADCAST.unsubscribe(sub.channel, sub) }
         Road::BROADCAST.forget(self)
         @close_block&.call(self)
       rescue StandardError => error
@@ -93,14 +97,35 @@ class Road
       end
 
       # Receive every Road.broadcast(channel, message, event:, id:) on this stream,
-      # from any worker process or the jobs process.
-      def subscribe(channel)
-        Road::BROADCAST.subscribe(channel, self)
-        self
+      # from any worker process or the jobs process. With a block, invokes the block
+      # with message and returns a subscription handle for unsubscribe(handle).
+      def subscribe(channel, &block)
+        if block
+          sub = Road::Broadcast::Subscription.new(channel, self, block)
+          @subscriptions << sub
+          Road::BROADCAST.subscribe(channel, sub)
+          sub
+        else
+          Road::BROADCAST.subscribe(channel, self)
+          self
+        end
       end
 
-      def unsubscribe(channel)
-        Road::BROADCAST.unsubscribe(channel, self)
+      def unsubscribe(target)
+        if target.is_a?(Road::Broadcast::Subscription)
+          Road::BROADCAST.unsubscribe(target.channel, target)
+          @subscriptions.delete(target)
+        else
+          Road::BROADCAST.unsubscribe(target, self)
+          @subscriptions.reject! do |sub|
+            if sub.channel == target
+              Road::BROADCAST.unsubscribe(target, sub)
+              true
+            else
+              false
+            end
+          end
+        end
         self
       end
 
