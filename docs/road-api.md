@@ -413,6 +413,10 @@ authorization. A handler receives `opened(socket)`, `received(socket, data)`, an
 `socket.send_binary(string)`. Upgraded connections are owned by the server loop,
 which handles masking, fragmentation and ping/pong.
 
+`websocket(handler, protocols: ["v2", "v1"])` agrees on a subprotocol: the first name in
+the list that the client also offers goes into the answer and `socket.protocol`. With no
+match the socket still opens, without a protocol. Names must be HTTP tokens.
+
 To push without a request, use one of these:
 
 - `socket.subscribe(channel)` and `Road.broadcast(channel, message)`. A broadcast from

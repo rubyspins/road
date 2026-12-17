@@ -12,3 +12,6 @@ after close, broadcast reaches 0
 ticker: [1, "tick 1"]
 ticker: [1, "tick 2"]
 ticks stopped
+subprotocol both: HTTP/1.1 101 Switching Protocols hdr=sec-websocket-protocol: actioncable-v1-json frame=[1, "proto=actioncable-v1-json"]
+subprotocol unsupported: HTTP/1.1 101 Switching Protocols hdr=none frame=[1, "proto=none"]
+subprotocol none: HTTP/1.1 101 Switching Protocols hdr=none frame=[1, "proto=none"]

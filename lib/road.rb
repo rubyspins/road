@@ -894,7 +894,7 @@ end
   end
 
   class Response
-    attr_accessor :status, :upgrade
+    attr_accessor :status, :upgrade, :upgrade_protocol
     attr_reader :headers, :body, :file_path, :stream_block, :events_block, :events_keep_alive, :events_last_id
 
     def initialize
@@ -912,6 +912,7 @@ end
     def reset
       @status = 200
       @upgrade = nil
+      @upgrade_protocol = nil
       @body = ""
       @file_path = nil
       @file_size = 0
@@ -1347,6 +1348,7 @@ end
       @events_keep_alive = 15.0
       @events_last_id = nil
       @upgrade_to = nil
+      @upgrade_protocol = nil
       @default_headers = {} # lowercase name => value, set on every response first
       @log_requests = false
       @clock = nil # a block returning seconds as a Float; nil means the monotonic clock
@@ -1534,6 +1536,7 @@ end
       unless reentered
         no_body = method == "HEAD" || NO_BODY.include?(res.status)
         @upgrade_to = res.status == 101 ? res.upgrade : nil
+        @upgrade_protocol = res.status == 101 ? res.upgrade_protocol : nil
         @file_to_send = no_body ? nil : res.file_path
         @stream_to_send = no_body ? nil : res.stream_block
         @events_to_send = no_body ? nil : res.events_block
@@ -1546,14 +1549,15 @@ end
 
     # Result of an isolated request dispatch (no shared router state mutated).
     class DispatchResult
-      attr_reader :out, :file_to_send, :upgrade_to, :stream_to_send, :events_to_send,
+      attr_reader :out, :file_to_send, :upgrade_to, :upgrade_protocol, :stream_to_send, :events_to_send,
                   :events_keep_alive, :events_last_id
 
       def initialize(out, file_to_send, upgrade_to, stream_to_send = nil, events_to_send = nil,
-                     events_keep_alive = 15.0, events_last_id = nil)
+                     events_keep_alive = 15.0, events_last_id = nil, upgrade_protocol = nil)
         @out = out
         @file_to_send = file_to_send
         @upgrade_to = upgrade_to
+        @upgrade_protocol = upgrade_protocol
         @stream_to_send = stream_to_send
         @events_to_send = events_to_send
         @events_keep_alive = events_keep_alive
@@ -1577,11 +1581,12 @@ end
       res.write_to(out, method == "HEAD", http_version == "HTTP/1.0")
       no_body = method == "HEAD" || NO_BODY.include?(res.status)
       upgrade = res.status == 101 ? res.upgrade : nil
+      upgrade_protocol = res.status == 101 ? res.upgrade_protocol : nil
       file = no_body ? nil : res.file_path
       stream = no_body ? nil : res.stream_block
       events = no_body ? nil : res.events_block
       req.cleanup
-      DispatchResult.new(out, file, upgrade, stream, events, res.events_keep_alive, res.events_last_id)
+      DispatchResult.new(out, file, upgrade, stream, events, res.events_keep_alive, res.events_last_id, upgrade_protocol)
     end
 
     # The body limit of the route that would serve method and target, in bytes, or -1
@@ -1645,6 +1650,7 @@ end
     def events_keep_alive = @events_keep_alive
     def events_last_id = @events_last_id
     def upgrade_to = @upgrade_to
+    def upgrade_protocol = @upgrade_protocol
 
     # The Rack entry, for CRuby servers.
     def call(env)

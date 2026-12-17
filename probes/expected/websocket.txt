@@ -1,1 +1,1 @@
-WebSocket upgrade, masked fragments, ping and close match
+WebSocket upgrade, subprotocols, masked fragments, ping and close match

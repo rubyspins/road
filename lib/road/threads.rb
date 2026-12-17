@@ -36,6 +36,7 @@ class Road
       unless reentered
         no_body = method == "HEAD" || NO_BODY.include?(res.status)
         @upgrade_to = res.status == 101 ? res.upgrade : nil
+        @upgrade_protocol = res.status == 101 ? res.upgrade_protocol : nil
         @file_to_send = no_body ? nil : res.file_path
         @stream_to_send = no_body ? nil : res.stream_block
         @events_to_send = no_body ? nil : res.events_block
@@ -169,17 +170,18 @@ class Road
     end
 
     class DoneItem
-      attr_reader :fd, :conn_id, :out, :file_to_send, :upgrade_to, :close_conn,
+      attr_reader :fd, :conn_id, :out, :file_to_send, :upgrade_to, :upgrade_protocol, :close_conn,
                   :events_to_send, :events_chunked, :events_keep_alive, :events_last_id
 
       def initialize(fd, conn_id, out, file_to_send, upgrade_to, close_conn,
                      events_to_send = nil, events_chunked = true,
-                     events_keep_alive = 15.0, events_last_id = nil)
+                     events_keep_alive = 15.0, events_last_id = nil, upgrade_protocol = nil)
         @fd = fd
         @conn_id = conn_id
         @out = out
         @file_to_send = file_to_send
         @upgrade_to = upgrade_to
+        @upgrade_protocol = upgrade_protocol
         @close_conn = close_conn
         @events_to_send = events_to_send
         @events_chunked = events_chunked
@@ -358,6 +360,7 @@ class Road
         out = nil
         file = nil
         upgrade = nil
+        upgrade_protocol = nil
         stream = nil
         events = nil
         keep_alive = Road::Events::DEFAULT_KEEP_ALIVE
@@ -368,6 +371,7 @@ class Road
           out = req.close_header ? Server.with_close_header(res.out) : res.out
           file = res.file_to_send
           upgrade = res.upgrade_to
+          upgrade_protocol = res.upgrade_protocol
           stream = res.stream_to_send
           events = res.events_to_send
           keep_alive = res.events_keep_alive
@@ -377,6 +381,7 @@ class Road
           out = "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
           file = nil
           upgrade = nil
+          upgrade_protocol = nil
           stream = nil
           events = nil
           failed = true
@@ -391,7 +396,7 @@ class Road
           close_conn = failed || req.close_conn
         end
         item = DoneItem.new(job.fd, job.conn_id, out, file, upgrade, close_conn,
-                            events, chunked, keep_alive, last_id)
+                            events, chunked, keep_alive, last_id, upgrade_protocol)
         should_wake = done_lock.synchronize do
           was_empty = done.empty?
           done << item
@@ -546,7 +551,7 @@ class Road
         upgrade = item.upgrade_to
         if upgrade && !@half_closed.key?(fd)
           writer = ThreadedWriter.new(self, net, done_lock, ws_writes, wake_w, loop_thread, item.conn_id)
-          socket = WebSocket::Connection.new(writer, fd, upgrade)
+          socket = WebSocket::Connection.new(writer, fd, upgrade, item.upgrade_protocol)
           @websockets[fd] = socket
           rest = bufs[fd]
           bufs[fd] = ""

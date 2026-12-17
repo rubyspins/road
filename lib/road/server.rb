@@ -203,6 +203,7 @@ class Road
       @writers = {} # fd => Outbox, for responses, file streams, WebSockets and SSE waiting for socket space
       @half_closed = {} # fd => true once the client has sent its last byte
       @upgrade = nil
+      @upgrade_protocol = nil
       @events = nil
       @events_chunked = true
       @events_keep_alive = Road::Events::DEFAULT_KEEP_ALIVE
@@ -768,6 +769,7 @@ class Road
         @events_last_id = @handler.events_last_id
       end
       @upgrade = @handler.respond_to?(:upgrade_to) ? @handler.upgrade_to : nil
+      @upgrade_protocol = @handler.respond_to?(:upgrade_protocol) ? @handler.upgrade_protocol : nil
     end
 
     # Serves what arrived on fd: drains it, writes responses non-blockingly, streams any
@@ -800,9 +802,11 @@ class Road
         rest = drain(fd, rest, out)
       end
       upgrade = @upgrade
+      protocol = @upgrade_protocol
       @upgrade = nil
+      @upgrade_protocol = nil
       if ok && upgrade
-        socket = WebSocket::Connection.new(ServerWriter.new(self, net), fd, upgrade)
+        socket = WebSocket::Connection.new(ServerWriter.new(self, net), fd, upgrade, protocol)
         @websockets[fd] = socket
         socket.open
         socket.receive(rest) if rest && !rest.empty?

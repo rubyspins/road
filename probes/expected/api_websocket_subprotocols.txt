@@ -1,0 +1,17 @@
+GET /bad-space: invalid WebSocket subprotocol: "bad proto" (ArgumentError)
+GET /bad-comma: invalid WebSocket subprotocol: "a,b" (ArgumentError)
+GET /bad-crlf: invalid WebSocket subprotocol: "a\r\nb" (ArgumentError)
+GET /bad-empty: invalid WebSocket subprotocol: "" (ArgumentError)
+GET /bad-slash: invalid WebSocket subprotocol: "a/b" (ArgumentError)
+both offered: HTTP/1.1 101 Switching Protocols | hdr=sec-websocket-protocol: actioncable-v1-json | chosen="actioncable-v1-json"
+unsupported only: HTTP/1.1 101 Switching Protocols | hdr=none | chosen=nil
+none offered: HTTP/1.1 101 Switching Protocols | hdr=none | chosen=nil
+server order wins: HTTP/1.1 101 Switching Protocols | hdr=sec-websocket-protocol: v2 | chosen="v2"
+second server proto: HTTP/1.1 101 Switching Protocols | hdr=sec-websocket-protocol: actioncable-v1-json | chosen="actioncable-v1-json"
+wrong case: HTTP/1.1 101 Switching Protocols | hdr=none | chosen=nil
+substring not token: HTTP/1.1 101 Switching Protocols | hdr=none | chosen=nil
+invalid space: HTTP/1.1 500 Internal Server Error | hdr=none | chosen=nil | ArgumentError: invalid WebSocket subprotocol: "bad proto"
+invalid comma: HTTP/1.1 500 Internal Server Error | hdr=none | chosen=nil | ArgumentError: invalid WebSocket subprotocol: "a,b"
+invalid crlf: HTTP/1.1 500 Internal Server Error | hdr=none | chosen=nil | ArgumentError: invalid WebSocket subprotocol: "a\r\nb"
+invalid empty: HTTP/1.1 500 Internal Server Error | hdr=none | chosen=nil | ArgumentError: invalid WebSocket subprotocol: ""
+invalid slash: HTTP/1.1 500 Internal Server Error | hdr=none | chosen=nil | ArgumentError: invalid WebSocket subprotocol: "a/b"

@@ -90,8 +90,8 @@ Add a probe beside each feature, compare its CRuby output with the actual native
 ## Spin index preparation
 
 Start a consumer with `require "road"` or `require "spin-road"`.
-`road/server` and `road/cli` load the native HTTP server and the compiled app
-CLI. `road/sqlite` and `road/sqlite_sessions` need an explicit `spin-off`
+`road/server`, `road/cli` and `road/session` load the native HTTP server, the
+compiled app CLI and sessions. `road/sqlite` and `road/sqlite_sessions` need an explicit `spin-off`
 dependency in the application manifest. Developer commands such as `road new`
 and `road spin-up` run through the RubyGems installation on the host.
 See [Road's API guide](docs/road-api.md) for its other opt-in runtime features.
