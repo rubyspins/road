@@ -126,6 +126,7 @@ begin
   check_range("malformed dash", "GET", "/files/alpha.bin", "Range: bytes=-\r\n")
   check_range("malformed letters", "GET", "/files/alpha.bin", "Range: bytes=a-b\r\n")
 
+
   # If-Range with strong and weak ETag (before and after send_path)
   check_range("if-range match", "GET", "/tagged", "Range: bytes=0-3\r\nIf-Range: \"v1\"\r\n")
   check_range("if-range match 416", "GET", "/tagged", "Range: bytes=99-\r\nIf-Range: \"v1\"\r\n")
@@ -148,6 +149,11 @@ begin
   # Road::Assets with its computed ETag + If-Range
   asset_etag = check_range("asset full", "GET", "/clip.txt")
   check_range("asset 206", "GET", "/clip.txt", "Range: bytes=3-7\r\nIf-Range: #{asset_etag}\r\n")
+  # A 416 doesn't inherit the file's cache lifetime
+  ["bytes=0-3", "bytes=99-"].each do |range|
+    raw = RangeProbeApp.serve("GET", "/clip.txt", "", "Range: #{range}\r\n", "", +"")
+    puts "asset cache #{range}: #{raw[9, 3]} #{raw.include?("cache-control: ")}"
+  end
   check_range("asset if-range miss", "GET", "/clip.txt", "Range: bytes=3-7\r\nIf-Range: \"stale\"\r\n")
 ensure
   rm_tree(BASE)

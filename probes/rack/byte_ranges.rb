@@ -70,6 +70,9 @@ Dir.mktmpdir("road-rack-ranges") do |dir|
   s, _, b = app.call({"REQUEST_METHOD" => "GET", "PATH_INFO" => "/files/alpha.bin", "HTTP_RANGE" => "bytes=0-1, 4-5"})
   fail!("multi-range #{s}") unless s == 200 && read_body(b) == "0123456789abcdef"
 
+  s, = app.call({"REQUEST_METHOD" => "GET", "PATH_INFO" => "/files/alpha.bin", "HTTP_RANGE" => "bytes=\xFF-"})
+  fail!("invalid bytes #{s}") unless s == 200
+
   # If-Range match vs mismatch
   s, _, b = app.call({"REQUEST_METHOD" => "GET", "PATH_INFO" => "/tagged", "HTTP_RANGE" => "bytes=0-3", "HTTP_IF_RANGE" => '"v1"'})
   fail!("if-range match #{s}") unless s == 206 && read_body(b) == "0123"

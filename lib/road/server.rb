@@ -10,6 +10,7 @@
 # The handler is any object with
 #   respond(method, target, headers, body, out, body_path)  # append the HTTP response to out
 #   file_to_send                                            # then: a file to stream, or nil
+#   file_offset, file_length                                # optional: the slice of it to send
 # where headers is the raw header block. Road apps pass App.handler, their router.
 #
 # Big bodies never sit whole in memory. A request body over SPOOL_AT bytes (1 MiB;

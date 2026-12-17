@@ -35,4 +35,6 @@ head 416: HTTP/1.1 416 Range Not Satisfiable [accept-ranges: bytes | content-ran
 post ignores range: HTTP/1.1 200 OK [content-type: application/octet-stream | accept-ranges: bytes | content-length: 16] file=true body="0123456789abcdef"
 asset full: HTTP/1.1 200 OK [etag: "a-ccbb86b2f9bf57cf" | content-type: text/plain; charset=utf-8 | accept-ranges: bytes | content-length: 10] file=true body="ABCDEFGHIJ"
 asset 206: HTTP/1.1 206 Partial Content [etag: "a-ccbb86b2f9bf57cf" | content-type: text/plain; charset=utf-8 | accept-ranges: bytes | content-range: bytes 3-7/10 | content-length: 5] file=true body="DEFGH"
+asset cache bytes=0-3: 206 true
+asset cache bytes=99-: 416 false
 asset if-range miss: HTTP/1.1 200 OK [etag: "a-ccbb86b2f9bf57cf" | content-type: text/plain; charset=utf-8 | accept-ranges: bytes | content-length: 10] file=true body="ABCDEFGHIJ"

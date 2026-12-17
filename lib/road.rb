@@ -1063,6 +1063,7 @@ end
         @file_length = 0
         @body = ""
         @headers.delete("content-type")
+        @headers.delete("cache-control") # the file's lifetime: a cache could keep this error for a year
         @headers["content-range"] = "bytes */#{@file_size}"
         @headers["content-length"] = "0"
         return
@@ -1203,7 +1204,7 @@ end
     # Parses a single byte-range-spec against @file_size. Returns [first, last] when
     # satisfiable, [-1, -1] when unsatisfiable (416), or nil when malformed or multi-range.
     def parse_single_range(header)
-      m = BYTE_RANGE.match(header.strip)
+      m = BYTE_RANGE.match(header.b.strip)
       return nil if m.nil?
       start_s = m[1]
       end_s = m[2]
