@@ -1,0 +1,6 @@
+broadcast: RuntimeError: bad hook m1
+plain returns self: true
+broadcast 1 count=4 s1=["m1", "first:m1", "third:m1"] s2_len=2506 s2_prefix=s2:m1:xxxx
+broadcast 2 count=3 s1=["m2", "third:m2"] s2_len=2506
+broadcast 3 count=1 s1=[] s2_len=2506
+after disconnect count=0 s2=[]

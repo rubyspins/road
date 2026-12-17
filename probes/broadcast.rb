@@ -31,11 +31,37 @@ class TickSocket
   end
 end
 
+class HookSocket
+  def initialize
+    @first = nil
+  end
+
+  def opened(socket)
+    @first = socket.subscribe('hook') { |msg| socket.send_text("a:#{msg}") }
+    socket.subscribe('hook') { |msg| raise "hook error #{msg}" if msg == 'boom' }
+    socket.subscribe('hook') { |msg| socket.send_text("b:#{msg}:#{'z' * 2100}") }
+    socket.send_text("hook-ready")
+  end
+
+  def received(socket, data)
+    if data == 'drop-a' && @first
+      socket.unsubscribe(@first)
+      @first = nil
+      socket.send_text('dropped-a')
+    end
+  end
+
+  def closed(_socket) = nil
+  def tick(_socket) = nil
+end
+
 class BroadcastApp < Road
   get('/up') { { ok: true } }
   get('/room') { websocket(RoomSocket.new) }
+  get('/hook') { websocket(HookSocket.new) }
   get('/ticks') { websocket(TickSocket.new) }
   post('/say') { { reached_here: Road.broadcast('room', query['text'].to_s) } }
+  post('/say_hook') { { reached_here: Road.broadcast('hook', query['text'].to_s) } }
   get('/too_big') do
     Road.broadcast('room', 'x' * 3000)
     { sent: true }

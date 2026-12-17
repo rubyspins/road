@@ -1,4 +1,5 @@
 road: websocket refused with 501: This server cannot hand the socket over (no rack.hijack). Run the app under Puma, or under Road::Server natively.
+broadcast: RuntimeError: rack hook boom boom
 no rack.hijack: 501 text/plain This server cannot hand the socket over ...
 rack status -1; client sees HTTP/1.1 101 Switching Protocols, accept header true
 first frame: [1, "opened"]
@@ -15,3 +16,8 @@ ticks stopped
 subprotocol both: HTTP/1.1 101 Switching Protocols hdr=sec-websocket-protocol: actioncable-v1-json frame=[1, "proto=actioncable-v1-json"]
 subprotocol unsupported: HTTP/1.1 101 Switching Protocols hdr=none frame=[1, "proto=none"]
 subprotocol none: HTTP/1.1 101 Switching Protocols hdr=none frame=[1, "proto=none"]
+hook open: [1, "hook-opened"]
+hook frames: [1, "one:boom"] [1, "two:boom"]
+hook drop: [1, "dropped-one"]
+hook after drop: [1, "two:after"]
+hook after close reaches 0

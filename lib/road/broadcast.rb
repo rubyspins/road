@@ -7,6 +7,26 @@ class Road
   # Road.broadcast's registry in one process: channel => subscribed connections, plus
   # the outboxes of every worker's inbox when the server runs forked workers.
   class Broadcast
+    # Handle returned by connection.subscribe(channel) { |message| ... }.
+    # Passed back to connection.unsubscribe(handle) to drop one hook when a socket
+    # holds several on the same channel; closed sockets drop every handle automatically.
+    class Subscription
+      attr_reader :channel
+
+      def initialize(channel, connection, block)
+        @channel = channel
+        @connection = connection
+        @block = block
+      end
+
+      def closed? = @connection.closed?
+
+      def deliver_broadcast(message, _event = nil, _id = nil)
+        @block.call(message)
+        !@connection.closed?
+      end
+    end
+
     def initialize
       @lock = Road::Lock.new
       @channels = {}
@@ -58,7 +78,11 @@ class Road
       sent = 0
       list.each do |connection|
         next if connection.closed?
-        sent += 1 if connection.deliver_broadcast(message, event, id)
+        begin
+          sent += 1 if connection.deliver_broadcast(message, event, id)
+        rescue StandardError => error
+          warn "broadcast: #{error.class}: #{error.message}"
+        end
       end
       sent
     end

@@ -55,25 +55,53 @@ class Road
         @pinged_after = -1.0
         @tick_every = 0.0
         @tick_due = 0.0
+        @subscriptions = []
       end
 
       def open = @handler.opened(self)
       def closed? = @closed
 
       def disconnected
+        subs = @subscriptions
+        @subscriptions = []
+        subs.each { |sub| Road::BROADCAST.unsubscribe(sub.channel, sub) }
         Road::BROADCAST.forget(self)
         @handler.closed(self)
       end
 
       # Receive every Road.broadcast(channel, message) on this connection, from any
-      # worker process, as a text frame.
-      def subscribe(channel)
-        Road::BROADCAST.subscribe(channel, self)
-        self
+      # worker process. Without a block, forwards message as a text frame and returns
+      # self. With a block, calls the block with message and returns a subscription
+      # handle that can be passed to unsubscribe(handle) to remove just that block.
+      def subscribe(channel, &block)
+        if block
+          sub = Road::Broadcast::Subscription.new(channel, self, block)
+          @subscriptions << sub
+          Road::BROADCAST.subscribe(channel, sub)
+          sub
+        else
+          Road::BROADCAST.subscribe(channel, self)
+          self
+        end
       end
 
-      def unsubscribe(channel)
-        Road::BROADCAST.unsubscribe(channel, self)
+      # Removes one block subscription when given the handle returned by subscribe, or
+      # every subscription (plain and block) on channel when given a channel String.
+      def unsubscribe(target)
+        if target.is_a?(Road::Broadcast::Subscription)
+          Road::BROADCAST.unsubscribe(target.channel, target)
+          @subscriptions.delete(target)
+        else
+          Road::BROADCAST.unsubscribe(target, self)
+          @subscriptions.reject! do |sub|
+            if sub.channel == target
+              Road::BROADCAST.unsubscribe(target, sub)
+              true
+            else
+              false
+            end
+          end
+        end
         self
       end
 
