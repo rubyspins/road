@@ -12,7 +12,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
-- Root loaders and standalone probes for preparing `spin-road` for the Spin index.
+- Add a Spin package manifest, root loaders and standalone probes for `spin-road`.
   Routing, the HTTP server and the compiled app CLI work in a consumer with only
   `spin-road`. The SQLite loaders require `spin-off` explicitly.
 

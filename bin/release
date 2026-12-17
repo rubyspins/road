@@ -41,11 +41,17 @@ def cut(version)
   lock = LOCKFILE.read
   entry = /^( +)spin-road \(#{Regexp.escape(current)}\)$/
   abort "Gemfile.lock does not match Road #{current}" unless lock.scan(entry).size == 2
+  manifest = ROOT / "spin.toml"
+  unless version.include?(".pre")
+    updated = manifest.read.sub(/^version = "[^"]+"$/, %(version = "#{version}"))
+    abort "missing package version in spin.toml" unless updated.include?(%(version = "#{version}"))
+    manifest.write(updated)
+  end
   LOCKFILE.write(lock.gsub(entry) { "#{$1}spin-road (#{version})" })
   CHANGELOG.write(log)
   VERSION_FILE.write(VERSION_FILE.read.sub(/VERSION = "[^"]+"/, %(VERSION = "#{version}")))
   system("git", "-C", ROOT.to_s, "commit", "--quiet", "-m", "chore: Release #{version}",
-         VERSION_FILE.to_s, LOCKFILE.to_s, CHANGELOG.to_s) or abort "git commit failed"
+         VERSION_FILE.to_s, LOCKFILE.to_s, CHANGELOG.to_s, manifest.to_s) or abort "git commit failed"
   puts "Released #{version} in a commit. Merge it, then run bin/release --tag on main."
 end
 

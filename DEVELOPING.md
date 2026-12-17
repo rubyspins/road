@@ -26,7 +26,7 @@ bumps MINOR (0.2.0 -> 0.3.0) and anything else PATCH; from 1.0.0 breaking change
 
 - Every PR adds its lines under `## [Unreleased]`.
 - To release, on a branch: `bin/release 0.3.0`. It moves Unreleased under `## [0.3.0] - date`,
-  bumps `Road::VERSION` and the local gem in `Gemfile.lock`, updates the compare links and commits `chore: Release 0.3.0`.
+  bumps `Road::VERSION` and the local gem in `Gemfile.lock`, updates the numeric release in `spin.toml`, updates the compare links and commits `chore: Release 0.3.0`.
 - A prerelease is `bin/release 0.3.0.pre1`, with the same steps. It sorts below 0.3.0.
 - After that PR merges, on main: `bin/release --tag` tags `v0.3.0`, pushes the tag, builds the
   gem and publishes the GitHub release. Then `gem push` the gem it built.
