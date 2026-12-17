@@ -51,7 +51,7 @@ See [`road-api.md`](road-api.md#sessions-assets-views).
 
 ## 5. Guards and one operation
 
-Branch guards run before the routes under them ([request order](road-api.md#routing-class-level)):
+Branch guards run before the routes under them ([request order](road-api.md#routing-class-level)). For HTML forms that send `POST` with a hidden `_method` field (`PUT`, `PATCH`, or `DELETE`), enable `method_override` on the app so filters, logs and `request_method` see the rewritten method:
 
 ```ruby
 on "/api" do

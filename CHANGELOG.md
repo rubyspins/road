@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- `method_override`: opt-in HTML form method override rewriting `POST` urlencoded or multipart requests carrying `_method` (`PUT`, `PATCH`, or `DELETE`) before filters, observers and request logs run, while enforcing the final matched route's `max_body` limit.
+
 ## [0.9.1] - 2026-12-17
 
 ### Added
