@@ -3,8 +3,8 @@
 #
 #   bin/release 0.3.0     # or 0.3.0.pre1. On a release branch: Unreleased -> [0.3.0] - today, bumps
 #                         # Road::VERSION and Gemfile.lock, adds the compare links and commits
-#   bin/release --tag     # on main after the release PR merged: tags vVERSION, pushes it, builds
-#                         # the gem and publishes the GitHub release (needs gh)
+#   bin/release --tag     # on main after the release PR merged: tags vVERSION and pushes it. The
+#                         # Release workflow then pushes the gem to RubyGems and publishes the GitHub release
 #
 # Semver: MAJOR.MINOR.PATCH. Before 1.0.0, a breaking change bumps MINOR; after it, MAJOR.
 require "date"
@@ -66,19 +66,8 @@ def tag
   abort "#{name} already exists" unless git("tag", "--list", name).empty?
   system("git", "-C", ROOT.to_s, "tag", "--annotate", name, "--message", "Road #{version}") or abort "git tag failed"
   system("git", "-C", ROOT.to_s, "push", "--quiet", "origin", name) or abort "git push failed"
-  publish(name, version)
-  puts "Tagged #{name} and published its GitHub release. Next: gem push pkg/spin-road-#{version}.gem, " \
-       "then on main set Road::VERSION to the next X.Y.Z.dev."
-end
-
-# The GitHub release: the version's changelog notes, with the gem built from the tag.
-def publish(name, version)
-  notes = CHANGELOG.read[/^## \[#{Regexp.escape(version)}\] - [^\n]*\n(.*?)(?=^## \[|^\[Unreleased\]:)/m, 1].strip
-  system((ROOT / "bin/package").to_s) or abort "bin/package failed"
-  command = ["gh", "release", "create", name, "--repo", REPO.delete_prefix("https://github.com/"), "--verify-tag",
-             "--title", "Spin Road #{version}", "--notes", notes]
-  command << "--prerelease" if version.include?(".pre")
-  system(*command, (ROOT / "pkg/spin-road-#{version}.gem").to_s) or abort "gh release create failed"
+  puts "Tagged #{name}. The Release workflow pushes the gem and publishes the GitHub release: " \
+       "#{REPO}/actions/workflows/release.yml. Then on main set Road::VERSION to the next X.Y.Z.dev."
 end
 
 case ARGV
