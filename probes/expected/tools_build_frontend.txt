@@ -1,0 +1,8 @@
+road_test_ok: exit=0 tc=true vitest=true check=true
+road_test_fail: exit=1 msg=true skipped_check=true
+build_v1: exit=0 bin=true assets=assets,assets/index-Ab12Cd34.js,index.html html=<html>v1</html> summary=true
+rollback_fe_fail: exit=1 msg=true bin_v1=true html_v1=true
+rollback_spinel_fail: exit=1 msg=true bin_v1=true html_v1=true clean=true
+build_v2: exit=0 bin_v2=true html_v2=true clean=true
+skip_assets: test_bin=0 no_test_assets=true no_assets_flag=0 no_bin_only_assets=true
+backend_only: exit=0 bin=true no_assets=true

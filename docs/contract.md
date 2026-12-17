@@ -150,6 +150,7 @@ not undone: use a transaction.
 | `road/formats` (`accepts(:html, :json)`: RFC 9110 `Accept` quality negotiation, `Vary: Accept`, 406) | experimental | both | [api/formats](../probes/api/formats.rb) |
 | `road/optional_routes` (optional `(...)` groups and `.:format` suffixes expanded into plain segment-tree routes at boot) | experimental | both | [api/optional_routes](../probes/api/optional_routes.rb) |
 | `road/i18n` (`translations Locales, default:`, `t(key, count:, ...)`, CLDR plurals for `en`/`ja`/`uk`, `road i18n [--check]`) | experimental | both (CLI CRuby only) | [api/i18n](../probes/api/i18n.rb), [tools/i18n_command](../probes/tools/i18n_command.rb) |
+| `road/assets` (`assets`, `Road::Assets`: confined static + SPA asset serving with immutable fingerprinted caching, ETag/304 revalidation, and API 404 separation) | experimental | both | [api/assets](../probes/api/assets.rb), [rack/assets](../probes/rack/assets.rb) |
 
 ### Instrumentation hooks: experimental, both runtimes
 

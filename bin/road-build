@@ -16,16 +16,18 @@
 # Installed as the spin-road gem, run it as `bundle exec road-build`: `require "road"` then
 # resolves to this gem's lib, and `require "spinoff..."` to the spin-off gem's when the
 # bundle has it. --gem NAME adds another gem of the bundle the app requires, and -I a directory.
+require "fileutils"
 require "optparse"
 require "pathname"
 require_relative "../lib/road/version"
 require_relative "../lib/road/build"
 require_relative "../lib/road/toolchain"
+require_relative "../lib/road/frontend"
 require_relative "../lib/road/setup_command"
 
 ROOT = Pathname(__dir__).parent.expand_path
 REV = Road::SPINEL
-USAGE = "usage: road-build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware] [--offline]"
+USAGE = "usage: road-build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware] [--no-assets] [--offline]"
 
 def usage_error(message)
   warn "road-build: #{message}"
@@ -36,6 +38,7 @@ end
 out = nil
 timeout = Road::Build::DEFAULT_TIMEOUT
 allow_middleware = false
+build_assets = true
 offline = false
 includes = [(ROOT / "lib").to_s]
 spinoff = true
@@ -60,6 +63,7 @@ parser = OptionParser.new do |o|
     usage_error(e.message)
   end
   o.on("--offline", "never install the pinned compiler; fail when it is missing") { offline = true }
+  o.on("--no-assets", "skip building frontend assets even when road.frontend.json is present") { build_assets = false }
   o.on("--allow-rack-middleware", "build although config.ru adds Rack middleware the binary will not run") { allow_middleware = true }
 end
 begin
@@ -85,22 +89,63 @@ unless findings.empty?
   warn "road-build: building anyway (--allow-rack-middleware)"
 end
 
+fe_spec = nil
+if build_assets && Road::Frontend.present?(entry.dirname.to_s)
+  fe_spec, fe_err = Road::Frontend.load(entry.dirname.to_s)
+  abort "road-build: #{fe_err}" if fe_err
+end
+
 toolchain = Road::SetupCommand.ensure_for_native(offline: offline)
 abort "road-build: #{toolchain.detail}" unless toolchain.ok?
 
 out.dirname.mkpath
 tmp = Pathname("#{out}.new")
+assets_out = fe_spec ? Pathname("#{out}.assets") : nil
+assets_tmp = fe_spec ? out.dirname / ".#{out.basename}.assets.new.#{Process.pid}" : nil
+kept = if out.exist? || assets_out&.exist?
+         assets_out ? "#{out} and #{assets_out} are unchanged" : "#{out} is unchanged"
+       else
+         "nothing was written"
+       end
+
+fe_result = nil
+if fe_spec
+  fe_result = Road::Frontend.build_assets(fe_spec, assets_tmp.to_s, timeout: timeout)
+  case fe_result.outcome
+  when :timeout
+    abort "road-build: frontend build exceeded the #{timeout}-second budget; #{kept}"
+  when :failed
+    fe_result.output.to_s.lines.last(15).each { |line| warn "  #{line.rstrip}" unless line.strip.empty? }
+    abort "road-build: frontend build failed (exit #{fe_result.exit_status}); #{kept}"
+  end
+end
+
 flags = (load_roots + includes).uniq.flat_map { |dir| ["-I", dir] }
 command = [toolchain.binary, "--strict-require", *flags, entry.to_s, "-o", tmp.to_s]
-result = Road::Build.compile(command, tmp.to_s, out.to_s, timeout)
-kept = out.exist? ? "#{out} is unchanged" : "nothing was written"
-case result.outcome
-when :timeout
-  abort "road-build: spinel exceeded the #{timeout}-second budget on #{entry}; #{kept}. " \
-        "A first build on a small host can take minutes: retry with a larger budget, " \
-        "for example --timeout #{[timeout * 2, Road::Build::DEFAULT_TIMEOUT].max}"
-when :failed
-  hint = spinoff ? "" : "; this bundle has no spin-off gem, which road/sqlite and spinoff need (gem \"spin-off\", \">= 0.8.3\")"
-  abort "road-build: spinel failed on #{entry} (exit #{result.exit_status}); #{kept}#{hint}"
+result = Road::Build.compile_staged(command, tmp.to_s, timeout)
+unless result.ok?
+  FileUtils.rm_rf(assets_tmp) if assets_tmp
+  case result.outcome
+  when :timeout
+    abort "road-build: spinel exceeded the #{timeout}-second budget on #{entry}; #{kept}. " \
+          "A first build on a small host can take minutes: retry with a larger budget, " \
+          "for example --timeout #{[timeout * 2, Road::Build::DEFAULT_TIMEOUT].max}"
+  when :failed
+    hint = spinoff ? "" : "; this bundle has no spin-off gem, which road/sqlite and spinoff need (gem \"spin-off\", \">= 0.8.3\")"
+    abort "road-build: spinel failed on #{entry} (exit #{result.exit_status}); #{kept}#{hint}"
+  end
 end
-warn "#{out} (#{(out.size / 1024.0).round} KiB, #{result.seconds}s, spinel #{REV[0, 9]})"
+
+Road::Build.commit_pair(
+  bin_tmp: tmp.to_s,
+  bin_out: out.to_s,
+  assets_tmp: assets_tmp&.to_s,
+  assets_out: assets_out&.to_s
+)
+
+if fe_result
+  warn "#{out} (#{(out.size / 1024.0).round} KiB, #{result.seconds}s, spinel #{REV[0, 9]}) + " \
+       "#{assets_out.basename}/ (#{fe_result.files} files, #{(fe_result.bytes / 1024.0).round} KiB, #{fe_result.seconds}s)"
+else
+  warn "#{out} (#{(out.size / 1024.0).round} KiB, #{result.seconds}s, spinel #{REV[0, 9]})"
+end

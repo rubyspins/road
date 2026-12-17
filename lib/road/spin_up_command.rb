@@ -21,6 +21,7 @@ require "rbconfig"
 require "socket"
 require_relative "version"
 require_relative "toolchain"
+require_relative "frontend"
 require_relative "setup_command"
 require_relative "db_command"
 require_relative "dev_server"
@@ -37,7 +38,8 @@ class Road
         #{program} [--dry-run] [--check-native] [--port PORT] [--bind HOST] [--no-reload] [--poll SECONDS]
           Prepares and starts an existing Road app in local development (run in the app's
           directory). Bootstrapping a trusted project may install gems (respecting
-          Gemfile.lock) and apply pending development migrations. Refuses production
+          Gemfile.lock), install locked frontend packages for opted-in projects
+          (road.frontend.json), and apply pending development migrations. Refuses production
           environments and unsupported or ambiguous layouts before side effects.
           Defaults to CRuby; --check-native also prepares the pinned Spinel compiler via
           road setup (honoring SPINEL_ROOT) and verifies native prerequisites. --dry-run
@@ -63,6 +65,11 @@ class Road
         return 1
       end
 
+      if layout[:frontend] && !Frontend.loopback_host?(options[:host])
+        err.puts "road: frontend dev server only binds to loopback addresses (got #{options[:host].inspect}; use 127.0.0.1, localhost or ::1)"
+        return 1
+      end
+
       if options[:dry_run]
         return run_dry(app_dir, layout, options, out: out, err: err, env: env)
       end
@@ -80,7 +87,11 @@ class Road
           return 1
         end
       else
-        out.puts "spin-up: preparing trusted project in #{app_dir} (may install gems and apply pending development migrations)"
+        if layout[:frontend]
+          out.puts "spin-up: preparing trusted project in #{app_dir} (may install gems, install locked frontend packages, and apply pending development migrations)"
+        else
+          out.puts "spin-up: preparing trusted project in #{app_dir} (may install gems and apply pending development migrations)"
+        end
         out.flush
 
         bundle_status = ensure_bundle(app_dir, out: out, err: err, env: env)
@@ -209,12 +220,16 @@ class Road
       ambiguous = check_db_ambiguity(db_vars, uses_sqlite: uses_sqlite, env: env)
       return [nil, ambiguous] if ambiguous
 
+      frontend_spec, fe_error = Frontend.load(dir)
+      return [nil, fe_error] if fe_error
+
       [{
         entry: entry,
         db_mode: db_mode,
         uses_sqlite: uses_sqlite,
         db_vars: db_vars,
-        lockfile: File.file?(File.join(dir, "Gemfile.lock"))
+        lockfile: File.file?(File.join(dir, "Gemfile.lock")),
+        frontend: frontend_spec
       }, nil]
     end
 
@@ -271,8 +286,13 @@ class Road
 
     def self.run_dry(dir, layout, options, out:, err:, env:)
       mode = options[:check_native] ? "CRuby + --check-native" : "CRuby"
+      fe = layout[:frontend]
       out.puts "spin-up: dry run (offline, writes nothing, starts no processes)"
-      out.puts "  note:      bootstrapping a trusted project may download gems and apply pending development migrations"
+      if fe
+        out.puts "  note:      bootstrapping a trusted project may download gems, install locked frontend packages, and apply pending development migrations"
+      else
+        out.puts "  note:      bootstrapping a trusted project may download gems and apply pending development migrations"
+      end
       out.puts "  directory: #{dir}"
       out.puts "  mode:      #{mode}"
       out.puts "  entry:     #{layout[:entry]}"
@@ -280,6 +300,16 @@ class Road
         out.puts "  bundle:    Gemfile.lock present (would check bundle and run bundle install only if needed)"
       else
         out.puts "  bundle:    no Gemfile.lock (would run bundle install)"
+      end
+      if fe
+        fe_state = if fe.installed?
+                     "installed and matches #{fe.lockfile} (would skip install for warm offline restart)"
+                   elsif fe.lockfile_present?
+                     "#{fe.lockfile} present (would run #{fe.prepare_command.join(" ")})"
+                   else
+                     "missing #{fe.lockfile} (would fail: locked dependencies are required)"
+                   end
+        out.puts "  frontend:  #{fe.dir}/ (#{fe.package_manager}, #{fe_state})"
       end
 
       if options[:check_native]
@@ -295,7 +325,11 @@ class Road
       end
       port_label = options[:port] == 0 ? "ephemeral" : options[:port].to_s
       reload_label = options[:reload] ? "with reload" : "without reload"
-      out.puts "  server:    would start road server on http://#{options[:host]}:#{port_label} (#{reload_label})"
+      if fe
+        out.puts "  server:    would start Road and #{fe.dir}/ dev server on http://#{options[:host]}:#{port_label} (#{reload_label})"
+      else
+        out.puts "  server:    would start road server on http://#{options[:host]}:#{port_label} (#{reload_label})"
+      end
       0
     end
 
@@ -385,6 +419,11 @@ class Road
         return check_status
       end
 
+      if layout[:frontend]
+        fe_status = Frontend.prepare(layout[:frontend], out: out, err: err, env: effective_env)
+        return fe_status unless fe_status == 0
+      end
+
       if layout[:db_mode] == :migrate
         migrate_status = DbCommand.migrate(dir, err)
         unless migrate_status == 0
@@ -419,7 +458,8 @@ class Road
           poll: options[:poll],
           out: out,
           err: err,
-          program: program
+          program: program,
+          frontend: layout[:frontend]
         }
         # Forward --check-native automatically once DevServer supports the native watch milestone.
         if options[:check_native] && dev_server_supports_check_native?
@@ -451,6 +491,10 @@ class Road
       if layout[:entry] == "config.ru"
         missing << "rack gem not in bundle (needed to serve config.ru)" if gem_version("rack").nil?
         missing << "puma gem not in bundle (needed to serve config.ru)" if gem_version("puma").nil?
+      end
+
+      if layout[:frontend]
+        missing.concat(Frontend.check_prerequisites(layout[:frontend], env: env, require_installed: false))
       end
 
       if check_native

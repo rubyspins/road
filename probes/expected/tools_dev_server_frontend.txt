@@ -1,0 +1,9 @@
+non_loopback: code=1 msg=true
+missing_deps: code=1 msg=true no_nm=true
+busy_port: code=1 msg=true
+ready: true
+html: code=200 ok=true
+proxy_v1: code=200 body={"version":"v1","seen_cookie":"hello"} set_cookie=true
+reload_v2: reloaded=true same_fe=true body={"version":"v2","seen_cookie":"hello"}
+sigint: code=0 port_closed=true fe_dead=true
+fe_crash: code=1 msg=true port_closed=true

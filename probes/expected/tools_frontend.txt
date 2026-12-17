@@ -1,0 +1,16 @@
+plain: present=false spec=true err=true
+bad_json: true
+bad_ver: true
+escape_dir: true
+symlink_dir: true
+bad_pm: true
+valid: err=true dir=frontend pm=pnpm lock=false installed=false
+missing_all: count=4 node=true pm=true lock=true deps=true
+prepare_cold: code=0 installed=true msg=spin-up: installing frontend dependencies (frontend)
+prepare_warm: code=0 msg=spin-up: frontend dependencies up to date (frontend)
+lock_changed: installed=false
+reprepared: installed=true
+tests: code=0 lines=frontend: typecheck: ok | frontend: test: ok
+build: ok=true files=2 kept=assets,assets/index-Ab12Cd34.js,index.html
+adapter: err=true prep=--custom dev=pnpm exec custom-dev 127.0.0.1 5173 env=1 tests=lint
+loopback: true true true false

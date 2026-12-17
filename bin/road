@@ -34,6 +34,7 @@ require_relative "../lib/road/db_command"
 require_relative "../lib/road/model_command"
 require_relative "../lib/road/resource_command"
 require_relative "../lib/road/toolchain"
+require_relative "../lib/road/frontend"
 require_relative "../lib/road/setup_command"
 require_relative "../lib/road/spin_up_command"
 
@@ -85,11 +86,14 @@ module RoadCommand
     "server" => Road::DevServer.help("road server"),
     "db" => Road::DbCommand.help("road db"),
     "build" => <<~TEXT,
-      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware] [--offline]
+      road build ENTRY.rb -o OUTPUT [--gem NAME]... [-I DIR]... [--timeout SECONDS] [--allow-rack-middleware] [--no-assets] [--offline]
         Runs road-build with these arguments and exits with its status. It refuses (exit 1,
         before compiling) when config.ru beside ENTRY or at the project root adds Rack
         middleware, or cannot be checked: the native binary never runs config.ru.
-        --allow-rack-middleware builds anyway, for this build. The compiler gets 180 seconds
+        --allow-rack-middleware builds anyway, for this build. When road.frontend.json
+        sits beside ENTRY, also builds sanitized frontend assets into OUTPUT.assets/ and
+        commits the binary and asset directory together (preserving the previous release
+        on any failure); --no-assets skips the frontend build. The compiler gets 180 seconds
         unless --timeout SECONDS (a whole number, at least 1) says otherwise; past it, the
         build stops, OUTPUT stays as it was, and the message says how to retry. The first
         build installs the pinned compiler, as road setup does, unless SPINEL_ROOT is set;
@@ -97,9 +101,10 @@ module RoadCommand
     TEXT
     "test" => <<~TEXT,
       road test [--offline]
-        Runs the app's bin/check in the app's directory and exits with its status: CRuby,
-        then native. The first native run installs the pinned compiler, as road setup does;
-        --offline (or ROAD_OFFLINE=1) skips that and runs only what the cache allows.
+        Runs frontend checks when road.frontend.json is present, then runs the app's
+        bin/check in the app's directory and exits with its status: CRuby, then native.
+        The first native run installs the pinned compiler, as road setup does; --offline
+        (or ROAD_OFFLINE=1) skips that and runs only what the cache allows.
     TEXT
     "setup" => Road::SetupCommand.help("road setup"),
     "doctor" => <<~TEXT,
@@ -201,7 +206,7 @@ module RoadCommand
       return refuse(err) if err
     end
 
-    entries = starter_entries(adapter)
+    entries = starter_entries(adapter, frontend: frontend)
     puts "#{dry ? "would create" : "create"} #{dest}"
     entries.each { |entry| puts "  #{entry[:path]}" }
     return 0 if dry
@@ -209,13 +214,19 @@ module RoadCommand
     staging = File.join(File.expand_path(parent), ".#{name}.road-new-#{Process.pid}")
     begin
       entries.each do |entry|
-        src_path = entry[:source]
         target = File.join(staging, entry[:path])
         FileUtils.mkdir_p(File.dirname(target))
-        content = File.read(src_path, encoding: "UTF-8")
-        rendered = entry[:verbatim] ? content : render(entry[:path], content, name, source)
-        File.write(target, rendered)
-        File.chmod(File.stat(src_path).mode & 0o777, target)
+        if entry.key?(:content)
+          rendered = entry[:verbatim] ? entry[:content] : render(entry[:path], entry[:content], name, source)
+          File.write(target, rendered)
+          File.chmod(entry[:mode] || 0o644, target)
+        else
+          src_path = entry[:source]
+          content = File.read(src_path, encoding: "UTF-8")
+          rendered = entry[:verbatim] ? content : render(entry[:path], content, name, source, mount_assets: entry[:mount_assets])
+          File.write(target, rendered)
+          File.chmod(File.stat(src_path).mode & 0o777, target)
+        end
       end
       File.rename(staging, dest) # every file at once, or none
     ensure
@@ -246,20 +257,22 @@ module RoadCommand
     [Object.const_get(mod_name).const_get(:RoadFrontend), nil]
   end
 
-  def starter_entries(adapter = nil)
+  def starter_entries(adapter = nil, frontend: nil)
     entries = starter_files.map do |rel|
-      {path: rel, source: File.join(STARTER, rel), verbatim: false}
+      {path: rel, source: File.join(STARTER, rel), verbatim: false, mount_assets: false}
     end
     return entries unless adapter
 
     index = {}
     entries.each_with_index { |entry, i| index[entry[:path]] = i }
+    adapter_paths = {}
     adapter.entries.each do |raw|
       rel = raw[:path].to_s
       if rel.empty? || rel.start_with?("/") || rel.split("/").include?("..")
         raise ArgumentError, "unsafe frontend entry path: #{rel.inspect}"
       end
-      entry = {path: rel, source: raw[:source], verbatim: !!raw[:verbatim]}
+      adapter_paths[rel] = true
+      entry = {path: rel, source: raw[:source], verbatim: !!raw[:verbatim], mount_assets: false}
       if index.key?(rel)
         entries[index[rel]] = entry
       else
@@ -267,7 +280,32 @@ module RoadCommand
         entries << entry
       end
     end
+
+    unless adapter_paths[Road::Frontend::MANIFEST]
+      manifest = frontend_manifest_for(adapter, frontend, entries)
+      if manifest
+        entries << {path: Road::Frontend::MANIFEST, content: manifest, mode: 0o644, verbatim: true}
+      end
+    end
+
+    if !adapter_paths["app.rb"] && index.key?("app.rb")
+      entries[index["app.rb"]][:mount_assets] = true
+    end
+
     entries
+  end
+
+  def frontend_manifest_for(adapter, frontend, entries)
+    if adapter.respond_to?(:frontend_config)
+      cfg = adapter.frontend_config
+      return nil unless cfg.is_a?(Hash)
+      merged = {"version" => 1}
+      merged["adapter"] = frontend if frontend
+      cfg.each { |k, v| merged[k.to_s] = v }
+      return "#{JSON.pretty_generate(merged)}\n"
+    end
+    return nil unless entries.any? { |e| e[:path] == "frontend/package.json" }
+    Road::Frontend.default_manifest(adapter: frontend)
   end
 
   def name_problem(name)
@@ -287,11 +325,15 @@ module RoadCommand
 
   # The starter's names (FILES lists them) become the app's; the Gemfile's road and
   # spin-off lines are this road's (gem_lines).
-  def render(rel, text, name, source = nil)
+  def render(rel, text, name, source = nil, mount_assets: false)
     module_name = camel(name)
     out = text.gsub("InventoryApp", "#{module_name}App").gsub("INVENTORY_DB", "#{name.upcase}_DB")
               .gsub("Inventory", module_name).gsub("inventory", name)
     out = out.sub(/^# road new writes.*\n(?:#.*\n)*gem "spin-road",.*\ngem "spin-off",.*\n/) { gem_lines(source) } if rel == "Gemfile"
+    if rel == "app.rb" && mount_assets
+      out = out.sub(/^require "road"\n/, "require \"road\"\nrequire \"road/assets\"\n")
+      out = out.sub(/^  not_found \{/, "  assets name: #{name.inspect}, fallback: \"index.html\", exclude_fallback: [\"/items\"]\n\n  not_found {")
+    end
     out
   end
 
@@ -384,6 +426,12 @@ module RoadCommand
     return refuse("usage: road test [--offline] (in the app's directory)", 2) unless argv.empty?
     check = File.join(Dir.pwd, "bin", "check")
     return refuse("no bin/check here: run road test in the directory of an app made by road new") unless File.file?(check)
+    if Road::Frontend.present?(Dir.pwd)
+      fe_spec, fe_err = Road::Frontend.load(Dir.pwd)
+      return refuse(fe_err) if fe_err
+      fe_status = Road::Frontend.run_tests(fe_spec)
+      return fe_status unless fe_status == 0
+    end
     toolchain = Road::SetupCommand.ensure_for_native(offline: offline)
     return refuse(toolchain.detail) if toolchain.source == :env && !toolchain.ok?
     if !toolchain.ok? && !offline && ENV["ROAD_OFFLINE"] != "1"
@@ -425,6 +473,20 @@ module RoadCommand
     puts format("%-8s %-15s %s", argon2_ok ? "ok" : "optional", "Argon2id", argon2_detail)
     middleware = Road::RackMiddleware.warning(Dir.pwd)
     puts format("%-8s %-15s %s", middleware ? "warning" : "ok", "config.ru", middleware || "no Rack middleware detected")
+    if Road::Frontend.present?(Dir.pwd)
+      fe_spec, fe_err = Road::Frontend.load(Dir.pwd)
+      if fe_err
+        line.call("frontend", false, fe_err)
+      else
+        fe_missing = Road::Frontend.check_prerequisites(fe_spec, env: ENV, require_installed: false)
+        if fe_missing.empty?
+          state = fe_spec.installed? ? "dependencies installed" : "dependencies not installed (run road spin-up)"
+          line.call("frontend", true, "#{fe_spec.dir}/ (#{fe_spec.package_manager}, #{state})")
+        else
+          line.call("frontend", false, fe_missing.join("; "))
+        end
+      end
+    end
     puts missing.zero? ? "doctor: all checks pass" : "doctor: #{missing} missing"
     missing.zero? ? 0 : 1
   end
