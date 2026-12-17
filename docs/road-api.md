@@ -91,9 +91,9 @@ The rules that follow from this:
 - Route blocks receive the path parameters, in order: `get "/u/:uid/p/:pid" do |uid, pid|`.
 - Helpers are called without a receiver. `req` and `res` are there when you need the
   objects themselves (`res.status`, `req.headers`).
-- App-specific helpers are class methods: `def self.current_user = ...` inside the app class.
-  Runtime `extend` is refused, so a helper module is mixed in with
-  `class << self; include Helpers; end`.
+- App-specific helpers are class methods. Write them as plain `def`s in a module and name it
+  in the app class: `extend AccountHelpers`. A plain `def` in the app class itself is an
+  instance method, which routes can't call.
 
 ## Reference
 
@@ -298,7 +298,7 @@ on Spinel, and the table says what Road does instead.
 | WebSockets | extensions | `websockets` | later | Same |
 | Rack middleware (`use`) | yes | yes | never natively | The native server has no Rack env. Filters cover what middleware does in small apps. On CRuby a `config.ru` may still wrap `Road.call` for development tools |
 | Settings (`set :x, 1`, `settings.x`) | yes | `opts` | never | Accessors would be defined at runtime. Use constants and `ENV` |
-| `helpers do ... end` | yes | `class_eval` blocks | never | Write class methods, or `class << self; include Helpers; end` |
+| `helpers do ... end` | yes | `class_eval` blocks | never | Write plain `def`s in a module, and `extend Helpers` in the class body |
 | Plugin system | extensions | `plugin :x` (runtime `extend`) | never | Features are files you `require` and modules you include by name |
 | Configure blocks per environment | `configure :production` | — | never | `ENV` checks in plain Ruby |
 | Code reload in development | sinatra-reloader | `rerun` | **should** (`road server`, done) | `road server` runs the app in the foreground on CRuby, reports the listening URL only after readiness, restarts on `.rb`/`.erb`/`.json` changes, keeps the previous working server running on a syntax error, and exposes `Road::DevServer` for `road spin-up`. Probe: `probes/tools/dev_server.rb` |
