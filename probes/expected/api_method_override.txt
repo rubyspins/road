@@ -21,6 +21,8 @@ POST /items/5 200 1.000ms
 invalid utf-8: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 11] post 5 POST
 POST /items/5 200 1.000ms
 invalid utf-8 suffix: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 11] post 5 POST
+POST /only-post 200 1.000ms
+no route to override: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 14] only-post POST
 POST /items/5 200 1.000ms
 empty method: HTTP/1.1 200 OK [x-trace: before:POST | content-type: text/plain | x-route: after:POST | content-length: 11] post 5 POST
 POST /items/5 200 1.000ms

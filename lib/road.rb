@@ -1753,8 +1753,10 @@ end
       defaults(res) unless @default_headers.empty?
       res.headers[@request_id_header] = rid if rid
       was_post = @method_override.override_enabled? && req.method == "POST"
-      if was_post
-        # Reads the form outside the route's own error handling.
+      values = []
+      node = find(req.path, values)
+      # The form is read before any filter, so only where a route could use its method.
+      if was_post && OVERRIDABLE_METHODS.any? { |name| !route_for(node, name).nil? }
         begin
           @method_override.rewrite_method(req)
         rescue StandardError => e
@@ -1762,8 +1764,6 @@ end
           return res
         end
       end
-      values = []
-      node = find(req.path, values)
       route = route_for(node, req.method)
       if was_post
         final_limit = route && route.max_body >= 0 ? route.max_body : @server_max_body

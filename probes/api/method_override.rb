@@ -36,6 +36,7 @@ class OverrideApp < Road
   end
   delete("/items/:id", max_body: 25) { |id| text "delete #{id} #{request_method}" }
 
+  post("/only-post") { text "only-post #{request_method}" }
   delete("/only-delete/:id") { |id| text "only-delete #{id}" }
 
   put("/uploads/:id", max_body: 100_000) { |id| text "upload-put #{id} bytes=#{req.body.bytesize}" }
@@ -80,6 +81,7 @@ show OverrideApp, "unknown method on post", "POST", "/items/5", FORM, "_method=t
 show OverrideApp, "unknown method on delete-only", "POST", "/only-delete/5", FORM, "_method=bogus"
 show OverrideApp, "invalid utf-8", "POST", "/items/5", FORM, "_method=%FF"
 show OverrideApp, "invalid utf-8 suffix", "POST", "/items/5", FORM, "_method=delete%FF"
+show OverrideApp, "no route to override", "POST", "/only-post", FORM, "_method=delete"
 show OverrideApp, "empty method", "POST", "/items/5", FORM, "_method="
 show OverrideApp, "multipart without boundary", "POST", "/items/5", "content-type: multipart/form-data\r\n", "x"
 show OverrideApp, "get with query _method", "GET", "/items/6?_method=delete"
