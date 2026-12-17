@@ -12,3 +12,5 @@ GET /gone (not_found!): HTTP/1.1 404 Not Found [x-frame-options: SAMEORIGIN | x-
 GET /boom (error handler): HTTP/1.1 503 Service Unavailable [x-frame-options: DENY | content-type: text/plain | content-length: 12] handled boom
 GET /nope (not_found handler): HTTP/1.1 404 Not Found [x-frame-options: DENY | x-content-type-options: from not_found | content-type: text/plain | content-length: 12] nothing here
 rack GET /missing: 404 x-frame-options=SAMEORIGIN x-content-type-options=nosniff
+["42", nil]
+nil

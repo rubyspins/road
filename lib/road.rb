@@ -937,7 +937,8 @@ end
     def cookies = @cookies
 
     def [](name)
-      @headers[name.downcase]
+      # A nested [] makes Spinel trace header writes as possible JSON callbacks.
+      @headers.dig(name.downcase)
     end
 
     # A name or value with CR or LF raises ArgumentError: it would split the response.

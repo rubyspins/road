@@ -66,3 +66,9 @@ show(HandledApp, "GET /boom (error handler)", "GET", "/boom")
 show(HandledApp, "GET /nope (not_found handler)", "GET", "/nope")
 status, headers, _parts = DefaultsApp.call({"REQUEST_METHOD" => "GET", "PATH_INFO" => "/missing", "QUERY_STRING" => ""})
 puts "rack GET /missing: #{status} x-frame-options=#{headers["x-frame-options"]} x-content-type-options=#{headers["x-content-type-options"]}"
+
+response = Road::Response.new
+response["X-Count"] = 42
+p [response["x-COUNT"], response["missing"]]
+response.reset
+p response["x-count"]
