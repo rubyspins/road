@@ -38,6 +38,8 @@ class Road
         @upgrade_to = res.status == 101 ? res.upgrade : nil
         @upgrade_protocol = res.status == 101 ? res.upgrade_protocol : nil
         @file_to_send = no_body ? nil : res.file_path
+        @file_offset = no_body ? 0 : res.file_offset
+        @file_length = no_body ? -1 : res.file_length
         @stream_to_send = no_body ? nil : res.stream_block
         @events_to_send = no_body ? nil : res.events_block
         @events_keep_alive = res.events_keep_alive
@@ -170,16 +172,20 @@ class Road
     end
 
     class DoneItem
-      attr_reader :fd, :conn_id, :out, :file_to_send, :upgrade_to, :upgrade_protocol, :close_conn,
+      attr_reader :fd, :conn_id, :out, :file_to_send, :file_offset, :file_length,
+                  :upgrade_to, :upgrade_protocol, :close_conn,
                   :events_to_send, :events_chunked, :events_keep_alive, :events_last_id
 
       def initialize(fd, conn_id, out, file_to_send, upgrade_to, close_conn,
                      events_to_send = nil, events_chunked = true,
-                     events_keep_alive = 15.0, events_last_id = nil, upgrade_protocol = nil)
+                     events_keep_alive = 15.0, events_last_id = nil, upgrade_protocol = nil,
+                     file_offset = 0, file_length = -1)
         @fd = fd
         @conn_id = conn_id
         @out = out
         @file_to_send = file_to_send
+        @file_offset = file_offset
+        @file_length = file_length
         @upgrade_to = upgrade_to
         @upgrade_protocol = upgrade_protocol
         @close_conn = close_conn
@@ -359,6 +365,8 @@ class Road
         req = job.req
         out = nil
         file = nil
+        file_offset = 0
+        file_length = -1
         upgrade = nil
         upgrade_protocol = nil
         stream = nil
@@ -370,6 +378,8 @@ class Road
           res = @handler.respond_isolated(req.method, req.target, req.headers, req.body, req.body_path, req.version, job.peer)
           out = req.close_header ? Server.with_close_header(res.out) : res.out
           file = res.file_to_send
+          file_offset = res.file_offset
+          file_length = res.file_length
           upgrade = res.upgrade_to
           upgrade_protocol = res.upgrade_protocol
           stream = res.stream_to_send
@@ -396,7 +406,7 @@ class Road
           close_conn = failed || req.close_conn
         end
         item = DoneItem.new(job.fd, job.conn_id, out, file, upgrade, close_conn,
-                            events, chunked, keep_alive, last_id, upgrade_protocol)
+                            events, chunked, keep_alive, last_id, upgrade_protocol, file_offset, file_length)
         should_wake = done_lock.synchronize do
           was_empty = done.empty?
           done << item
@@ -543,7 +553,7 @@ class Road
           advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
           next
         end
-        ok = write_response(net, fd, item.out, item.file_to_send, close_after, now)
+        ok = write_response(net, fd, item.out, item.file_to_send, close_after, now, item.file_offset, item.file_length)
         unless ok
           close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
           next

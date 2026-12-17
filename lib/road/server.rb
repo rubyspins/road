@@ -10,6 +10,7 @@
 # The handler is any object with
 #   respond(method, target, headers, body, out, body_path)  # append the HTTP response to out
 #   file_to_send                                            # then: a file to stream, or nil
+#   file_offset, file_length                                # optional: the slice of it to send
 # where headers is the raw header block. Road apps pass App.handler, their router.
 #
 # Big bodies never sit whole in memory. A request body over SPOOL_AT bytes (1 MiB;
@@ -212,6 +213,8 @@ class Road
       @spools = {}    # fd => Spool or ChunkedBody, for bodies still arriving
       @continued = {} # fd => true once 100 Continue was sent for a pending Content-Length body
       @file = nil     # set by drain when a response's file must be streamed next
+      @file_offset = 0
+      @file_length = -1
       @stream = nil
       @stream_chunked = true
       @shutdown_timeout = shutdown_timeout
@@ -760,6 +763,8 @@ class Road
 
     def capture_pending(version)
       @file = @handler.file_to_send
+      @file_offset = @file && @handler.respond_to?(:file_offset) ? @handler.file_offset : 0
+      @file_length = @file && @handler.respond_to?(:file_length) ? @handler.file_length : -1
       @stream = @handler.respond_to?(:stream_to_send) ? @handler.stream_to_send : nil
       @stream_chunked = version != "HTTP/1.0"
       @events = @handler.respond_to?(:events_to_send) ? @handler.events_to_send : nil
@@ -781,7 +786,11 @@ class Road
       ok = true
       while true
         file = @file
+        file_offset = @file_offset
+        file_length = @file_length
         @file = nil
+        @file_offset = 0
+        @file_length = -1
         stream = @stream
         @stream = nil
         chunked = @stream_chunked
@@ -791,7 +800,7 @@ class Road
           ok = stream_response(net, fd, stream, chunked) if ok
           break unless ok && rest && !rest.empty?
         else
-          ok = write_response(net, fd, out, file, close_after, now) if ok && (!out.empty? || file)
+          ok = write_response(net, fd, out, file, close_after, now, file_offset, file_length) if ok && (!out.empty? || file)
           break unless ok
           break if @upgrade || @events # head may still be draining; frames queue behind it
           # If bytes or a file are still draining, keep remaining pipelined bytes until writable.
@@ -884,7 +893,7 @@ class Road
 
     # Writes a response (and optional file) non-blockingly. Returns false when the peer
     # went away or the connection should close immediately.
-    def write_response(net, fd, bytes, file, close_after, now)
+    def write_response(net, fd, bytes, file, close_after, now, file_offset = 0, file_length = -1)
       writer = @writers[fd]
       if writer.nil? && file.nil? && !bytes.empty?
         n = net.try_write(fd, bytes)
@@ -900,7 +909,7 @@ class Road
       if writer.nil?
         writer = Outbox.new(now)
         writer.push(bytes)
-        writer.file = Road::Chunks.new("", file, true) if file
+        writer.file = Road::Chunks.new("", file, true, file_offset, file_length) if file
         writer.close_after = close_after
         state = writer.flush(net, fd, now)
         if state == :closed
@@ -914,7 +923,7 @@ class Road
         return true
       end
       writer.push(bytes)
-      writer.file = Road::Chunks.new("", file, true) if file
+      writer.file = Road::Chunks.new("", file, true, file_offset, file_length) if file
       writer.close_after = true if close_after
       true
     end

@@ -186,6 +186,17 @@ def big_files(command)
   end
   out, = exchange("HEAD /files/three-mb.bin HTTP/1.1\r\nConnection: close\r\n\r\n")
   check "head of a streamed file", "#{status_lines(out)} | #{out[/content-length: \d+/]} | body=#{response_body(out).bytesize}"
+  three_mb = Random.new(3 * 1024 * 1024).bytes(3 * 1024 * 1024)
+  out, = exchange("GET /files/three-mb.bin HTTP/1.1\r\nRange: bytes=1000000-1199999\r\nConnection: close\r\n\r\n", timeout: 20)
+  got = response_body(out)
+  check "range slice of streamed file", "#{status_lines(out)} | #{out[/content-range: [^\r]+/]} | #{got.bytesize} bytes same=#{got == three_mb.byteslice(1_000_000, 200_000)}"
+  out, = exchange("GET /files/three-mb.bin HTTP/1.1\r\nRange: bytes=-1000\r\nConnection: close\r\n\r\n", timeout: 20)
+  got = response_body(out)
+  check "suffix range of streamed file", "#{status_lines(out)} | #{out[/content-range: [^\r]+/]} | #{got.bytesize} bytes same=#{got == three_mb.byteslice(three_mb.bytesize - 1000, 1000)}"
+  out, = exchange("GET /files/three-mb.bin HTTP/1.1\r\nRange: bytes=99999999-\r\nConnection: close\r\n\r\n")
+  check "unsatisfiable range", "#{status_lines(out)} | #{out[/content-range: [^\r]+/]} | body=#{response_body(out).bytesize}"
+  out, = exchange("HEAD /files/three-mb.bin HTTP/1.1\r\nRange: bytes=0-99\r\nConnection: close\r\n\r\n")
+  check "head with range", "#{status_lines(out)} | #{out[/content-range: [^\r]+/]} | #{out[/content-length: \d+/]} | body=#{response_body(out).bytesize}"
   slow = TCPSocket.new("127.0.0.1", PORT)
   slow.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 16_384)
   slow.write("GET /files/three-mb.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")

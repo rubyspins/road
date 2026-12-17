@@ -12,6 +12,7 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ### Added
 
+- HTTP byte ranges (RFC 9110) for files served from disk (`static`, `send_file`, `Response#send_path`, `Road::Assets`) on both runtimes and under Rack: advertises `Accept-Ranges: bytes`, serves single ranges (`bytes=a-b`, `bytes=a-`, `bytes=-n`) as `206 Partial Content` with `Content-Range` streamed directly from the sought offset, answers `416 Range Not Satisfiable` for out-of-range requests, falls back to `200` on malformed or multi-range headers, honours strong `If-Range` against `ETag`, and answers `HEAD` without a body.
 - `socket.subscribe(channel) { |message| ... }` and `socket.unsubscribe(handle)` on WebSocket and SSE connections: lets a socket render or filter broadcasts per subscription (including payloads larger than `Road::Bus::MAX`), supports multiple blocks per channel with selective handle removal, isolates block errors from other subscribers, and cleans up handles on close.
 - `road/session` Spin package loader so `require "road/session"` resolves under `spin build`.
 - `websocket(handler, protocols: ...)`: RFC 6455 subprotocol negotiation selecting the first server protocol offered by the client (whole, case-sensitive HTTP tokens), exposing the chosen name on `socket.protocol`, accepting without a header when none matches, and rejecting invalid tokens.

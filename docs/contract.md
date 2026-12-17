@@ -63,7 +63,8 @@ supported.
 | `text`, `html`, `json`, `status`, `content_type`, `set_header` | [api/request](../probes/api/request.rb), [road](../probes/road/probe.rb) |
 | `upload`, `uploads`, `Road::Upload`, spooling above 1 MiB, `MAX_BODY` natively, a route's `max_body:` (413 on both runtimes, before the route; the route's limit replaces MAX_BODY for it) | [api/multipart](../probes/api/multipart.rb), [server](../probes/server/check.rb) |
 | `Road.h(text)` (HTML), `Road.query_component(value)` (one query key or value: every byte but `A-Z a-z 0-9 - . _ ~` as `%XX`, so `params` give `value.to_s` back) | [api/request](../probes/api/request.rb) |
-| `static "/assets", "public"`, `send_file` | [api/static](../probes/api/static.rb) |
+| `static "/assets", "public"`, `send_file`, `res.send_path` | [api/static](../probes/api/static.rb) |
+| HTTP byte ranges on files (`Range`, `Accept-Ranges: bytes`, `Content-Range`, `If-Range` with strong `ETag`, `206`, `416`, `HEAD`; malformed or multi-range falls back to `200`; streamed without buffering) | [api/byte_ranges](../probes/api/byte_ranges.rb), [rack/byte_ranges](../probes/rack/byte_ranges.rb), [server](../probes/server/check.rb) |
 | Conditional GET (`road/conditional_get`): `etag(tag, weak:)`, `if_none_match`, 304 | [api/conditional_get](../probes/api/conditional_get.rb) |
 | `Road::Testing` client (`App.serve` and its test client) | [api/test_client](../probes/api/test_client.rb) |
 
