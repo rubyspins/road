@@ -47,6 +47,8 @@ Dir.mktmpdir("road-rack-assets") do |tmp|
     res_headers["etag"]
   end
 
+  index = File.join(root, "index.html")
+  File.utime(0, Time.at(1, 100_000), index)
   etag = req.call("root", "GET", "/")
   req.call("root head", "HEAD", "/")
   req.call("root 304", "GET", "/", "If-None-Match" => etag)
@@ -59,4 +61,8 @@ Dir.mktmpdir("road-rack-assets") do |tmp|
   req.call("post 404", "POST", "/shelf/1")
   req.call("dotfile", "GET", "/.env", "Accept" => "text/html")
   req.call("symlink", "GET", "/escape.txt", "Accept" => "text/html")
+
+  File.write(index, File.read(index).sub("RackBookstore", "RackBookStore"))
+  File.utime(0, Time.at(1, 200_000), index)
+  req.call("same second edit", "GET", "/", "If-None-Match" => etag)
 end

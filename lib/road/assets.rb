@@ -227,7 +227,7 @@ class Road
       def file_etag(real_path)
         st = File.stat(real_path)
         size = st.size
-        mtime = st.mtime.to_i
+        mtime = st.mtime.to_i * 1_000_000_000 + st.mtime.nsec
         cached = @etag_lock.synchronize { @etag_cache[real_path] }
         return cached[2] if cached && cached[0] == size && cached[1] == mtime
 

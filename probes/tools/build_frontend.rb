@@ -60,6 +60,7 @@ Dir.mktmpdir("road-build-fe") do |base|
     if [ "$1" = "run" ] && [ "$2" = "build" ]; then
       if [ "${FAKE_FE_FAIL:-0}" = "1" ]; then echo "vite build boom" >&2; exit 1; fi
       out="$4"
+      if [ -n "$FAKE_LINK_DIR" ]; then ln -s "$FAKE_LINK_DIR" "$out"; exit 0; fi
       mkdir -p "$out/assets"
       printf '<html>%s</html>\\n' "${FAKE_BUILD_TAG:-v1}" > "$out/index.html"
       printf 'console.log("%s")\\n' "${FAKE_BUILD_TAG:-v1}" > "$out/assets/index-Ab12Cd34.js"
@@ -120,6 +121,11 @@ Dir.mktmpdir("road-build-fe") do |base|
   # 3. Failed frontend build preserves v1 binary AND v1 assets!
   _, err_fe_fail, st_fe_fail = Open3.capture3(fe_env.merge("FAKE_BUILD_TAG" => "v2", "FAKE_FE_FAIL" => "1"), RbConfig.ruby, ROAD_BUILD, "server.rb", "-o", "build/bookstore", chdir: app, unsetenv_others: true)
   puts "rollback_fe_fail: exit=#{st_fe_fail.exitstatus} msg=#{err_fe_fail.include?("unchanged")} bin_v1=#{File.read(bin_out).include?("binary:v1")} html_v1=#{File.read(File.join(assets_out, "index.html")).strip == "<html>v1</html>"}"
+
+  # Reject a symlink at the root before cleaning dotfiles in the staged output.
+  File.write(File.join(fe, ".keep"), "keep")
+  _, _, linked = Open3.capture3(fe_env.merge("FAKE_LINK_DIR" => fe), RbConfig.ruby, ROAD_BUILD, "server.rb", "-o", "build/bookstore", chdir: app, unsetenv_others: true)
+  raise "followed staged symlink" if linked.success? || !File.file?(File.join(fe, ".keep"))
 
   # 4. Failed Spinel build preserves v1 binary AND v1 assets (no leftover staged dirs)!
   _, err_sp_fail, st_sp_fail = Open3.capture3(fe_env.merge("FAKE_BUILD_TAG" => "v2", "FAKE_SPINEL_FAIL" => "1"), RbConfig.ruby, ROAD_BUILD, "server.rb", "-o", "build/bookstore", chdir: app, unsetenv_others: true)

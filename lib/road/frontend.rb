@@ -441,8 +441,9 @@ class Road
         return BuildResult.new(:timeout, seconds, nil, 0, 0, output)
       end
 
-      unless status == 0 && File.directory?(staging_dir)
+      unless status == 0 && !File.symlink?(staging_dir) && File.directory?(staging_dir)
         FileUtils.rm_rf(staging_dir)
+        return BuildResult.new(:failed, seconds, 1, 0, 0, "expected a real asset directory") if status == 0
         return BuildResult.new(:failed, seconds, status, 0, 0, output)
       end
 
