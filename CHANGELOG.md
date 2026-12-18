@@ -24,6 +24,13 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
   ([rubyspins/spinel#18](https://github.com/rubyspins/spinel/pull/18)): GCC no longer needs
   many minutes for some programs that use Spinoff. Run `road setup` again.
 
+### Fixed
+
+- With `THREADS`, a WebSocket or SSE connection that a pool thread closed right after
+  sending could be closed before those frames went out, so the client saw the connection
+  drop with no message. The event loop now sends what pool threads queued before it closes
+  idle or closed connections.
+
 ## [0.9.1] - 2026-12-17
 
 ### Added

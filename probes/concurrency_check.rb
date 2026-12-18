@@ -101,6 +101,20 @@ def ws_text(sock)
   opcode == 129 ? payload : ws_text(sock)
 end
 
+# Text frames and the close code a server sends until it hangs up.
+def ws_until_close(sock)
+  texts = []
+  code = nil
+  while (head = sock.read(2)) && head.bytesize == 2
+    opcode, length = head.unpack("CC")
+    length = sock.read(2).unpack1("n") if length == 126
+    payload = sock.read(length).to_s
+    texts << payload if opcode == 129
+    code = payload.unpack1("n") if opcode == 136
+  end
+  [texts, code]
+end
+
 def read_chunk(sock)
   line = sock.gets("\r\n")
   return [:eof, nil] if line.nil?
@@ -217,6 +231,31 @@ Timeout.timeout(5) do
   check "websocket broadcast from pool", "ready=#{ready_msg} pub=#{body_of(pub)} heard=#{heard}"
 end
 ws.close
+
+# 7a. Sockets that a pool thread closes still get the frames it sent first.
+said_bye = 0
+closed_1000 = 0
+3.times do |round|
+  # One at a time: upgrades wait in the bounded queue like any request.
+  socks = Array.new(20) do
+    sock = TCPSocket.new("127.0.0.1", PORT)
+    sock.write("GET /ws_kick HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" \
+               "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    Timeout.timeout(5) do
+      nil while (line = sock.gets) && line != "\r\n"
+      ws_text(sock)
+    end
+    sock
+  end
+  exchange("POST /kick?msg=r#{round} HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+  socks.each do |sock|
+    texts, code = Timeout.timeout(5) { ws_until_close(sock) }
+    said_bye += 1 if texts == ["bye r#{round}"]
+    closed_1000 += 1 if code == 1000
+    sock.close
+  end
+end
+check "websocket closed from pool", "bye=#{said_bye}/60 close=#{closed_1000}/60"
 
 # 7b. SSE receives Road.broadcast (with event/id) from a pool thread and cleans up on close.
 sse = TCPSocket.new("127.0.0.1", PORT)

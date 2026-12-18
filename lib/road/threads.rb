@@ -286,7 +286,7 @@ class Road
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         if now >= next_sweep
           stop_gracefully if orphaned?
-          sweep_idle_threaded(net, bufs, seen, conns, in_flight, now)
+          sweep_idle_threaded(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
           next_sweep = now + tick
         end
         writable = net.writable
@@ -353,7 +353,7 @@ class Road
           end
         end
         run_ticks(now) if @tick_at > 0 && now >= @tick_at
-        reap_closed_threaded(net, bufs, seen, conns, in_flight) unless @sse.empty? && @websockets.empty?
+        reap_closed_threaded(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now) unless @sse.empty? && @websockets.empty?
       end
       finish_stop_threaded(net, bufs, seen, conns, in_flight, pending, work_q, pool, done_lock, ws_writes, wake_r, wake_w)
     end
@@ -599,11 +599,23 @@ class Road
       end
     end
 
-    def reap_closed_threaded(net, bufs, seen, conns, in_flight)
+    def reap_closed_threaded(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
       dead = []
       @sse.each { |fd, conn| dead << fd if conn.closed? && !@writers.key?(fd) }
       @websockets.each { |fd, socket| dead << fd if socket.closed? && !@writers.key?(fd) }
-      dead.each { |fd| close_threaded_conn(net, bufs, seen, conns, in_flight, fd) }
+      return if dead.empty?
+      send_queued_frames(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
+      dead.each do |fd|
+        # Gone already, or still sending what was queued: its outbox closes it once drained.
+        next if !bufs.key?(fd) || @writers.key?(fd)
+        close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
+      end
+    end
+
+    # A pool thread queues a socket's last frames and then marks it closed, so the loop can
+    # see it closed before it has sent them. Send them before closing anything.
+    def send_queued_frames(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
+      drain_ws_writes(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
     end
 
     def advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
@@ -659,14 +671,25 @@ class Road
       Road::WakePipe.close(wake_r, wake_w)
     end
 
-    def sweep_idle_threaded(net, bufs, seen, conns, in_flight, now)
+    def sweep_idle_threaded(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
       idle = []
+      stalled = []
       seen.each do |fd, last|
         writer = @writers[fd]
-        stalled = !writer.nil? && now - writer.since >= @write_timeout
-        idle << fd if stalled || (!in_flight.key?(fd) && connection_expired?(fd, last, now))
+        if !writer.nil? && now - writer.since >= @write_timeout
+          stalled << fd
+        elsif !in_flight.key?(fd) && connection_expired?(fd, last, now)
+          idle << fd
+        end
       end
-      idle.each { |fd| close_threaded_conn(net, bufs, seen, conns, in_flight, fd) }
+      stalled.each { |fd| close_threaded_conn(net, bufs, seen, conns, in_flight, fd) }
+      return if idle.empty?
+      writing = idle.select { |fd| @writers.key?(fd) }
+      send_queued_frames(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
+      idle.each do |fd|
+        next if !bufs.key?(fd) || (@writers.key?(fd) && !writing.include?(fd))
+        close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
+      end
     end
 
     def close_threaded_conn(net, bufs, seen, conns, in_flight, fd)

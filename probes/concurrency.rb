@@ -1,6 +1,6 @@
 # Server under test for probes/concurrency_check.rb: Road::Server with opt-in road/threads.
 # Exercises slow routes alongside fast routes, bounded queue 503, pipelined response order,
-# slow readers, overlapping HTTP sessions, uploads, WebSocket broadcasts from pool threads,
+# slow readers, overlapping HTTP sessions, uploads, WebSocket broadcasts and closes from pool threads,
 # and graceful SIGTERM shutdown.
 require_relative "../lib/road"
 require_relative "../lib/road/session"
@@ -16,6 +16,22 @@ class ConcurrencySocket
   end
 
   def received(socket, data) = socket.send_text(data)
+  def closed(_socket) = nil
+end
+
+# Says goodbye and closes when a pool thread broadcasts "kick". It waits a moment first,
+# as a handler that asks the database would, so the event loop runs while it works.
+class KickSocket
+  def opened(socket)
+    socket.subscribe("kick") do |message|
+      sleep 0.05
+      socket.send_text("bye #{message}")
+      socket.close(1000)
+    end
+    socket.send_text("ready")
+  end
+
+  def received(_socket, _data) = nil
   def closed(_socket) = nil
 end
 
@@ -73,6 +89,15 @@ class ConcurrencyApp < Road
 
   get "/ws" do
     websocket(ConcurrencySocket.new)
+  end
+
+  get "/ws_kick" do
+    websocket(KickSocket.new)
+  end
+
+  post "/kick" do
+    n = Road.broadcast("kick", query["msg"].to_s)
+    text "kicked=#{n}"
   end
 
   post "/say" do
