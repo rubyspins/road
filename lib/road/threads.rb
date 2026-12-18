@@ -604,18 +604,14 @@ class Road
       @sse.each { |fd, conn| dead << fd if conn.closed? && !@writers.key?(fd) }
       @websockets.each { |fd, socket| dead << fd if socket.closed? && !@writers.key?(fd) }
       return if dead.empty?
-      send_queued_frames(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
+      # A pool thread queues a socket's last frames and then marks it closed, so the loop can
+      # see it closed before it has sent them. Send them before closing anything.
+      drain_ws_writes(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
       dead.each do |fd|
         # Gone already, or still sending what was queued: its outbox closes it once drained.
         next if !bufs.key?(fd) || @writers.key?(fd)
         close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
       end
-    end
-
-    # A pool thread queues a socket's last frames and then marks it closed, so the loop can
-    # see it closed before it has sent them. Send them before closing anything.
-    def send_queued_frames(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
-      drain_ws_writes(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
     end
 
     def advance_conn(net, bufs, seen, conns, in_flight, pending, capacity, work_q, fd, now)
@@ -685,7 +681,7 @@ class Road
       stalled.each { |fd| close_threaded_conn(net, bufs, seen, conns, in_flight, fd) }
       return if idle.empty?
       writing = idle.select { |fd| @writers.key?(fd) }
-      send_queued_frames(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
+      drain_ws_writes(net, bufs, seen, conns, in_flight, done_lock, ws_writes, now)
       idle.each do |fd|
         next if !bufs.key?(fd) || (@writers.key?(fd) && !writing.include?(fd))
         close_threaded_conn(net, bufs, seen, conns, in_flight, fd)
