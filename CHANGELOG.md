@@ -10,6 +10,8 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
 ### Added
 
 - HTTP byte ranges (RFC 9110) for files served from disk (`static`, `send_file`, `Response#send_path`, `Road::Assets`) on both runtimes and under Rack: advertises `Accept-Ranges: bytes`, serves single ranges (`bytes=a-b`, `bytes=a-`, `bytes=-n`) as `206 Partial Content` with `Content-Range` streamed directly from the sought offset, answers `416 Range Not Satisfiable` for out-of-range requests, falls back to `200` on malformed or multi-range headers, honours strong `If-Range` against `ETag`, and answers `HEAD` without a body.
@@ -407,7 +409,8 @@ First server PoC (milestone M0, `docs/server-poc.md`).
 - Board example app, k6 load kit, guarded staging deploy and the temporary VPS tooling.
 - Verified on Spinel `300660eb1`.
 
-[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/rubyspins/spin-road/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/rubyspins/spin-road/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/rubyspins/spin-road/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/rubyspins/spin-road/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/rubyspins/spin-road/compare/v0.8.2...v0.8.3
