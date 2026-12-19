@@ -1,0 +1,212 @@
+# Public signatures of Road's core, written by hand: the routing DSL and request helpers
+# an app class calls, and the Request, Response, Upload and Halt objects they work with.
+# They describe what the code does, not what we would like it to do: a Spinel build with
+# `--rbs sig` trusts them and emits native code from them, so a wrong signature here is a
+# wrong program there. Change them with the code, and run `rbs -I sig validate` and
+# `bin/probe --rbs` (which builds the parity probes with them).
+#
+# Road is large and this is a first slice. The server, views, forms, sessions, assets,
+# i18n, password hashing, WebSockets, events, the CLI and the generators have no
+# signatures yet. Handler blocks, filters and observers are untyped: they are the app's
+# own code.
+#
+# Parameters, headers, cookies and uploads are Hashes keyed by String. They are declared
+# Hash[untyped, untyped], the form Road builds them in natively; a narrower declaration
+# would make Spinel rebuild them in another form, and --strict-rbs refuses it.
+class Road
+  # A file field of a multipart form, held in memory or spooled to a temp file.
+  class Upload
+    attr_reader name: String
+    attr_reader filename: String
+    attr_reader content_type: String
+
+    # The temp file, or nil when the upload is held in memory.
+    attr_reader path: String?
+
+    def initialize: (String name, String filename, String content_type, String? data, ?String? path) -> void
+
+    # The bytes, read from the temp file when spooled.
+    def data: () -> String
+    def size: () -> Integer
+
+    # Moves (or writes) the upload to dest, mode 0644; returns dest.
+    def save_as: (String dest) -> String
+  end
+
+  # The current request. Header names are matched case-insensitively.
+  class Request
+    attr_reader method: String
+    attr_reader path: String
+    attr_reader query_string: String
+    attr_reader env: untyped
+    attr_accessor request_id: String?
+
+    def initialize: () -> void
+
+    # The peer address, or nil.
+    def remote_addr: () -> String?
+
+    # Path, query and form parameters merged; path parameters win.
+    def params: () -> Hash[untyped, untyped]
+
+    def path_params: () -> Hash[untyped, untyped]
+    def param: (String name) -> untyped
+
+    # The body parsed as JSON. Raises Halt (400) for malformed JSON.
+    def json: () -> untyped
+
+    def cookies: () -> Hash[untyped, untyped]
+    def form?: () -> bool
+    def multipart?: () -> bool
+
+    # The raw body.
+    def body: () -> String
+
+    def query: () -> Hash[untyped, untyped]
+    def form: () -> Hash[untyped, untyped]
+    # File fields by name, each an Upload.
+    def uploads: () -> Hash[untyped, untyped]
+
+    # The Host header without its port, or "".
+    def host: () -> String
+
+    # The client address: the nearest X-Forwarded-For hop that is not a proxy, X-Real-IP,
+    # or the peer address.
+    def ip: () -> String?
+
+    def header: (String name) -> String?
+    def headers: () -> Hash[untyped, untyped]
+  end
+
+  # The response being built. Header names are kept in lowercase.
+  class Response
+    attr_accessor status: Integer
+    attr_reader headers: Hash[untyped, untyped]
+    attr_reader body: String
+
+    def initialize: () -> void
+
+    # Raises ArgumentError for an invalid domain, or CR or LF in a name, path or SameSite.
+    # max_age is seconds (an Integer) or nil. It is untyped because, declared Integer?, a
+    # Spinel 4179478788 build raised "no implicit conversion from nil to integer" for the
+    # nil default (probes/isolation.rb), though --strict-rbs and SP_RBS_CHECK accepted it.
+    def set_cookie: (String name, String value, ?path: String, ?domain: String?, ?max_age: untyped, ?http_only: bool,
+                     ?same_site: String?, ?secure: bool) -> nil
+    def delete_cookie: (String name, ?path: String, ?domain: String?, ?http_only: bool, ?same_site: String?,
+                        ?secure: bool) -> nil
+
+    # The Set-Cookie lines so far, Strings (declared untyped: Road builds the Array boxed).
+    def cookies: () -> Array[untyped]
+
+    def []: (String name) -> String?
+
+    # Raises ArgumentError for CR or LF in the name or value.
+    def []=: (String name, untyped value) -> untyped
+
+    def html: (String body) -> untyped
+    # body is already encoded JSON.
+    def json: (String body) -> untyped
+    def text: (String body) -> untyped
+    def file: (String content_type, String body) -> untyped
+
+    # Sends the file at path, streamed from disk, with range support.
+    def send_path: (String content_type, String path) -> nil
+
+    # Raises ArgumentError without a block.
+    def stream: (?String? content_type) { (untyped out) -> untyped } -> nil
+
+    def write: (String str) -> nil
+    def redirect: (String location, ?Integer status) -> nil
+  end
+
+  # Raised by halt, not_found! and redirect to end a request with a status and body. A
+  # String body is sent as text; a Hash or Array as JSON.
+  class Halt < Exception
+    def initialize: (Integer? status, untyped body, ?bool not_found) -> void
+    def not_found?: () -> bool
+  end
+
+  # Routes. pattern segments: ":name", ":name(int)", "*splat". max_body (bytes) and as: (a
+  # route name) are optional. The block is the handler; its value becomes the body.
+  def self.get: (?String pattern, ?max_body: Integer?, ?as: untyped) { (*untyped) -> untyped } -> void
+  def self.post: (?String pattern, ?max_body: Integer?, ?as: untyped) { (*untyped) -> untyped } -> void
+  def self.put: (?String pattern, ?max_body: Integer?, ?as: untyped) { (*untyped) -> untyped } -> void
+  def self.patch: (?String pattern, ?max_body: Integer?, ?as: untyped) { (*untyped) -> untyped } -> void
+  def self.delete: (?String pattern, ?max_body: Integer?, ?as: untyped) { (*untyped) -> untyped } -> void
+  def self.head: (?String pattern, ?max_body: Integer?, ?as: untyped) { (*untyped) -> untyped } -> void
+  def self.options: (?String pattern, ?max_body: Integer?, ?as: untyped) { (*untyped) -> untyped } -> void
+
+  # Routes and filters declared in the block are under prefix.
+  def self.on: (String prefix) { () -> untyped } -> nil
+
+  # Copies another app's routes and filters under prefix.
+  def self.mount: (String prefix, singleton(Road) app) -> nil
+
+  def self.around: (?String prefix) { (*untyped) -> untyped } -> void
+  def self.before: (?String prefix) { (*untyped) -> untyped } -> void
+  def self.after: (?String prefix) { (*untyped) -> untyped } -> void
+  def self.not_found: () { (*untyped) -> untyped } -> void
+  def self.error: () { (*untyped) -> untyped } -> void
+
+  # Headers every response starts with. Raises ArgumentError for CR or LF.
+  def self.default_headers: (Hash[untyped, untyped] headers) -> nil
+
+  # Serves the files under root at prefix/*file.
+  def self.static: (String prefix, String root, ?cache_control: String?) -> void
+
+  # trust_proxy is false, true, :private or an Array of proxy addresses.
+  def self.request_ids: (?header: String, ?trust_proxy: untyped) ?{ () -> String } -> void
+  def self.method_override: (?bool enabled) -> nil
+  def self.log_requests: () ?{ () -> untyped } -> nil
+
+  # The instrumentation observer (spin-profiler's Sink, for one), or nil.
+  def self.observer: () -> untyped
+  def self.observer=: (untyped sink) -> untyped
+  def self.observer_errors: () -> Integer
+
+  # Runs the block as a named phase of the current request; returns its value.
+  def self.phase: [T] (String name) { () -> T } -> T
+
+  # The Rack entry point.
+  def self.call: (untyped env) -> untyped
+
+  # Request helpers, for handlers and filters.
+  def self.req: () -> Request
+  def self.request_id: () -> String?
+  def self.params: () -> Hash[untyped, untyped]
+  def self.json_body: () -> untyped
+  def self.cookie: (String name) -> String?
+  def self.cookies: () -> Hash[untyped, untyped]
+  def self.query: () -> Hash[untyped, untyped]
+  def self.form: () -> Hash[untyped, untyped]
+  def self.upload: (String name) -> Upload?
+  def self.uploads: () -> Hash[untyped, untyped]
+  def self.body: () -> String
+  def self.header: (String name) -> String?
+  def self.path: () -> String
+  def self.host: () -> String
+  def self.ip: () -> String?
+  def self.request_method: () -> String
+
+  # Response helpers.
+  def self.res: () -> Response
+  def self.text: (String body) -> untyped
+  def self.html: (String body) -> untyped
+
+  # A String is sent as it is; anything else is encoded with JSON.generate.
+  def self.json: (untyped value) -> untyped
+
+  def self.status: (Integer code) -> Integer
+  def self.content_type: (String type) -> untyped
+  def self.set_header: (String name, untyped value) -> untyped
+  def self.stream: (?String? content_type) { (untyped out) -> untyped } -> nil
+  def self.set_cookie: (String name, String value, ?path: String, ?domain: String?, ?max_age: untyped, ?http_only: bool,
+                        ?same_site: String?, ?secure: bool) -> nil
+  def self.delete_cookie: (String name, ?path: String, ?domain: String?, ?http_only: bool, ?same_site: String?,
+                           ?secure: bool) -> nil
+
+  # End the request: halt with a status and body, a 404, or a redirect.
+  def self.halt: (?Integer? status, ?untyped body) -> bot
+  def self.not_found!: () -> bot
+  def self.redirect: (String location, ?Integer status) -> bot
+end

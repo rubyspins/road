@@ -10,6 +10,10 @@ release (see [DEVELOPING.md](DEVELOPING.md#versioning-and-releases)), and `bin/p
 
 ## [Unreleased]
 
+### Added
+
+- RBS signatures for Road's core in `sig/road.rbs` (the routing DSL and request and response helpers, `Road::Request`, `Road::Response`, `Road::Upload` and `Road::Halt`), shipped in the gem. CI validates them with `rbs`, and `bin/probe --rbs` builds every parity probe with them under Spinel's `--strict-rbs` and `-DSP_RBS_CHECK`, compared with CRuby byte for byte.
+
 ## [0.10.0] - 2026-12-18
 
 ### Added

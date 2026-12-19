@@ -96,6 +96,26 @@ serendipity). The character's motto fits the framework a little too well:
 
 ![Spin Road](docs/assets/spin-road-banner.png)
 
+## Type signatures
+
+The gem ships RBS signatures for Road's core in `sig/road.rbs`: the routing DSL and
+request and response helpers an app class calls (`get`, `post`, `on`, `mount`, `before`,
+`params`, `json`, `halt`, `redirect` ...), and `Road::Request`, `Road::Response`,
+`Road::Upload` and `Road::Halt`. The server, views, forms, sessions, assets, i18n,
+WebSockets, events and the generators have none yet. Editors and type checkers that read
+RBS pick them up from the installed gem, and `rbs -I sig validate` checks them.
+
+Spinel can take them too. It trusts a signature and emits native code from it, so a wrong
+signature is a wrong native program; pass `--strict-rbs`, which refuses a build where the
+code contradicts or silently drops one, and `--no-inline-rbs`:
+
+```sh
+spinel --strict-require --no-inline-rbs --rbs "$(dirname "$(gem which road)")/../sig" --strict-rbs app.rb -o app
+```
+
+Parameters, headers, cookies and uploads are declared `Hash[untyped, untyped]`, the form
+Road builds them in natively, though their keys are Strings.
+
 ## Documentation
 
 - [Documentation Index](docs/README.md)

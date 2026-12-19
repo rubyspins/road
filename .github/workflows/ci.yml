@@ -1,9 +1,11 @@
 # Road's gates (docs/contract.md).
 #
-# ruby:   bin/probe --ruby-only on every supported CRuby. Fast, no compiler.
+# ruby:   rbs -I sig validate and bin/probe --ruby-only on every supported CRuby. Fast,
+#         no compiler.
 # native: bin/probe (CRuby against the native binary, byte for byte) with the Spinel
-#         revision in lib/road/version.rb, on the two supported native platforms. The
-#         compiler build is cached per revision and runner image.
+#         revision in lib/road/version.rb, on the two supported native platforms, then
+#         bin/probe --rbs (the same probes built with sig/ under --strict-rbs and
+#         SP_RBS_CHECK). The compiler build is cached per revision and runner image.
 name: ci
 on:
   pull_request:
@@ -42,6 +44,7 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
+      - run: gem install --no-document rbs && rbs -I sig validate
       - run: mkdir -p build && bin/probe --ruby-only > build/ruby-only.json
       - if: always()
         uses: actions/upload-artifact@v4
@@ -101,6 +104,10 @@ jobs:
           git -C "$SPINEL_ROOT" rev-parse HEAD
           bin/probe > build/matrix.json
           git diff --check
+      - name: Build the probes with the signatures in sig/
+        run: |
+          mkdir -p build/rbs
+          bin/probe --rbs > build/rbs/matrix.json
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -108,4 +115,6 @@ jobs:
           path: |
             build/matrix.json
             build/*.log
+            build/rbs/matrix.json
+            build/rbs/*.log
           retention-days: 90
